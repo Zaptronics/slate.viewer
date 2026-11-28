@@ -12,6 +12,7 @@ import type { FolderDescription, SpaceRow, VirtualFile } from '../space';
 import type { ActivityResult } from '../activity';
 import { isMarkdownName, withOwnExtension, type SearchMatch } from '../types';
 import type { CardQueryResult, NoticeStatus } from '../cards';
+import { keptListing, type Listed, type ListQuery } from './listing';
 import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten } from './types';
 import { createPoller, retryAfterMilliseconds } from './polling';
 import { brand } from '$edition';
@@ -316,6 +317,22 @@ async function listOnly(root: string, hidden: boolean, only: ListOnly): Promise<
   return { ...shownListing(files, hidden), truncated };
 }
 
+// ---- The open space's file list, kept between refreshes (0.52.0; see listing.ts) ----
+
+const listed = new Map<string, Listed>();
+const askList = (space: string) => (query: ListQuery) => call<ListResult>('GET', spaceUrl(space, 'files', query));
+const listTooLong = (error: unknown) => error instanceof SiteError && error.status === 400 && /limit/i.test(error.message);
+const listPages = { size: 1000 };
+
+async function listedFiles(root: string): Promise<Listed> {
+  const { space } = locate(root);
+  const listing = await keptListing(askList(space), listed.get(root), listPages, listTooLong);
+  // Keep only the open space's list (or this one, before its watch starts).
+  for (const other of listed.keys()) if (other !== root && other !== watchedRoot) listed.delete(other);
+  listed.set(root, listing);
+  return listing;
+}
+
 export const backend: Backend = {
   capabilities: { kind: 'web', windows: false, menuBar: false, updates: false, syncService: false, fileManager: false },
 
@@ -329,37 +346,27 @@ export const backend: Backend = {
       if (only) return listOnly(root, hidden, only);
       const generation = watchGeneration;
       const baseline = watchedState;
-      const { space } = locate(root);
+      const listing = await listedFiles(root);
+      // A file-list refresh supplies the initial baseline only. Advancing an
+      // established watch here could hide document edits from its next since=.
+      if (root === watchedRoot && generation === watchGeneration && baseline === null && watchedState === null) watchedState = listing.state;
       const files: string[] = [];
       const virtual: VirtualFile[] = [];
       const sorts: FolderDescription[] = [];
-      let cursor: string | undefined;
-      let state = '';
-      let truncated = false;
-      for (let page = 0; ; page++) {
-        const out = await call<ListResult>('GET', spaceUrl(space, 'files', { limit: 100, cursor }));
-        state ||= out.state;
-        files.push(...out.files.map(f => f.path));
-        for (const f of out.files) {
-          if (f.sort && (f.path === '.metatrash.json' || f.path.endsWith('/.metatrash.json'))) {
-            sorts.push({ folder: f.path.slice(0, -'.metatrash.json'.length), purpose: null, children: {}, github: false, readOnly: {}, sort: f.sort });
-          }
-          if (!f.virtual) continue;
-          const v = f.virtual;
-          virtual.push({ path: f.path, file: `${root}/${f.path}`, type: v.type, size: v.size, sha256: v.sha256, text: !!v.textSha256, source: v.source || undefined, refresh: v.refresh || undefined });
+      for (const f of listing.files.values()) {
+        files.push(f.path);
+        if (f.sort && (f.path === '.metatrash.json' || f.path.endsWith('/.metatrash.json'))) {
+          sorts.push({ folder: f.path.slice(0, -'.metatrash.json'.length), purpose: null, children: {}, github: false, readOnly: {}, sort: f.sort });
         }
-        if (!out.nextCursor) break;
-        if (page >= 99) { truncated = true; break; }
-        cursor = out.nextCursor;
+        if (!f.virtual) continue;
+        const v = f.virtual;
+        virtual.push({ path: f.path, file: `${root}/${f.path}`, type: v.type, size: v.size, sha256: v.sha256, text: !!v.textSha256, source: v.source || undefined, refresh: v.refresh || undefined });
       }
-      // A file-list refresh supplies the initial baseline only. Advancing an
-      // established watch here could hide document edits from its next since=.
-      if (root === watchedRoot && generation === watchGeneration && baseline === null && watchedState === null) watchedState = state;
       const shown = shownListing(files, hidden);
       const visible = new Set(shown.files);
       listedVirtual.set(root, hidden ? virtual : virtual.filter(v => visible.has(v.path)));
       listedSorts.set(root, sorts);
-      return { ...shown, truncated };
+      return { ...shown, truncated: listing.truncated };
     },
     search: async (root, query, _hidden, rank) => {
       const { space } = locate(root);

@@ -1,7 +1,7 @@
 {
   "name": "slate-viewer",
   "private": true,
-  "version": "0.51.0",
+  "version": "0.52.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "test:polling": "node --experimental-strip-types --test tests/polling.test.mjs",
     "test:templates": "node --experimental-strip-types --test tests/templates.test.mjs",
     "test:activity": "node --experimental-strip-types --test tests/activity.test.mjs",
+    "test:listing": "node --experimental-strip-types --test tests/listing.test.mjs",
     "tauri": "tauri",
     "release": "tauri build"
   },
