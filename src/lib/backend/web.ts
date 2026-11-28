@@ -333,6 +333,22 @@ async function listedFiles(root: string): Promise<Listed> {
   return listing;
 }
 
+/**
+ * The state to delete `path` as a folder from, or null when it is a file (or nothing). The open
+ * space's kept list says, when it has the path; otherwise one small list asks the server.
+ */
+async function folderAt(path: string): Promise<string | null> {
+  const { space, root, rel } = locate(path);
+  if (!rel) return null;
+  const kept = listed.get(root);
+  if (kept) {
+    if (kept.files.has(rel)) return null;
+    for (const p of kept.files.keys()) if (p.startsWith(rel + '/')) return kept.state;
+  }
+  const out = await call<ListResult>('GET', spaceUrl(space, 'files', { prefix: rel + '/', limit: 1 }));
+  return out.files.length ? out.state : null;
+}
+
 export const backend: Backend = {
   capabilities: { kind: 'web', windows: false, menuBar: false, updates: false, syncService: false, fileManager: false },
 
@@ -450,6 +466,20 @@ export const backend: Backend = {
     },
     trash: async path => {
       const { space, rel } = locate(path);
+      const folderState = await folderAt(path);
+      if (folderState) {
+        // A folder (0.53.0): all of it in one change (Metatrash 0.107.0). Before, the site asked
+        // to delete a file of the folder's name and the server answered "File or revision not found".
+        try {
+          await call('DELETE', spaceUrl(space, 'folder', { path: rel }), { ifInState: folderState, strict: false });
+        } catch (error) {
+          // It has files (folderAt saw them), so a plain "not found" is a server older than 0.107.0.
+          if (error instanceof SiteError && error.status === 404 && !error.message.startsWith('There is no folder')) throw new Error('This server can\'t delete folders yet. Delete the files in it instead.');
+          throw error;
+        }
+        for (const known of [...fileStates.keys()]) if (known.startsWith(path + '/')) fileStates.delete(known);
+        return;
+      }
       await call('DELETE', spaceUrl(space, 'file', { path: rel }), { ifInState: await stateFor(path), strict: false });
       fileStates.delete(path);
     },
