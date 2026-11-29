@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isRunning, uploadItem, type ActivityItem, type UploadRow } from './lib/activity';
+  import { isRunning, uploadItem, conversionFailure, doclingName, DOCLING_TYPES, type ActivityItem, type ConvertStatus, type UploadRow } from './lib/activity';
   import { onMount, tick, untrack } from 'svelte';
   import { backend, capabilities, type FolderListing, type LoadedDocument } from './lib/backend';
   import { rememberPlacesWhile, showAddress, siteLink, siteTitle } from './lib/site';
@@ -1163,7 +1163,14 @@
         });
         // Keep the row until the listing has the file, so it never blinks out.
         await refreshFolder();
-        uploads = uploads.filter(u => u.path !== relative);
+        uploadedHere.add(relative);
+        if (doclingName(relative) && doclingState === 'ready') {
+          // The space queued its conversion before it answered: show it converting from now until
+          // the activity lists it, so there is no gap between the upload and the conversion (0.57.0).
+          update(relative, { state: 'handing', until: Date.now() + 20_000 });
+        } else {
+          uploads = uploads.filter(u => u.path !== relative);
+        }
         kickActivity();
       } catch (error) {
         update(relative, { state: 'failed', error: error instanceof Error ? error.message : String(error) });
@@ -1185,15 +1192,31 @@
   let uploads = $state<UploadRow[]>([]);
   /** What the space says is happening; empty where the backend can't say (the desktop for now). */
   let activity = $state<ActivityItem[]>([]);
-  const shownActivity = $derived([...uploads.map(uploadItem), ...activity]);
+  /** Files Convert to Markdown is converting afresh, shown converting until the activity lists them. */
+  let convertingHere = $state<string[]>([]);
+  const shownActivity = $derived([
+    ...uploads.map(uploadItem),
+    ...convertingHere.filter(p => !activity.some(i => i.kind === 'conversion' && i.path === p))
+      .map(p => ({ kind: 'conversion' as const, path: p, state: 'handing', message: 'Converting to Markdown with Docling.' })),
+    ...activity,
+  ]);
+  /** The server's word on Docling from the last activity answer ('ready', 'unreachable' or ''). */
+  let doclingState = '';
+  /** Files this page uploaded or asked to convert, and the failures already told (0.57.0): a
+   *  conversion that fails for one of them gets a pop-up once, not only the small chip. */
+  const uploadedHere = new Set<string>();
+  const failureTold = new Set<string>();
   let kickActivity: () => void = () => {};
 
   // Asks every 3 s while something is under way, else every 15 s (presence), only while the page
   // is visible. When work finishes the listing is refreshed at once, so the new name.md appears
   // without waiting for the next poll.
+  /** Whether a space is open, apart from its sync state, so the poll below doesn't restart each
+   *  time the state is read again (0.57.0). */
+  const spaceIsOpen = $derived(openedSpace !== null);
   $effect(() => {
     const dir = root;
-    if (!dir || !openedSpace) { activity = []; return; }
+    if (!dir || !spaceIsOpen) { activity = []; return; }
     let stopped = false, busy = false, again = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let running = new Set<string>();
@@ -1211,6 +1234,20 @@
           if (stopped) return;
           if (out === null) { activity = []; stopped = true; return; }
           activity = out.items;
+          doclingState = out.docling ?? '';
+          // A handed-over upload gives way to its conversion's own item, or goes after a while.
+          if (uploads.some(u => u.state === 'handing')) {
+            const at = Date.now();
+            uploads = uploads.filter(u => u.state !== 'handing'
+              || (at < (u.until ?? 0) && !out.items.some(i => i.kind === 'conversion' && i.path === u.path)));
+          }
+          for (const item of out.items) {
+            if (item.kind !== 'conversion' || item.state !== 'failed' || !item.path || !uploadedHere.has(item.path)) continue;
+            const told = `${item.path}@${item.since ?? ''}`;
+            if (failureTold.has(told)) continue;
+            failureTold.add(told);
+            void message(conversionFailure(basename(item.path), item.reason, item.message), { title: 'Slate Viewer', kind: 'warning' });
+          }
           const now = new Set(out.items.filter(isRunning).map(i => `${i.kind}:${i.path ?? ''}:${i.action ?? ''}`));
           if ([...running].some(key => !now.has(key))) void refreshFolder();
           running = now;
@@ -3523,6 +3560,13 @@
    * and moves the original into `assets/` beside it, linked from the top of the Markdown, then
    * opens the Markdown. mtsync sends the rename as a move, so the original keeps its history. An
    * original already in an `assets/` folder stays there and its Markdown goes in the folder above.
+   *
+   * 0.57.0: on the website a PDF, Word, PowerPoint or Excel file is converted afresh with Docling
+   * first (the space keeps the Markdown it made before, and Docling keeps improving), shown as
+   * converting until it's done; a failure says why in a pop-up and writes nothing. When the copy in
+   * assets/ is there already (the same file dropped again), the question names both files and
+   * Replace takes the old copy away first, so the move no longer fails with "Destination exists".
+   * A file that can't be converted (a picture, a zip) says so.
    */
   async function convertToMarkdown(relative: string) {
     if (!root) return;
@@ -3530,22 +3574,40 @@
     const v = virtualFiles[relative];
     if (!v) return;
     const name = basename(relative);
+    const docling = DOCLING_TYPES.has(v.type);
+    const fresh = docling && !!backend.sync.convertAgain && !!backend.sync.convertStatus;
+    if (!docling && !canConvert(v)) {
+      await message(`${name} can't be converted to Markdown. Convert to Markdown reads PDF, Word, PowerPoint and Excel files, and web pages.`, { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    if (!fresh && !v.text) {
+      await message(`${name} has no text to convert yet. Try again in a minute.`, { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
     const parentOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
     const folder = parentOf(relative);
     const inAssets = folder === 'assets' || folder.endsWith('/assets');
     const docFolder = inAssets ? parentOf(folder) : folder;
     const assetFolder = inAssets ? folder : (folder ? `${folder}/assets` : 'assets');
     const markdown = (docFolder ? `${docFolder}/` : '') + name.replace(/\.[^./]+$/, '') + '.md';
+    const assetCopy = `${assetFolder}/${name}`;
     const target = joinPath(space, markdown);
     const exists = await backend.files.read(target).then(() => true, () => false);
-    if (exists) {
-      const choice = await message(`${basename(target)} already exists. Replace it with the Markdown of ${name}?`, {
+    const oldCopy = !inAssets && (assetCopy in virtualFiles || folderFiles.includes(assetCopy));
+    if (exists || oldCopy) {
+      const same = oldCopy && virtualFiles[assetCopy]?.sha256 && virtualFiles[assetCopy]?.sha256 === v.sha256;
+      const question = exists && oldCopy
+        ? `${basename(target)} and ${assetCopy} already exist. Replace both with ${name}?`
+        : exists ? `${basename(target)} already exists. Replace it with the Markdown of ${name}?`
+        : `${assetCopy} already exists. Replace it with ${name}?`;
+      const choice = await message(`${question}${same ? `\n\n${assetCopy} is the same file.` : ''}\n\nEarlier versions stay in the space's history.`, {
         title: 'Slate Viewer',
         kind: 'warning',
-        buttons: { ok: 'Replace', cancel: 'Cancel' },
+        buttons: { ok: exists && oldCopy ? 'Replace both' : 'Replace', cancel: 'Cancel' },
       });
-      if (choice !== 'Replace') return;
+      if (choice !== 'Replace' && choice !== 'Replace both') return;
     }
+    if (fresh && !(await convertAfresh(relative, v.file, name))) return;
     let text: string;
     try {
       text = await mtsync.text(v.file);
@@ -3554,12 +3616,15 @@
       return;
     }
     if (!inAssets) {
-      // On the website the move makes the folder (and its AGENTS.md) by itself.
-      if (!web) await backend.files.createFolder(joinPath(space, folder), 'assets').catch(() => undefined); // there already
       try {
-        await backend.files.rename(joinPath(space, relative), joinPath(space, `${assetFolder}/${name}`));
+        // The earlier original goes first, so the move has somewhere to go (it stays in the history).
+        if (oldCopy) await backend.files.trash(joinPath(space, assetCopy));
+        // On the website the move makes the folder (and its AGENTS.md) by itself.
+        if (!web) await backend.files.createFolder(joinPath(space, folder), 'assets').catch(() => undefined); // there already
+        await backend.files.rename(joinPath(space, relative), joinPath(space, assetCopy));
       } catch (error) {
         await showError(error);
+        await refreshFolder();
         return;
       }
     }
@@ -3575,6 +3640,50 @@
     await openDocument(target);
   }
 
+  /**
+   * Asks the space to convert `file` again with Docling and waits for it, shown as converting in
+   * Files meanwhile. True once converted; false after saying why it wasn't (a pop-up). A server
+   * without Docling (or an older one) is not a failure: the text it has is used, as before.
+   */
+  async function convertAfresh(relative: string, file: string, name: string): Promise<boolean> {
+    const ask = backend.sync.convertAgain!, status = backend.sync.convertStatus!;
+    convertingHere = [...convertingHere.filter(p => p !== relative), relative];
+    kickActivity();
+    try {
+      let st: ConvertStatus;
+      try {
+        st = await ask(file);
+      } catch (error) {
+        const code = (error as { code?: string; status?: number }).code ?? '';
+        const httpStatus = (error as { status?: number }).status ?? 0;
+        if (code === 'docling_unavailable' || httpStatus === 404 || httpStatus === 405) return true; // no Docling here: keep its text
+        await message(error instanceof Error ? error.message : String(error), { title: 'Slate Viewer', kind: code === 'not_convertible' ? 'info' : 'warning' });
+        return false;
+      }
+      const deadline = Date.now() + 30 * 60_000;
+      while (st.state === 'queued' || st.state === 'converting') {
+        if (Date.now() > deadline) {
+          await message(`${name} is still converting. Try Convert to Markdown again later to save it.`, { title: 'Slate Viewer', kind: 'info' });
+          return false;
+        }
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        st = await status(file);
+      }
+      if (st.state === 'failed') {
+        uploadedHere.delete(relative); // told here, not again from the activity
+        await message(conversionFailure(name, st.reason, st.message), { title: 'Slate Viewer', kind: 'warning' });
+        return false;
+      }
+      return true;
+    } catch (error) {
+      await showError(error);
+      return false;
+    } finally {
+      convertingHere = convertingHere.filter(p => p !== relative);
+      kickActivity();
+    }
+  }
+
   async function loadDescriptions() {
     if (!root) return;
     const dir = root;
@@ -3588,7 +3697,9 @@
     const registration = await mtsync.list().then(list => list.find(r => sameFolder(r.folder, space.folder)), () => undefined);
     if (openedSpace !== space) return;
     const state = registration?.state ?? 'service not running';
-    openedSpace = { ...space, state };
+    // A new object only when the state changed: everything that reads openedSpace runs again on
+    // each assignment, and the activity poll restarted every 3 s because of it (0.57.0).
+    if (state !== space.state) openedSpace = { ...space, state };
     if (syncPendingSince !== null && !syncStillPending(state, syncPendingSince)) {
       syncPendingSince = null;
       historyStamp += 1; // the save has reached the space, so it is in the history now
@@ -3610,8 +3721,9 @@
 
   // Check often while a save is on its way up, otherwise every few seconds (the service writes
   // its status every 3 s).
+  const openedFolder = $derived(openedSpace?.folder ?? null);
   $effect(() => {
-    if (!openedSpace?.folder) return;
+    if (!openedFolder) return;
     const timer = setInterval(() => void refreshSpaceState(), syncPendingSince !== null ? 1000 : 3000);
     return () => clearInterval(timer);
   });

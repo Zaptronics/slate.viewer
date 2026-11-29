@@ -9,7 +9,7 @@ import type { HistoryEntry, HistoryPage } from '../history';
 import type { AccountReceipt, AccountTodo, Receipt, SubmitRefusal, SubmitResult } from '../forms';
 import type { Policies, ReaderReport } from '../policies';
 import type { FolderDescription, SpaceRow, VirtualFile } from '../space';
-import type { ActivityResult } from '../activity';
+import type { ActivityResult, ConvertStatus } from '../activity';
 import { isMarkdownName, withOwnExtension, type SearchMatch } from '../types';
 import type { CardQueryResult, NoticeStatus } from '../cards';
 import { keptListing, type Listed, type ListQuery } from './listing';
@@ -605,6 +605,14 @@ export const backend: Backend = {
       return call<ActivityResult>('GET', spaceUrl(space, 'activity', { viewing }));
     },
     text: async file => (await readFile(file)).file.text,
+    convertAgain: async file => {
+      const { space, rel } = locate(file);
+      return call<ConvertStatus>('POST', spaceUrl(space, 'convert', { path: rel }));
+    },
+    convertStatus: async file => {
+      const { space, rel } = locate(file);
+      return call<ConvertStatus>('GET', spaceUrl(space, 'convert', { path: rel }));
+    },
     login: async () => { location.href = '/login'; },
     cancelLogin: async () => {},
     history: async (file, limit, offset): Promise<HistoryPage> => {

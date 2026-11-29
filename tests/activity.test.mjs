@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { failedLabel, failedWhere, summary } from '../src/lib/activity.ts';
+import { chipLabel, conversionFailure, doclingName, failedLabel, failedWhere, isRunning, summary, uploadItem } from '../src/lib/activity.ts';
 
 // 0.51.0: the line at the top of Files says what failed, in words, instead of "6 failed".
 test('failedLabel names what failed', () => {
@@ -20,4 +20,22 @@ test('summary no longer counts failures', () => {
 test('failedWhere', () => {
   assert.equal(failedWhere({ kind: 'agent', folder: 'news/', state: 'failed', message: '' }), 'news/');
   assert.equal(failedWhere({ kind: 'conversion', path: 'docs/a.pdf', state: 'failed', message: '' }), 'docs/a.pdf');
+});
+
+// 0.57.0: a dropped PDF is busy from drop to done: the upload row hands over as "converting…".
+test('a handed-over upload reads as converting, not uploading', () => {
+  const row = uploadItem({ path: 'docs/a.pdf', state: 'handing', sent: 10, total: 10 });
+  assert.equal(chipLabel(row, Date.now()), 'converting…');
+  assert.ok(isRunning(row));
+  assert.deepEqual(summary([row], Date.now()), ['Converting a.pdf…']);
+  assert.deepEqual(summary([uploadItem({ path: 'b.pdf', state: 'uploading', sent: 1, total: 10 })], Date.now()), ['Uploading 1 file']);
+  assert.equal(chipLabel({ kind: 'conversion', path: 'a.pdf', state: 'converting', message: '' }, Date.now()), 'converting…');
+  assert.ok(doclingName('Report.PDF') && doclingName('a.xlsx') && !doclingName('a.png'));
+});
+
+test('conversion failures in plain words', () => {
+  assert.match(conversionFailure('a.pdf', 'no_text', ''), /scanned pages/);
+  assert.match(conversionFailure('a.pdf', 'unreachable', ''), /isn't answering/);
+  assert.match(conversionFailure('a.pdf', 'missing_content', ''), /Upload the file again/);
+  assert.match(conversionFailure('a.pdf', undefined, 'Docling said no.'), /Docling said no\./);
 });

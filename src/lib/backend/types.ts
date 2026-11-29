@@ -5,7 +5,7 @@
 import type { MenuEntry } from '../menu';
 import type { SearchMatch } from '../types';
 import type { FolderDescription, MtsyncInfo, MtsyncOutput, Registration, SpaceRow, VirtualFile } from '../space';
-import type { ActivityResult } from '../activity';
+import type { ActivityResult, ConvertStatus } from '../activity';
 import type { HistoryPage } from '../history';
 import type { AccountReceipt, AccountTodo, Receipt, SubmitResult } from '../forms';
 import type { Policies, ReaderReport } from '../policies';
@@ -124,6 +124,11 @@ export interface Backend {
     activity(folder: string, viewing: string): Promise<ActivityResult | null>;
     /** The space's text for a synced file (a PDF's Markdown). */
     text(file: string): Promise<string>;
+    /** Asks the space to convert a virtual file again with Docling, ignoring the Markdown it keeps
+     *  (Metatrash 0.109.0); `convertStatus` says how it goes. Absent where it can't be asked (the
+     *  desktop app). */
+    convertAgain?(file: string): Promise<ConvertStatus>;
+    convertStatus?(file: string): Promise<ConvertStatus>;
     login(server: string | null): Promise<void>;
     cancelLogin(): Promise<void>;
     history(file: string, limit: number, offset: number): Promise<HistoryPage>;

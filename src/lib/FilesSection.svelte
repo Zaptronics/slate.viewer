@@ -11,7 +11,7 @@
   import { backend, capabilities } from './backend';
   import { basename, joinPath } from './paths';
   import { siteAddress } from './site';
-  import { canConvert, conflictOriginal, sizeLabel, type FolderDescription, type VirtualFile } from './space';
+  import { conflictOriginal, sizeLabel, type FolderDescription, type VirtualFile } from './space';
   import Section from './Section.svelte';
   import KindIcon from './KindIcon.svelte';
   import ContextMenu from './ContextMenu.svelte';
@@ -616,7 +616,8 @@
       items.push({ text: '&Open', action: () => onOpen(node.path, { newWindow: false }) });
       items.push({ text: capabilities.windows ? 'Open in New &Window' : 'Open in New &Tab', action: () => onOpen(node.path, { newWindow: true }) });
       const v = virtualFiles[node.path];
-      if (v && canConvert(v) && onConvert && editable) items.push({ text: 'Convert to &Markdown', action: () => onConvert(node.path) });
+      // Every virtual file has it (0.57.0): one Docling can't read says so when clicked.
+      if (v && onConvert && editable) items.push({ text: 'Convert to &Markdown', action: () => onConvert(node.path) });
     }
     if (node && canChange(node)) {
       separate();
@@ -753,7 +754,7 @@
             {#if item.kind === 'presence'}
               <span class="who small" title={item.message}>{initials(item.who ?? '')}</span>
             {:else}
-              <span class="chip {tone(item)}" title={chipTitle(item)}>{chipLabel(item, now)}</span>
+              <span class="chip {tone(item)}" title={chipTitle(item)}>{#if isRunning(item)}<span class="spinner in-chip" aria-hidden="true"></span>{/if}{chipLabel(item, now)}</span>
             {/if}
           {/each}
         {/snippet}
@@ -963,6 +964,7 @@
     animation: spin .9s linear infinite;
   }
   .activity .spinner { margin-left: 0; }
+  .chip .spinner.in-chip { width: 8px; height: 8px; margin: 0 4px 0 0; border-width: 1.5px; vertical-align: -1px; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
   .row.conflict { color: #b26a00; }
