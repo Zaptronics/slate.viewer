@@ -1,4 +1,5 @@
-export interface SearchMatch { path: string; line: number; text: string }
+/** `inPrivate`: the match is in the person's Private space, searched beside the open space (0.55.0). */
+export interface SearchMatch { path: string; line: number; text: string; inPrivate?: boolean }
 
 /** `find` highlights a search term once the note is open, starting at `line` (one-based). */
 export type OpenOptions = { newWindow: boolean; find?: string; line?: number };

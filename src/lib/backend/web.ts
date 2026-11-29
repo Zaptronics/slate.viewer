@@ -326,11 +326,15 @@ const askList = (space: string) => (query: ListQuery) => call<ListResult>('GET',
 const listTooLong = (error: unknown) => error instanceof SiteError && error.status === 400 && /limit/i.test(error.message);
 const listPages = { size: 1000 };
 
+/** A Private space's root: /spaces/<username>/private (Metatrash 0.108.0 keeps that name for it). */
+const isPrivateRoot = (root: string) => /^\/spaces\/[^/]+\/private$/.test(root);
+
 async function listedFiles(root: string): Promise<Listed> {
   const { space } = locate(root);
   const listing = await keptListing(askList(space), listed.get(root), listPages, listTooLong);
-  // Keep only the open space's list (or this one, before its watch starts).
-  for (const other of listed.keys()) if (other !== root && other !== watchedRoot) listed.delete(other);
+  // Keep only the open space's list (or this one, before its watch starts), and the Private
+  // space's (username/private), listed beside it (0.55.0).
+  for (const other of listed.keys()) if (other !== root && other !== watchedRoot && !isPrivateRoot(other)) listed.delete(other);
   listed.set(root, listing);
   return listing;
 }

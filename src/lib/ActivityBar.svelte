@@ -8,24 +8,24 @@
     onToggle: (id: SectionId) => void;
     onToggleExpanded: () => void;
     /**
-     * The person's Private space (the website, Metatrash 0.108.0): the button opens it, and
-     * from inside it goes back to the space before. Null hides the button.
+     * The person's Private space (the website): its own section, beside the open space (0.55.0).
+     * `dot` says a workflow task there is new or changed. Null hides it.
      */
-    privateSpace?: { name: string; open: boolean; dot?: boolean } | null;
-    onPrivateSpace?: () => void;
+    privateSpace?: { name: string; dot?: boolean } | null;
   }
 
-  let { sections, expanded, onToggle, onToggleExpanded, privateSpace = null, onPrivateSpace }: Props = $props();
+  let { sections, expanded, onToggle, onToggleExpanded, privateSpace = null }: Props = $props();
 
   const lockIcon = 'M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v9h-13zM12 14.5v2';
 
-  const items: { id: SectionId; label: string; keys: string; icon: string }[] = [
+  const all: { id: SectionId; label: string; keys: string; icon: string }[] = [
     {
       id: 'files',
       label: 'Files',
       keys: 'Ctrl+Shift+E',
       icon: 'M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z',
     },
+    { id: 'private', label: 'Private space', keys: '', icon: lockIcon },
     {
       id: 'search',
       label: 'Search',
@@ -45,33 +45,24 @@
       icon: 'M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3h3M12 8v4.2l2.8 1.8',
     },
   ];
+  const items = $derived(all
+    .filter(item => item.id !== 'private' || privateSpace)
+    .map(item => (item.id === 'private' && privateSpace ? { ...item, label: privateSpace.name } : item)));
 </script>
 
 <nav class="activity" class:expanded aria-label="Sidebar sections">
-  {#if privateSpace}
-    <button
-      class="item private"
-      class:on={privateSpace.open}
-      aria-pressed={privateSpace.open}
-      title={privateSpace.open ? `Back to the space before ${privateSpace.name}` : `Open ${privateSpace.name}: only ever yours`}
-      onclick={() => onPrivateSpace?.()}
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d={lockIcon} /></svg>
-      <!-- A red dot: a workflow task there is new or changed (Collumii workflows, 0.54.0). -->
-      {#if privateSpace.dot}<i class="dot" aria-label="New tasks"></i>{/if}
-      {#if expanded}<span>{privateSpace.name}</span>{/if}
-    </button>
-  {/if}
   {#each items as item (item.id)}
     <button
       class="item"
       data-section={item.id}
       class:on={sections[item.id]}
       aria-pressed={sections[item.id]}
-      title="{sections[item.id] ? 'Hide' : 'Show'} {item.label} ({item.keys})"
+      title="{sections[item.id] ? 'Hide' : 'Show'} {item.label}{item.keys ? ` (${item.keys})` : ''}"
       onclick={() => onToggle(item.id)}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d={item.icon} /></svg>
+      <!-- A red dot: a workflow task in the Private space is new or changed (Collumii workflows). -->
+      {#if item.id === 'private' && privateSpace?.dot}<i class="dot" aria-label="New tasks"></i>{/if}
       {#if expanded}<span>{item.label}</span>{/if}
     </button>
   {/each}
@@ -100,7 +91,6 @@
     position: relative; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 11px;
     font: inherit; color: var(--side-muted); background: none; border: 0; cursor: pointer; text-align: left; white-space: nowrap;
   }
-  .item.private { margin-bottom: 4px; border-bottom: 1px solid var(--side-border); }
   .dot { position: absolute; left: 26px; top: 8px; width: 8px; height: 8px; border-radius: 50%; background: #d93025; box-shadow: 0 0 0 2px var(--side-bg, #fff); }
   .item:hover { color: var(--side-fg); background: var(--side-hover); }
   .item.on { color: var(--side-accent); }

@@ -8,7 +8,8 @@
   interface Props {
     root: string | null;
     query: string;
-    onOpen: (relative: string, options: OpenOptions) => void;
+    /** `inPrivate`: the result is in the Private space, not the open space (0.55.0). */
+    onOpen: (relative: string, options: OpenOptions, inPrivate: boolean) => void;
     onSearch: (query: string, rank: boolean) => Promise<{ matches: SearchMatch[]; truncated: boolean }>;
   }
 
@@ -79,11 +80,12 @@
 
   // Results grouped by file, in the order they were found.
   const grouped = $derived.by(() => {
-    const groups: { path: string; matches: SearchMatch[] }[] = [];
+    const groups: { key: string; path: string; inPrivate: boolean; matches: SearchMatch[] }[] = [];
     for (const match of results) {
       const last = groups.at(-1);
-      if (last?.path === match.path) last.matches.push(match);
-      else groups.push({ path: match.path, matches: [match] });
+      const inPrivate = !!match.inPrivate;
+      if (last?.path === match.path && last.inPrivate === inPrivate) last.matches.push(match);
+      else groups.push({ key: `${inPrivate ? 'p' : 'o'}:${match.path}`, path: match.path, inPrivate, matches: [match] });
     }
     return groups;
   });
@@ -145,13 +147,14 @@
       {:else if searchedFor && results.length === 0}
         <p class="empty">No matches for “{searchedFor}”.</p>
       {/if}
-      {#each grouped as group (group.path)}
-        <button class="row result-file" title={group.path} onclick={event => onOpen(group.path, { newWindow: isNewWindowClick(event), find: findTerm, line: group.matches.find(m => m.line > 0)?.line })}>
-          {displayName(basename(group.path))}<span class="where">{group.path}</span>
+      {#each grouped as group (group.key)}
+        <button class="row result-file" title={group.inPrivate ? `${group.path} (Private space)` : group.path} onclick={event => onOpen(group.path, { newWindow: isNewWindowClick(event), find: findTerm, line: group.matches.find(m => m.line > 0)?.line }, group.inPrivate)}>
+          <!-- A padlock: in the Private space. No mark: in the open space (Dave, 0.55.0). -->
+          {#if group.inPrivate}<svg class="lock" viewBox="0 0 24 24" aria-label="Private space"><path d="M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v9h-13zM12 14.5v2" /></svg>{/if}{displayName(basename(group.path))}<span class="where">{group.path}</span>
         </button>
         {#each group.matches.filter(m => m.line > 0) as match (match.line)}
           {@const parts = highlight(match.text, searchedFor, searchedMode === 'best')}
-          <button class="row result-line" onclick={event => onOpen(group.path, { newWindow: isNewWindowClick(event), find: findTerm, line: match.line })}>
+          <button class="row result-line" onclick={event => onOpen(group.path, { newWindow: isNewWindowClick(event), find: findTerm, line: match.line }, group.inPrivate)}>
             <span class="line">{match.line}</span>{#each parts as part, i (i)}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
           </button>
         {/each}
@@ -186,6 +189,7 @@
   }
   .row:hover { background: var(--side-hover); }
   .result-file { margin-top: 6px; font-weight: 600; }
+  .lock { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--side-muted); }
   .where { display: block; font-weight: 400; font-size: 11px; color: var(--side-muted); overflow: hidden; text-overflow: ellipsis; }
   .result-line { padding-left: 18px; color: var(--side-muted); font-size: 12px; }
   .line { display: inline-block; min-width: 26px; color: var(--side-muted); opacity: .7; }

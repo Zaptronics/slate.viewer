@@ -3,7 +3,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { backend, capabilities, type FolderListing, type LoadedDocument } from './lib/backend';
   import { rememberPlacesWhile, showAddress, siteLink, siteTitle } from './lib/site';
-  import { lastOtherSpace, pickerSession, privateSpaceOf, rememberSpace, spaceAddress, spaceOfPath, type PickerSession } from './lib/siteSpaces';
+  import { pickerSession, privateSpaceOf, rememberSpace, spaceOfPath, type PickerSession } from './lib/siteSpaces';
   import SettingsDialog from './lib/SettingsDialog.svelte';
   import type { SlateChangesEndDetail, SlateCompareEndDetail, SlateEditorApi, SlateFillEndDetail, SlateForm, SlateFormAnswers, SlateFormSubmitDetail, SlateModeChangeDetail, SlateOutline, SlateOutlineHeading, SlateUploadedAttachment, SlateWorkspaceMode } from '../public/slate/slate-editor';
   import { basename, dirname, extname, joinPath, toLocalPath } from './lib/paths';
@@ -18,6 +18,7 @@
   } from './lib/prefs';
   import { resolveWikiLink, noteFileName } from './lib/wiki';
   import { firstNote, homeNote, isHiddenFile, hasOwnExtension, isMarkdownName, isSpaceFolderFile, withOwnExtension } from './lib/types';
+  import type { OpenOptions, SearchMatch } from './lib/types';
   import { cardHost, hasCards } from './lib/cards';
   import ActivityBar from './lib/ActivityBar.svelte';
   import SidePanel from './lib/SidePanel.svelte';
@@ -142,7 +143,7 @@
   let drawer = $state<SectionId | null>(null);
   const openSections = $derived(narrow
     ? (drawer ? [drawer] : [])
-    : SECTION_IDS.filter(id => sections[id] && !(id === 'outline' && outlinePinned)));
+    : SECTION_IDS.filter(id => sections[id] && !(id === 'outline' && outlinePinned) && (id !== 'private' || !!privateSpace)));
   const shownSections = $derived(narrow ? { ...Object.fromEntries(SECTION_IDS.map(id => [id, id === drawer])) } as typeof sections : sections);
   let theme = $state<ThemePref>(themePref());
   let showHidden = $state(showHiddenPref());
@@ -162,13 +163,6 @@
   const privateSpace = $derived(web ? privateSpaceOf(siteSession) : null);
   const openSpaceName = $derived(web ? siteSession?.spaces.find(s => s.space === spaceOfPath(root))?.name : undefined);
 
-  /** The Private space button: opens it, or from inside it goes back to the space before. */
-  function togglePrivateSpace() {
-    if (!privateSpace) return;
-    const target = spaceOfPath(root) !== privateSpace.space ? privateSpace.space
-      : lastOtherSpace(privateSpace.space) ?? siteSession?.spaces.find(s => s.owned && !s.privateSpace)?.space ?? 'public';
-    if (target) location.href = spaceAddress(target);
-  }
   /** On the website: the signed-in account's name, for the account menu. */
   let account = $state('');
   /** metatrash.com: the Settings dialog's address (#settings/<tab>…, without the #), or null. */
@@ -199,6 +193,18 @@
 
   /** The open document relative to the folder root, or null when it is outside it. */
   const currentRelative = $derived(root && path ? relativeIn(root, path) : null);
+
+  // ---- The Private space beside the open space (the website, 0.55.0) -----------------
+  // The sidebar keeps the open space (Files, New, Rename, Search's first results); a file opened
+  // from the Private space section opens beside it. The server checks each read and save against
+  // the file's own space, so nothing of one space goes through the other.
+
+  /** The Private space's root (/spaces/<username>/private), or null. */
+  const privateRoot = $derived(privateSpace ? `/spaces/${privateSpace.space}` : null);
+  /** The open space is the Private space itself: then its section shows the same as Files. */
+  const inPrivateSpace = $derived(!!privateRoot && root === privateRoot);
+  /** The open document relative to the Private space when it is open beside the space, or null. */
+  const besideRelative = $derived(web && privateRoot && !inPrivateSpace && path ? relativeIn(privateRoot, path) : null);
 
   $effect(() => {
     const flags = `${dirty ? '• ' : ''}${name}${missingOnDisk ? ' (deleted on disk)' : ''}${readOnly && !web ? ' [read only]' : ''}${root ? ` - ${basename(root)}` : ''}`;
@@ -756,12 +762,13 @@
   }
 
   /** Opens a file from the sidebar or Go to File; `find` highlights a search term once loaded. */
-  async function openFromFolder(relative: string, { newWindow = false, find, line }: { newWindow?: boolean; find?: string; line?: number } = {}) {
-    if (!root) return;
-    const target = joinPath(root, relative);
+  async function openFromFolder(relative: string, { newWindow = false, find, line }: { newWindow?: boolean; find?: string; line?: number } = {}, base: string | null = root) {
+    if (!base) return;
+    const target = joinPath(base, relative);
     // On the website a picture shows here (0.41.1); before, it opened as an empty note. Other
     // files the space keeps outside Git (a PDF, a zip) open in a new tab, where they download.
-    const virtual = web ? virtualFiles[relative] : undefined;
+    // (The open space's only: a Private space file beside it opens as a file, 0.55.0.)
+    const virtual = web && base === root ? virtualFiles[relative] : undefined;
     if (virtual && !MARKDOWN_EXTENSIONS.includes(extname(target).toLowerCase())) {
       if (!newWindow && SHOWN_PICTURES.has(virtual.type)) showPicture(relative, virtual);
       else await backend.opener.path(target).catch(showError);
@@ -1245,6 +1252,36 @@
   }
 
   /** Deletes a file or folder (and everything in it) to the Recycle Bin, after asking. */
+  /**
+   * The website: the deleteLock settings that could stop deleting `relative`, read from the
+   * folders around it and, for a folder, the folders in it (the first 40).
+   */
+  async function deleteLocksHere(relative: string, isFolder: boolean): Promise<FolderDescription[]> {
+    if (!root) return [];
+    const own = isFolder ? relative + '/' : relative;
+    const folders = new Set<string>(['']);
+    for (let i = own.indexOf('/'); i >= 0; i = own.indexOf('/', i + 1)) folders.add(own.slice(0, i + 1));
+    if (isFolder) {
+      const inside = new Set<string>();
+      for (const f of [...folderFiles, ...emptyFolders.map(e => e + '/')]) {
+        if (!f.toLowerCase().startsWith(own.toLowerCase())) continue;
+        for (let i = f.indexOf('/', own.length); i >= 0 && inside.size < 40; i = f.indexOf('/', i + 1)) inside.add(f.slice(0, i + 1));
+      }
+      for (const f of inside) folders.add(f);
+    }
+    const base = root;
+    const found = await Promise.all([...folders].map(async folder => {
+      try {
+        const doc = await backend.files.read(joinPath(base, folder + '.metatrash.json'));
+        const lock = (JSON.parse(doc.text) as { deleteLock?: unknown }).deleteLock;
+        return lock === 'folder' || lock === 'all' ? ({ folder, deleteLock: lock } as unknown as FolderDescription) : null;
+      } catch {
+        return null;
+      }
+    }));
+    return found.filter((d): d is FolderDescription => d !== null);
+  }
+
   async function deleteEntry(relative: string, isFolder: boolean) {
     if (!root) return;
     if (!canManageFiles) { await refuseReadOnly(); return; }
@@ -1253,9 +1290,11 @@
       await message(`Can't delete it. ${lockedNote}`, { title: 'Slate Viewer', kind: 'info' });
       return;
     }
-    // Protected from deleting in a folder's properties (Metatrash 0.108.0). On the website the
-    // server says so instead, as it doesn't send these settings with the file list.
-    const lockedFolder = openedSpace ? deleteLockOf(descriptions, relative, isFolder) : null;
+    // Protected from deleting in a folder's properties (Metatrash 0.108.0), said before asking
+    // (0.55.0). The website's file list doesn't carry these settings, so it reads the folders'
+    // settings files; the server still refuses anything this misses.
+    const lockedFolder = web ? deleteLockOf(await deleteLocksHere(relative, isFolder), relative, isFolder)
+      : openedSpace ? deleteLockOf(descriptions, relative, isFolder) : null;
     if (lockedFolder !== null) {
       const where = lockedFolder === '' ? 'The top folder of this space' : `The folder ${lockedFolder.replace(/\/$/, '')}`;
       await message(`Can't delete it. ${where} is protected from deleting. To delete it, turn that off in the folder's properties (Security) first.`, { title: 'Slate Viewer', kind: 'info' });
@@ -1320,8 +1359,35 @@
     rememberSession();
   }
 
-  function searchFolder(query: string, rank: boolean) {
-    return backend.files.search(root!, query, showHidden, rank);
+  /**
+   * Searches the open space and, on the website, the Private space beside it (0.55.0): the two
+   * lists mixed, file by file, the Private space's marked with a padlock.
+   */
+  async function searchFolder(query: string, rank: boolean) {
+    const at = privateRoot;
+    if (!web || !at || inPrivateSpace) return backend.files.search(root!, query, showHidden, rank);
+    const [open, mine] = await Promise.all([
+      backend.files.search(root!, query, showHidden, rank),
+      backend.files.search(at, query, showHidden, rank).catch(() => ({ matches: [], truncated: false })),
+    ]);
+    const byFile = (matches: SearchMatch[], inPrivate: boolean) => {
+      const files: SearchMatch[][] = [];
+      for (const m of matches) {
+        const last = files.at(-1);
+        const match = inPrivate ? { ...m, inPrivate } : m;
+        if (last && last[0].path === m.path) last.push(match);
+        else files.push([match]);
+      }
+      return files;
+    };
+    const a = byFile(open.matches, false), b = byFile(mine.matches, true);
+    const matches: SearchMatch[] = [];
+    for (let i = 0; i < Math.max(a.length, b.length); i++) matches.push(...(a[i] ?? []), ...(b[i] ?? []));
+    return { matches, truncated: open.truncated || mine.truncated };
+  }
+
+  function openSearchResult(relative: string, options: OpenOptions, inPrivate: boolean) {
+    void openFromFolder(relative, options, inPrivate ? privateRoot : root);
   }
 
   async function showSearch() {
@@ -2493,7 +2559,43 @@
 
   /** The open space's record pointers (workflow task and record files), path -> record ID. */
   let recordFiles = $state<Record<string, string>>({});
-  const currentRecord = $derived(web && currentRelative !== null ? recordFiles[currentRelative] ?? null : null);
+
+  // The Private space's files, listed beside the open space while its section shows or a search
+  // looks there (0.55.0). In the Private space itself, Files has them already.
+  let privateFiles = $state<string[]>([]);
+  let privateEmptyFolders = $state<string[]>([]);
+  let privateRecords = $state<Record<string, string>>({});
+  let privateTruncated = $state(false);
+  let privateProblem = $state('');
+  /** Task files (record pointers) whose record is new or changed for the person: bold, like unread files. */
+  let unreadTasks = $state<string[]>([]);
+  let privateRequest = 0;
+  const currentRecord = $derived(!web ? null
+    : currentRelative !== null ? recordFiles[currentRelative] ?? null
+    : besideRelative !== null ? privateRecords[besideRelative] ?? null : null);
+
+  async function listPrivate() {
+    const at = privateRoot;
+    if (!web || !at || inPrivateSpace) return;
+    const request = ++privateRequest;
+    try {
+      const listing = await backend.files.list(at, showHidden);
+      if (request !== privateRequest || at !== privateRoot) return;
+      privateFiles = listing.files;
+      privateEmptyFolders = listing.emptyFolders;
+      privateTruncated = listing.truncated;
+      privateRecords = backend.sync.records?.(at) ?? {};
+      privateProblem = '';
+    } catch (error) {
+      if (request === privateRequest) privateProblem = (error as Error).message;
+    }
+  }
+
+  $effect(() => {
+    if (!web || !privateRoot || inPrivateSpace || !sections.private) return;
+    void showHidden;
+    untrack(() => void listPrivate());
+  });
   let recordView = $state<RecordView | null>(null);
   let recordProblem = $state('');
   let recordBusy = $state(false);
@@ -2525,7 +2627,10 @@
   async function loadTasks() {
     if (!web || !privateSpace || tasksOff) return;
     try {
-      tasksUnread = (await fetchTasks()).some(t => t.unread);
+      const tasks = await fetchTasks();
+      tasksUnread = tasks.some(t => t.unread);
+      unreadTasks = tasks.filter(t => t.unread).map(t => t.path);
+      if (sections.private && !inPrivateSpace) void listPrivate();
     } catch (error) {
       // A site without workflows (not Enterprise, or before Collumii 0.96.84) has no such route.
       if ((error as AccountError).status === 404) tasksOff = true;
@@ -2884,7 +2989,13 @@
 
   /** Why the open document can't be edited (a read-only space), or null. */
   const lockReason = $derived.by(() => {
-    if (!openedSpace || !path) return null;
+    if (!path) return null;
+    if (besideRelative !== null) {
+      if (isSpaceFolderFile(besideRelative)) return `${besideRelative} keeps the Private space's settings: change them in the folder's properties.`;
+      if (privateRecords[besideRelative]) return `${besideRelative} is a workflow record: Collumii keeps it, so it can't be edited. Use the bar above it.`;
+      return null;
+    }
+    if (!openedSpace) return null;
     const rel = currentRelative;
     if (rel === null) return null;
     if (publishedView?.path === path) return 'You are reading the published version. Choose Show Draft above the document to see the file as it is now, and edit it.';
@@ -3507,6 +3618,7 @@
           separator,
           { text: 'Read Only (&Checklist Mode)', keys: 'Ctrl+Shift+R', checked: readOnly, action: () => void toggleReadOnly() },
           { text: '&Files', keys: 'Ctrl+Shift+E', checked: sections.files, action: () => toggleSection('files') },
+          ...(privateSpace ? [{ text: 'Private &Space', checked: sections.private, action: () => toggleSection('private') }] : []),
           { text: 'Searc&h', checked: sections.search, action: () => toggleSection('search') },
           { text: 'Document &Navigation', keys: 'Ctrl+Shift+O', checked: sections.outline, action: toggleOutline },
           { text: 'Pin Document Navi&gation', checked: outlinePinned, action: toggleOutlinePinned },
@@ -4147,8 +4259,7 @@
 />
 <div class="layout" class:narrow>
   <ActivityBar sections={shownSections} expanded={activityLabels && !narrow} onToggle={toggleSection} onToggleExpanded={toggleActivityLabels}
-    privateSpace={privateSpace ? { name: privateSpace.name, open: spaceOfPath(root) === privateSpace.space, dot: tasksUnread } : null}
-    onPrivateSpace={togglePrivateSpace}
+    privateSpace={privateSpace ? { name: privateSpace.name, dot: tasksUnread } : null}
   />
   {#if openSections.length}
     <div class="side" style:width="{sidebarWidth}px">
@@ -4201,12 +4312,39 @@
               reveal={revealFolder}
               onOpenSpace={() => (spaceDialog = true)}
             />
+          {:else if id === 'private'}
+            {#if inPrivateSpace}
+              <p class="side-note">This is your Private space: its files are in Files.</p>
+            {:else if privateProblem && privateFiles.length === 0}
+              <p class="side-note">Your Private space couldn't be listed: {privateProblem}</p>
+            {:else}
+              <FilesSection
+                root={privateRoot}
+                spaceName={privateSpace?.name}
+                files={privateFiles}
+                emptyFolders={privateEmptyFolders}
+                truncated={privateTruncated}
+                current={besideRelative}
+                recentFolders={[]}
+                rootKind="space"
+                onOpen={(relative, options) => void openFromFolder(relative, options, privateRoot)}
+                onCreate={async () => false}
+                editable={false}
+                locked={Object.keys(privateRecords)}
+                {showHidden}
+                onToggleHidden={toggleShowHidden}
+                unread={unreadTasks}
+                onCloseFolder={() => {}}
+                onChooseFolder={() => {}}
+                onOpenFolder={() => {}}
+              />
+            {/if}
           {:else if id === 'search'}
             <SearchSection
               bind:this={searchSection}
               bind:query={searchQuery}
               {root}
-              onOpen={(relative, options) => void openFromFolder(relative, options)}
+              onOpen={openSearchResult}
               onSearch={searchFolder}
             />
           {:else if id === 'history'}
@@ -4482,4 +4620,5 @@
     0%, 100% { box-shadow: 0 0 0 0 transparent; }
     50% { box-shadow: 0 0 0 3px var(--accent, #3b82f6); }
   }
+  .side-note { margin: 10px 14px; color: var(--side-muted); font-size: 12px; }
 </style>
