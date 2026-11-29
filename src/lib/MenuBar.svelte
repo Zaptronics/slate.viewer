@@ -84,7 +84,7 @@
       handled();
       const target = subOpen ? sub[subRow] : items[row];
       if (usable(target)) run(target);
-    } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) {
+    } else if (event.key?.length === 1 && !event.ctrlKey && !event.metaKey) {
       // An access key inside the open menu.
       const list = subOpen ? sub : items;
       const index = list.findIndex(e => usable(e) && accessKey(e.text) === event.key.toLowerCase());

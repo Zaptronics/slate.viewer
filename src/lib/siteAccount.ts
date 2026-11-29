@@ -177,7 +177,9 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: Record<strin
 
 /** A POST to one of the account routes an extension adds, such as Collumii's workflows/<action> (Viewer 0.54.0). */
 export function accountPost<T>(path: string, body: Record<string, unknown>): Promise<T> {
-  return call<T>('POST', path, body);
+  // Paths here are written as "workflows/tasks"; the account routes start with a slash (0.56.1:
+  // without it every workflow call went to /api/v1/site/accountworkflows/... and answered 404).
+  return call<T>('POST', path.startsWith('/') ? path : `/${path}`, body);
 }
 
 /** Running a folder action again on every file it covers (Metatrash 0.101.0): confirm false asks how many and who

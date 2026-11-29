@@ -167,7 +167,13 @@ let watchedState: string | null = null;
 let watchedDoc: string | null = null;
 let watchGeneration = 0;
 let watchListening = false;
-const watcher = createPoller(poll, { intervalMs: POLL_MS });
+// The server holds a list asked with after=<state> until the space moves or about 25 seconds
+// pass (Metatrash 0.34.0, as Metatrash Sync does), so the site asks again almost at once and
+// hears of a change as it happens, instead of asking every few seconds for nothing (0.56.1).
+const WAIT_AGAIN_MS = 500;
+/** The request may be held this long; past it the poller gives up on it and asks again. */
+const WAIT_TIMEOUT_MS = 40_000;
+const watcher = createPoller(poll, { intervalMs: WAIT_AGAIN_MS, timeoutMs: WAIT_TIMEOUT_MS });
 
 function watchAvailable() {
   return !!watchedRoot && document.visibilityState === 'visible' && navigator.onLine !== false;
@@ -196,8 +202,15 @@ async function poll(signal: AbortSignal) {
   const generation = watchGeneration;
   const state = watchedState;
   const { space } = locate(root);
-  const out = await call<ListResult>('GET', spaceUrl(space, 'files', state ? { since: state } : { limit: 1 }), undefined, signal);
+  const asked = performance.now();
+  const out = await call<ListResult & { retryAfterSeconds?: number }>('GET', spaceUrl(space, 'files', state ? { since: state, after: state } : { limit: 1 }), undefined, signal);
   if (signal.aborted || root !== watchedRoot || generation !== watchGeneration || state !== watchedState) return;
+  // Nothing changed and the server didn't wait (it is holding as many as it may, or something on
+  // the way doesn't hold requests): back off like a failure, to the old pace or slower.
+  const unchanged = !!state && out.state === state && !out.files.length && !(out.removed ?? []).length;
+  if (unchanged && (out.retryAfterSeconds || performance.now() - asked < 2000)) {
+    throw new SiteError('The space was not watched this time.', 200, 'not_held', undefined, Math.max(POLL_MS, (out.retryAfterSeconds ?? 0) * 1000));
+  }
   watchedState = out.state;
   if (!state) return; // Initial baseline; the normal file listing supplies UI data.
   const changed = [...out.files.map(f => f.path), ...(out.removed ?? [])];

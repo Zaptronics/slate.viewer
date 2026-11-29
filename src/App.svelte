@@ -648,6 +648,7 @@
 
   let folderRefreshTimer: ReturnType<typeof setTimeout> | undefined;
   function onFolderChange() {
+    kickActivity();
     clearTimeout(folderRefreshTimer);
     folderRefreshTimer = setTimeout(() => void refreshFolder(), 300);
     refreshCardsSoon();
@@ -1201,7 +1202,9 @@
       if (busy) { again = true; return; }
       busy = true;
       clearTimeout(timer);
-      let delay = 15000;
+      // Idle, ask every 45 seconds: often enough to stay listed as here (the server forgets
+      // someone after a minute), and a change to the space asks at once (0.56.1; it was 15).
+      let delay = 45000;
       try {
         if (document.visibilityState === 'visible') {
           const out = await backend.sync.activity(dir, untrack(() => currentRelative) ?? '');
@@ -4378,7 +4381,8 @@
   function webKeepsKey(event: KeyboardEvent): boolean {
     if (!(event.ctrlKey || event.metaKey)) return false;
     if (event.altKey) return event.code === 'KeyO' || event.code === 'KeyM';
-    const key = event.key.toLowerCase();
+    // Picking a suggestion from a list (a datalist) sends a keydown with no key (0.56.1).
+    const key = (event.key ?? '').toLowerCase();
     if (['n', 'w', 'o', '=', '+', '-', '_', '0'].includes(key) && !event.shiftKey) return true;
     if (key === 'r') return true;
     return !event.shiftKey && /^Digit[1-9]$/.test(event.code);
@@ -4391,7 +4395,7 @@
       return;
     }
     // Alt+F, Alt+V… open the title bar's menus.
-    if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.length === 1 && titleBar?.openMenuByKey(event.key)) {
+    if (event.altKey && !event.ctrlKey && !event.metaKey && event.key?.length === 1 && titleBar?.openMenuByKey(event.key)) {
       event.preventDefault();
       return;
     }
@@ -4402,7 +4406,8 @@
       else findBar.next();
       return;
     }
-    const key = event.key.toLowerCase();
+    // Picking a suggestion from a list (a datalist) sends a keydown with no key (0.56.1).
+    const key = (event.key ?? '').toLowerCase();
     const shift = event.shiftKey;
     const handle = (action: () => unknown) => { event.preventDefault(); void action(); };
     // The browser keeps its own Ctrl+N, Ctrl+W, Ctrl+O, Ctrl+1…, zoom and Ctrl+Shift+R (reload).
