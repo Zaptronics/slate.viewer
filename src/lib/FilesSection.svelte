@@ -1,3 +1,11 @@
+<script lang="ts" module>
+  /**
+   * The file or folder being dragged, shared by every Files list on the page (0.56.0), so one
+   * list can take a drop from another: Files and the Private space section show two spaces.
+   */
+  let draggedAcross: { root: string; path: string; folder: boolean } | null = null;
+</script>
+
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { backend, capabilities } from './backend';
@@ -84,13 +92,18 @@
     onDismissUpload?: (path: string) => void;
     /** A folder was opened in the tree: the app shows its home page, if it has one (0.44.3). */
     onFolderOpen?: (folder: string) => void;
+    /**
+     * A file or folder dropped here from another Files list (another space), or dragged within this
+     * one with Ctrl held (a copy) (0.56.0). `copy` keeps the original; otherwise it moves.
+     */
+    onDropAcross?: (from: { root: string; path: string; folder: boolean }, toFolder: string, copy: boolean) => Promise<void>;
   }
 
   let {
     root, files, truncated, current, recentFolders, rootKind = 'folder', onOpen, onCreate, onCloseFolder, onChooseFolder, onOpenFolder,
     descriptions = [], reveal = null, onOpenSpace, emptyFolders = [], editable = true, locked = [],
     onCreateFolder, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
-    virtualFiles = {}, spaceName, onConvert, onUpload, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName,
+    virtualFiles = {}, spaceName, onConvert, onUpload, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName, onDropAcross,
   }: Props = $props();
 
   // ---- Activity --------------------------------------------------------------------
@@ -451,17 +464,28 @@
   const DRAG_TYPE = 'application/x-slate-viewer-path';
 
   function onDragStart(event: DragEvent, node: Node) {
-    if (!canChange(node) || !onMove || !event.dataTransfer) { event.preventDefault(); return; }
-    dragging = { path: node.path, folder: node.folder };
+    if (!event.dataTransfer || !root || (!canChange(node) && !onDropAcross) || (!onMove && !onDropAcross)) { event.preventDefault(); return; }
+    // A locked file can still be copied out (with Ctrl), never moved.
+    if (canChange(node) && onMove) dragging = { path: node.path, folder: node.folder };
+    draggedAcross = { root, path: node.path, folder: node.folder };
     // Only our own type, so dropping on the document doesn't paste the path into it.
     event.dataTransfer.setData(DRAG_TYPE, node.path);
-    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.effectAllowed = canChange(node) ? 'copyMove' : 'copy';
   }
 
   function onDragEnd() {
     dragging = null;
     dropTarget = null;
+    draggedAcross = null;
     clearTimeout(expandTimer);
+  }
+
+  /** A drag from another Files list (another space) that this one can take, or Ctrl held over this one. */
+  function acrossDrag(event: DragEvent): { root: string; path: string; folder: boolean } | null {
+    const from = draggedAcross;
+    if (!from || !onDropAcross || !editable || !root) return null;
+    if (from.root === root && !(event.ctrlKey || event.metaKey)) return null;
+    return from;
   }
 
   /** Whether the dragged item can move into `folder`: not where it already is, nor into itself. */
@@ -476,15 +500,17 @@
 
   /** Over a folder row the target is that folder; over a file, the file's folder; elsewhere, the root. */
   function onDragOver(event: DragEvent, folder: string, hovered: Node | null = null) {
-    const upload = bringsFiles(event);
-    if (!dragging && !upload) return;
+    const upload = !draggedAcross && bringsFiles(event);
+    const across = acrossDrag(event);
+    if (!dragging && !upload && !across) return;
     event.stopPropagation();
-    if (!upload && !canDropInto(folder)) {
+    const intoItself = across && across.root === root && across.folder && (folder === across.path || folder.startsWith(across.path + '/'));
+    if (across ? intoItself : !upload && !canDropInto(folder)) {
       if (dropTarget !== null) dropTarget = null;
       return;
     }
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = upload ? 'copy' : 'move';
+    if (event.dataTransfer) event.dataTransfer.dropEffect = upload || (across && (event.ctrlKey || event.metaKey)) ? 'copy' : 'move';
     if (dropTarget !== folder) {
       dropTarget = folder;
       clearTimeout(expandTimer);
@@ -507,7 +533,13 @@
     event.stopPropagation();
     const moving = dragging;
     const folder = dropTarget;
+    const across = acrossDrag(event);
     onDragEnd();
+    if (across && folder !== null) {
+      expandTo(folder);
+      await onDropAcross?.(across, folder, event.ctrlKey || event.metaKey);
+      return;
+    }
     const dropped = Array.from(event.dataTransfer?.files ?? []);
     if (!moving && folder !== null && dropped.length && onUpload && editable) {
       expandTo(folder);
@@ -773,7 +805,7 @@
                   style:padding-left="{8 + depth * 14}px"
                   data-folder={node.path}
                   title={describe(node.path, true) ?? undefined}
-                  draggable={canChange(node) && !!onMove}
+                  draggable={(canChange(node) && !!onMove) || !!onDropAcross}
                   onclick={() => openOrClose(node.path)}
                   oncontextmenu={event => showMenu(event, node)}
                   onkeydown={event => onRowKeydown(event, node)}
@@ -817,7 +849,7 @@
                   class:dragged={dragging?.path === node.path}
                   class:to-read={todoSet.has(node.path)}
                   title={todoSet.has(node.path) ? `${fileTitle(node)}\n${fileTodo(node.path)}` : fileTitle(node)}
-                  draggable={canChange(node) && !!onMove}
+                  draggable={(canChange(node) && !!onMove) || !!onDropAcross}
                   onclick={event => onOpen(node.path, { newWindow: isNewWindowClick(event) })}
                   onauxclick={event => { if (event.button === 1) onOpen(node.path, { newWindow: true }); }}
                   oncontextmenu={event => showMenu(event, node)}

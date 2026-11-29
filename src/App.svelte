@@ -3,7 +3,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { backend, capabilities, type FolderListing, type LoadedDocument } from './lib/backend';
   import { rememberPlacesWhile, showAddress, siteLink, siteTitle } from './lib/site';
-  import { pickerSession, privateSpaceOf, rememberSpace, spaceOfPath, type PickerSession } from './lib/siteSpaces';
+  import { lastOtherSpace, pickerSession, privateSpaceOf, rememberSpace, spaceAddress, spaceOfPath, type PickerSession } from './lib/siteSpaces';
   import SettingsDialog from './lib/SettingsDialog.svelte';
   import type { SlateChangesEndDetail, SlateCompareEndDetail, SlateEditorApi, SlateFillEndDetail, SlateForm, SlateFormAnswers, SlateFormSubmitDetail, SlateModeChangeDetail, SlateOutline, SlateOutlineHeading, SlateUploadedAttachment, SlateWorkspaceMode } from '../public/slate/slate-editor';
   import { basename, dirname, extname, joinPath, toLocalPath } from './lib/paths';
@@ -108,6 +108,8 @@
   let propertiesFor = $state<string | null>(null);
   /** The Properties page a #properties link asked for (its guide's name), else General. */
   let propertiesPage = $state('general');
+  /** Folder Properties is for the Private space section (0.56.0), not Files. */
+  let propertiesInPrivate = $state(false);
   let revealFolder = $state<string | null>(null);
   let docBytes = $state(0);
   /** The file's text as it was on disk when loaded or last saved, to notice changes made elsewhere. */
@@ -1256,20 +1258,20 @@
    * The website: the deleteLock settings that could stop deleting `relative`, read from the
    * folders around it and, for a folder, the folders in it (the first 40).
    */
-  async function deleteLocksHere(relative: string, isFolder: boolean): Promise<FolderDescription[]> {
-    if (!root) return [];
+  async function deleteLocksHere(relative: string, isFolder: boolean, base: string | null = root,
+    files: string[] = folderFiles, empty: string[] = emptyFolders): Promise<FolderDescription[]> {
+    if (!base) return [];
     const own = isFolder ? relative + '/' : relative;
     const folders = new Set<string>(['']);
     for (let i = own.indexOf('/'); i >= 0; i = own.indexOf('/', i + 1)) folders.add(own.slice(0, i + 1));
     if (isFolder) {
       const inside = new Set<string>();
-      for (const f of [...folderFiles, ...emptyFolders.map(e => e + '/')]) {
+      for (const f of [...files, ...empty.map(e => e + '/')]) {
         if (!f.toLowerCase().startsWith(own.toLowerCase())) continue;
         for (let i = f.indexOf('/', own.length); i >= 0 && inside.size < 40; i = f.indexOf('/', i + 1)) inside.add(f.slice(0, i + 1));
       }
       for (const f of inside) folders.add(f);
     }
-    const base = root;
     const found = await Promise.all([...folders].map(async folder => {
       try {
         const doc = await backend.files.read(joinPath(base, folder + '.metatrash.json'));
@@ -2570,6 +2572,376 @@
   /** Task files (record pointers) whose record is new or changed for the person: bold, like unread files. */
   let unreadTasks = $state<string[]>([]);
   let privateRequest = 0;
+  let privateVirtual = $state<Record<string, VirtualFile>>({});
+  let privateDescriptions = $state<FolderDescription[]>([]);
+  const privateSidebarFiles = $derived.by(() => {
+    const listed = new Set(privateFiles);
+    const extra = Object.keys(privateVirtual).filter(f => !listed.has(f));
+    return extra.length ? [...privateFiles, ...extra] : privateFiles;
+  });
+  /** The Private space as the folder properties dialog takes a space. */
+  const privatePlace = $derived(privateSpace && privateRoot
+    ? { space: privateSpace.space, server: openedSpace?.server ?? DEFAULT_SERVER, access: 'read and write', folder: privateRoot, state: '' } : null);
+
+  // ---- The Private space isn't opened as a space (Dave, slice 3c, 0.56.0) ------------
+  // It is always beside the open space, in its own section. An address that opens it (an old link,
+  // a bookmark) goes to the last other space instead, with the file it named open beside it.
+  const BESIDE_KEY = 'metatrash.openBeside';
+
+  $effect(() => {
+    if (!web || !privateSpace || !inPrivateSpace) return;
+    untrack(() => {
+      const own = siteSession?.spaces.find(s => s.owned && !s.privateSpace)?.space;
+      const target = lastOtherSpace(privateSpace.space) ?? own ?? 'public';
+      const base = spaceAddress(privateSpace.space);
+      const address = decodeURIComponent(location.pathname);
+      const rel = address.startsWith(decodeURIComponent(base)) ? address.slice(decodeURIComponent(base).length) : '';
+      try {
+        if (rel && !rel.endsWith('/')) sessionStorage.setItem(BESIDE_KEY, `${privateRoot}/${rel}`);
+        else sessionStorage.setItem(BESIDE_KEY, '');
+      } catch { /* private window: the section still opens */ }
+      setSection('private', true);
+      location.replace(spaceAddress(target));
+    });
+  });
+
+  // The file an address of the Private space named, opened beside this space once it is ready.
+  let besideHandled = false;
+  $effect(() => {
+    if (!web || !privateRoot || inPrivateSpace || !root || !editor || besideHandled) return;
+    besideHandled = true;
+    let wanted: string | null = null;
+    try { wanted = sessionStorage.getItem(BESIDE_KEY); sessionStorage.removeItem(BESIDE_KEY); } catch { /* nothing kept */ }
+    if (wanted === null) return;
+    const at = privateRoot;
+    untrack(() => {
+      setSection('private', true);
+      if (wanted && wanted.startsWith(at + '/')) setTimeout(() => void openFromFolder(wanted!.slice(at.length + 1), {}, at), 400);
+    });
+  });
+
+  // ---- Working in the Private space section (slice 3c, 0.56.0) ------------------------
+  // The same actions as Files, on the Private space. Each refreshes that section afterwards and,
+  // when the document open beside moves or goes, follows it.
+
+  async function privateCreate(noteName: string, relativeFolder: string, template: string | null = null): Promise<boolean> {
+    const at = privateRoot;
+    if (!at) return false;
+    const inFolder = relativeFolder ? joinPath(at, relativeFolder) : at;
+    const problem = spacePathProblem(relativeFolder ? `${relativeFolder}/${withOwnExtension(noteName)}` : withOwnExtension(noteName));
+    if (problem) { await message(problem, { title: 'Slate Viewer', kind: 'warning' }); return false; }
+    try {
+      const created = template && backend.files.createFromTemplate
+        ? await backend.files.createFromTemplate(inFolder, joinPath(at, template), noteName.trim(), localClock())
+        : await backend.files.createNote(inFolder, noteName, noteName);
+      await listPrivate();
+      await openNewNote(created);
+      return true;
+    } catch (error) {
+      await showError(error);
+      return false;
+    }
+  }
+
+  async function privateTemplates(relativeFolder: string): Promise<{ templates: string[]; defaultTemplate: string }> {
+    const at = privateRoot;
+    if (!at) return { templates: [], defaultTemplate: '' };
+    const folder = relativeFolder ? relativeFolder.replace(/\/?$/, '/') : '';
+    const texts = new Map(await Promise.all(folderChain(folder).map(async f =>
+      [f, await backend.files.read(joinPath(at, f + SETTINGS_FILE)).then(d => d.text, () => null)] as const)));
+    const found = templatesOf(texts, folder);
+    const exists = (p: string) => privateTruncated || privateFiles.includes(p);
+    return { templates: found.templates.filter(exists), defaultTemplate: found.defaultTemplate && exists(found.defaultTemplate) ? found.defaultTemplate : '' };
+  }
+
+  async function privateSuggestName(template: string): Promise<string> {
+    if (!privateRoot) return '';
+    const [doc, person] = await Promise.all([backend.files.read(joinPath(privateRoot, template)), formPerson()]);
+    return suggestedName(doc.text, { ...localClock(), name: person.name, email: person.email });
+  }
+
+  async function privateCreateFolder(typed: string, relativeFolder: string): Promise<string | null> {
+    const at = privateRoot;
+    if (!at) return null;
+    const rel = relativeFolder ? `${relativeFolder}/${typed}` : typed;
+    const problem = spacePathProblem(`${rel}/x.md`);
+    if (problem) { await message(problem, { title: 'Slate Viewer', kind: 'warning' }); return null; }
+    try {
+      await backend.files.createFolder(relativeFolder ? joinPath(at, relativeFolder) : at, typed);
+    } catch (error) {
+      await showError(error);
+      return null;
+    }
+    privateEmptyFolders = [...privateEmptyFolders, rel];
+    void listPrivate();
+    return rel;
+  }
+
+  /** Why a Private space file can't be renamed, moved or deleted: a task file, or a folder's own files. */
+  function privateLockedWhy(relative: string, isFolder: boolean): string | null {
+    const inside = (f: string) => f === relative || f.startsWith(relative + '/');
+    const tasks = Object.keys(privateRecords).filter(f => (isFolder ? inside(f) : f === relative));
+    if (tasks.length && !isFolder) return `${relative} is a workflow task: Collumii keeps it.`;
+    if (!isFolder && isSpaceFolderFile(relative)) return `${basename(relative)} belongs to its folder, so it can't be renamed, moved or deleted on its own.`;
+    return null;
+  }
+
+  async function privateRelocate(relative: string, isFolder: boolean, target: string): Promise<string | null> {
+    const at = privateRoot;
+    if (!at) return null;
+    const locked = privateLockedWhy(relative, isFolder);
+    if (locked) { await message(`Can't rename or move it. ${locked}`, { title: 'Slate Viewer', kind: 'info' }); return null; }
+    const problem = spacePathProblem(isFolder ? `${target}/x.md` : target);
+    if (problem) { await message(problem, { title: 'Slate Viewer', kind: 'warning' }); return null; }
+    const from = joinPath(at, relative), to = joinPath(at, target);
+    const released = await releaseDocument(from);
+    try {
+      await backend.files.rename(from, to);
+    } catch (error) {
+      if (released && path) watch(path);
+      await showError(error);
+      return null;
+    }
+    if (released && path) { path = to + path.slice(from.length); watch(path); }
+    await listPrivate();
+    return target;
+  }
+
+  async function privateRename(relative: string, isFolder: boolean, typed: string): Promise<string | null> {
+    let newName = typed;
+    if (!isFolder) {
+      const hasExtension = hasOwnExtension(newName);
+      const stem = hasExtension ? newName.replace(/\.[^.]+$/, '') : newName;
+      newName = stem + (hasExtension ? newName.slice(stem.length) : (/\.[^./]+$/.exec(basename(relative))?.[0] ?? '.md'));
+    }
+    if (newName === basename(relative)) return relative;
+    const parent = relative.slice(0, Math.max(0, relative.lastIndexOf('/')));
+    return privateRelocate(relative, isFolder, parent ? `${parent}/${newName}` : newName);
+  }
+
+  async function privateDuplicate(relative: string) {
+    if (!privateRoot) return;
+    try {
+      await backend.files.duplicate(joinPath(privateRoot, relative), true);
+    } catch (error) {
+      await showError(error);
+      return;
+    }
+    await listPrivate();
+  }
+
+  async function privateDelete(relative: string, isFolder: boolean) {
+    const at = privateRoot;
+    if (!at) return;
+    const locked = privateLockedWhy(relative, isFolder);
+    if (locked) { await message(`Can't delete it. ${locked}`, { title: 'Slate Viewer', kind: 'info' }); return; }
+    const lockedFolder = deleteLockOf(await deleteLocksHere(relative, isFolder, at, privateFiles, privateEmptyFolders), relative, isFolder);
+    if (lockedFolder !== null) {
+      const where = lockedFolder === '' ? 'The top folder of your Private space' : `The folder ${lockedFolder.replace(/\/$/, '')}`;
+      await message(`Can't delete it. ${where} is protected from deleting. To delete it, turn that off in the folder's properties (Security) first.`, { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    const target = joinPath(at, relative);
+    const notes = isFolder ? privateFiles.filter(f => f.startsWith(relative + '/')).length : 0;
+    const lines = [
+      isFolder ? `Delete the folder ${basename(relative)} and everything in it${notes ? ` (${notes} file${notes === 1 ? '' : 's'})` : ''}?` : `Delete ${basename(relative)}?`,
+      'It is deleted from your Private space. Earlier versions stay in its history.',
+    ];
+    if (path !== null && within(path, target) && dirty) lines.push(`${name} has unsaved changes, which will be lost.`);
+    if ((await message(lines.join('\n\n'), { title: 'Slate Viewer', kind: 'warning', buttons: { ok: 'Delete', cancel: 'Cancel' } })) !== 'Delete') return;
+    const released = await releaseDocument(target);
+    try {
+      await backend.files.trash(target);
+    } catch (error) {
+      if (released && path) watch(path);
+      await showError(error);
+      return;
+    }
+    if (released) await leaveDeletedDocument();
+    await listPrivate();
+  }
+
+  const isFolderConfigName = (f: string) => f === '.metatrash.json' || f.endsWith('/.metatrash.json');
+
+  /** A name in `taken` (lower case) that isn't used yet: name, name (2), name (3)… */
+  function freeName(wanted: string, taken: Set<string>): string {
+    if (!taken.has(wanted.toLowerCase())) return wanted;
+    const slash = wanted.lastIndexOf('/');
+    const dot = wanted.lastIndexOf('.');
+    const cut = dot > slash + 1 ? dot : wanted.length;
+    for (let n = 2; n < 1000; n++) {
+      const next = `${wanted.slice(0, cut)} (${n})${wanted.slice(cut)}`;
+      if (!taken.has(next.toLowerCase())) return next;
+    }
+    return wanted;
+  }
+
+  async function privateUpload(folder: string, files: File[]) {
+    const at = privateRoot;
+    if (!at) return;
+    const taken = new Set(privateSidebarFiles.map(f => f.toLowerCase()));
+    for (const file of files) {
+      const rel = freeName(folder ? `${folder}/${file.name}` : file.name, taken);
+      taken.add(rel.toLowerCase());
+      try {
+        await backend.files.upload(joinPath(at, rel), file);
+      } catch (error) {
+        await showError(error);
+        break;
+      }
+    }
+    await listPrivate();
+  }
+
+  // ---- Dragging between spaces (slice 3c, 0.56.0) --------------------------------------
+  // There is no server route between two spaces, so the website copies through the routes that
+  // are there: each file is read from its space and written to the other, a picture or PDF
+  // downloaded and stored again. Each step is checked by the server against its own space, as if
+  // the person did it by hand. A move deletes the original once every copy is in; its history stays
+  // in the space it came from.
+
+  const MAX_ACROSS_FILES = 500;
+  const MAX_ACROSS_BYTES = 200 * 1024 * 1024;
+  let acrossBusy = $state('');
+
+  async function dropAcross(from: { root: string; path: string; folder: boolean }, toRoot: string | null, toFolder: string, copy: boolean) {
+    if (!web || !toRoot || acrossBusy) return;
+    const sameSpace = from.root === toRoot;
+    const move = !copy && !sameSpace;
+    const fromRel = from.path;
+    const name = basename(fromRel);
+    // What is at the source: its files (hidden ones too), pictures and PDFs, and task files.
+    let sourceFiles: string[];
+    let sourceVirtual: Record<string, VirtualFile> = {};
+    let sourceRecords: Record<string, string>;
+    try {
+      const listing = await backend.files.list(from.root, true);
+      sourceFiles = listing.files;
+      sourceRecords = backend.sync.records?.(from.root) ?? {};
+      for (const v of await backend.sync.virtual(from.root).catch(() => [] as VirtualFile[])) {
+        const rel = relativeIn(from.root, v.file);
+        if (rel !== null) sourceVirtual[rel] = v;
+      }
+    } catch (error) {
+      await showError(error);
+      return;
+    }
+    const all = [...new Set([...sourceFiles, ...Object.keys(sourceVirtual)])];
+    const picked = from.folder ? all.filter(f => f.startsWith(fromRel + '/')) : all.filter(f => f === fromRel);
+    const tasks = picked.filter(f => sourceRecords[f]);
+    const files = picked.filter(f => !sourceRecords[f]);
+    if (!files.length && !from.folder) {
+      await message(tasks.length ? `${name} is a workflow task: Collumii keeps it where it is.` : `${name} isn't there any more.`, { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    const bytes = files.reduce((n, f) => n + (sourceVirtual[f]?.size ?? 0), 0);
+    if (files.length > MAX_ACROSS_FILES || bytes > MAX_ACROSS_BYTES) {
+      await message(`${name} holds ${files.length} files (${sizeLabel(bytes)}): more than this can ${move ? 'move' : 'copy'} at once (${MAX_ACROSS_FILES} files, ${sizeLabel(MAX_ACROSS_BYTES)}). Do it a folder at a time.`, { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    // A move takes the original away: refused where deleting it would be.
+    if (move) {
+      const lockedFolder = deleteLockOf(await deleteLocksHere(fromRel, from.folder, from.root, sourceFiles, []), fromRel, from.folder);
+      if (lockedFolder !== null) {
+        await message(`Can't move it: ${lockedFolder === '' ? 'the top folder' : `the folder ${lockedFolder.replace(/\/$/, '')}`} is protected from deleting. Hold Ctrl as you drop to copy it instead.`, { title: 'Slate Viewer', kind: 'info' });
+        return;
+      }
+      if (tasks.length) {
+        await message(`Can't move it: it holds workflow tasks, which Collumii keeps where they are. Hold Ctrl as you drop to copy the rest.`, { title: 'Slate Viewer', kind: 'info' });
+        return;
+      }
+    }
+    // Where it lands: the same name, or name (2)… when that is taken.
+    let destFiles: string[];
+    let destEmpty: string[];
+    try {
+      const listing = await backend.files.list(toRoot, true);
+      destFiles = [...listing.files, ...Object.keys(toRoot === root ? virtualFiles : toRoot === privateRoot ? privateVirtual : {})];
+      destEmpty = listing.emptyFolders;
+    } catch (error) {
+      await showError(error);
+      return;
+    }
+    const taken = new Set([...destFiles, ...destEmpty].map(f => f.toLowerCase()));
+    for (const f of destFiles) for (let i = f.indexOf('/'); i >= 0; i = f.indexOf('/', i + 1)) taken.add(f.slice(0, i).toLowerCase());
+    const landing = freeName(toFolder ? `${toFolder}/${name}` : name, taken);
+    if (sameSpace && from.folder && (landing + '/').startsWith(fromRel + '/')) return;
+    const destOf = (f: string) => landing + f.slice(fromRel.length);
+    const problem = spacePathProblem(from.folder ? `${landing}/x.md` : landing);
+    if (problem) { await message(problem, { title: 'Slate Viewer', kind: 'warning' }); return; }
+
+    const verb = move ? 'Moving' : 'Copying';
+    acrossBusy = `${verb} ${name}…`;
+    let done = 0;
+    const settingsKept: string[] = [];
+    try {
+      if (from.folder) {
+        // Folders first, top down: each starts with its AGENTS.md; the copied one replaces it.
+        const folders = new Set<string>([landing]);
+        for (const f of files) {
+          const rest = destOf(f);
+          for (let i = rest.indexOf('/', landing.length + 1); i >= 0; i = rest.indexOf('/', i + 1)) folders.add(rest.slice(0, i));
+        }
+        for (const folder of [...folders].sort((a, b) => a.split('/').length - b.split('/').length)) {
+          const slash = folder.lastIndexOf('/');
+          try {
+            await backend.files.createFolder(slash < 0 ? toRoot : joinPath(toRoot, folder.slice(0, slash)), folder.slice(slash + 1));
+          } catch (error) {
+            if ((error as Error).name !== 'FileExists') throw error;
+          }
+        }
+      }
+      // Settings last, so a lock copied with a folder doesn't stop the copies going into it.
+      const ordered = [...files.filter(f => !isFolderConfigName(f)), ...files.filter(isFolderConfigName)];
+      for (const f of ordered) {
+        acrossBusy = `${verb} ${name}: ${done + 1} of ${files.length}…`;
+        const src = joinPath(from.root, f), dest = joinPath(toRoot, destOf(f));
+        const v = sourceVirtual[f];
+        if (v && !v.text) {
+          const blob = await fetch(backend.files.url(src), { credentials: 'include' }).then(r => {
+            if (!r.ok) throw new Error(`${f} couldn't be read (${r.status}).`);
+            return r.blob();
+          });
+          await backend.files.upload(dest, new File([blob], basename(f), { type: v.type || blob.type }));
+        } else {
+          const doc = await backend.files.read(src);
+          try {
+            await backend.files.write(dest, doc.text, false);
+          } catch (error) {
+            // A folder's settings the other space won't take (a GitHub folder, say): the folder
+            // keeps the new space's own settings, and the copy goes on.
+            if (!isFolderConfigName(f)) throw error;
+            settingsKept.push(f.slice(0, -'.metatrash.json'.length) || 'the top folder');
+          }
+        }
+        done++;
+      }
+    } catch (error) {
+      acrossBusy = '';
+      await listPrivate();
+      if (toRoot === root || from.root === root) await refreshFolder();
+      await message(`${verb} ${name} stopped after ${done} of ${files.length} files: ${(error as Error).message}${move ? '\n\nNothing was taken away from where it came from.' : ''}`, { title: 'Slate Viewer', kind: 'warning' });
+      return;
+    }
+    let left = '';
+    if (move) {
+      const original = joinPath(from.root, fromRel);
+      const released = await releaseDocument(original);
+      try {
+        await backend.files.trash(original);
+        if (released && path) { path = joinPath(toRoot, landing) + path.slice(original.length); watch(path); }
+      } catch (error) {
+        if (released && path) watch(path);
+        left = `\n\nThe copy is in, but the original couldn't be taken away: ${(error as Error).message}`;
+      }
+    }
+    acrossBusy = '';
+    await listPrivate();
+    if (toRoot === root || from.root === root) await refreshFolder();
+    const skipped = tasks.length ? ` ${tasks.length} workflow task${tasks.length === 1 ? '' : 's'} stayed where ${tasks.length === 1 ? 'it was' : 'they were'}: Collumii keeps them.` : '';
+    const kept = settingsKept.length ? ` The settings of ${settingsKept.join(', ')} weren't copied: that space keeps its own.` : '';
+    if (left || skipped || kept) await message(`${move ? 'Moved' : 'Copied'} ${name}.${skipped}${kept}${left}`, { title: 'Slate Viewer', kind: left ? 'warning' : 'info' });
+  }
   const currentRecord = $derived(!web ? null
     : currentRelative !== null ? recordFiles[currentRelative] ?? null
     : besideRelative !== null ? privateRecords[besideRelative] ?? null : null);
@@ -2585,6 +2957,14 @@
       privateEmptyFolders = listing.emptyFolders;
       privateTruncated = listing.truncated;
       privateRecords = backend.sync.records?.(at) ?? {};
+      const virtual: Record<string, VirtualFile> = {};
+      for (const v of await backend.sync.virtual(at).catch(() => [] as VirtualFile[])) {
+        const rel = relativeIn(at, v.file);
+        if (rel !== null) virtual[rel] = v;
+      }
+      if (request !== privateRequest) return;
+      privateVirtual = virtual;
+      privateDescriptions = await backend.files.folderDescriptions(at).catch(() => []);
       privateProblem = '';
     } catch (error) {
       if (request === privateRequest) privateProblem = (error as Error).message;
@@ -4297,7 +4677,8 @@
               onMove={moveEntry}
               onDuplicate={relative => void duplicateEntry(relative)}
               onDelete={(relative, isFolder) => void deleteEntry(relative, isFolder)}
-              onProperties={openedSpace ? (relative => { propertiesPage = 'general'; propertiesFor = relative; }) : undefined}
+              onProperties={openedSpace ? (relative => { propertiesPage = 'general'; propertiesInPrivate = false; propertiesFor = relative; }) : undefined}
+              onDropAcross={web && root ? ((from, toFolder, copy) => dropAcross(from, root, toFolder, copy)) : undefined}
               {showHidden}
               onToggleHidden={toggleShowHidden}
               unread={unreadFiles}
@@ -4318,19 +4699,32 @@
             {:else if privateProblem && privateFiles.length === 0}
               <p class="side-note">Your Private space couldn't be listed: {privateProblem}</p>
             {:else}
+              {#if acrossBusy}<p class="side-note">{acrossBusy}</p>{/if}
               <FilesSection
                 root={privateRoot}
                 spaceName={privateSpace?.name}
-                files={privateFiles}
+                files={privateSidebarFiles}
+                virtualFiles={privateVirtual}
                 emptyFolders={privateEmptyFolders}
                 truncated={privateTruncated}
                 current={besideRelative}
                 recentFolders={[]}
                 rootKind="space"
                 onOpen={(relative, options) => void openFromFolder(relative, options, privateRoot)}
-                onCreate={async () => false}
-                editable={false}
-                locked={Object.keys(privateRecords)}
+                onCreate={privateCreate}
+                templatesFor={privateTemplates}
+                suggestName={privateSuggestName}
+                editable={editing}
+                locked={[...Object.keys(privateRecords), ...privateFiles.filter(isSpaceFolderFile)]}
+                onCreateFolder={privateCreateFolder}
+                onRename={privateRename}
+                onMove={(relative, isFolder, toFolder) => privateRelocate(relative, isFolder, toFolder ? `${toFolder}/${basename(relative)}` : basename(relative))}
+                onDuplicate={relative => void privateDuplicate(relative)}
+                onDelete={(relative, isFolder) => void privateDelete(relative, isFolder)}
+                onProperties={relative => { propertiesPage = 'general'; propertiesInPrivate = true; propertiesFor = relative; }}
+                onUpload={privateUpload}
+                onDropAcross={(from, toFolder, copy) => dropAcross(from, privateRoot, toFolder, copy)}
+                descriptions={privateDescriptions}
                 {showHidden}
                 onToggleHidden={toggleShowHidden}
                 unread={unreadTasks}
@@ -4480,7 +4874,18 @@
   <OpenSpace onOpened={(folder, ref) => void onSpaceOpened(folder, ref)} onClose={() => (spaceDialog = false)} />
 {/if}
 
-{#if propertiesFor !== null && openedSpace && root}
+{#if propertiesFor !== null && propertiesInPrivate && privatePlace && privateRoot}
+  <FolderProperties
+    root={privateRoot}
+    folder={propertiesFor ? propertiesFor + '/' : ''}
+    space={privatePlace}
+    descriptions={privateDescriptions}
+    onClose={() => (propertiesFor = null)}
+    onSaved={() => void listPrivate()}
+    onOpenFile={relative => void openFromFolder(relative, {}, privateRoot)}
+    initialPage={propertiesPage}
+  />
+{:else if propertiesFor !== null && openedSpace && root}
   <FolderProperties
     {root}
     folder={propertiesFor ? propertiesFor + '/' : ''}

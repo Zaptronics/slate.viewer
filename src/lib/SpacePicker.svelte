@@ -30,7 +30,7 @@
   // A heading shows only when something is under it. The public space sits under Help, below the
   // documentation (0.45.0).
   const sections = $derived(groups ? ([
-    ['Private space', groups.private],
+    // No Private space (Dave, 0.56.0): it is always beside the open space, in its own section.
     ['Recent', groups.recent],
     ['Your spaces', groups.yours],
     ['Shared with you', groups.shared],
