@@ -52,7 +52,7 @@ const MAX_PURPOSE = 2000;
 const MAX_CHILDREN = 200;
 const MAX_CHILD_TEXT = 1000;
 const MAX_LOCKS = 200;
-const KNOWN_KEYS = ['inherit', 'purpose', 'children', 'home', 'sort', 'templates', 'defaultTemplate', 'locked', 'readOnly', 'publishedVersion', 'print', 'footer', 'services', 'actions'];
+const KNOWN_KEYS = ['inherit', 'purpose', 'children', 'home', 'sort', 'templates', 'defaultTemplate', 'locked', 'readOnly', 'deleteLock', 'publishedVersion', 'print', 'footer', 'services', 'actions'];
 export const MAX_PUBLISHED_VERSION = 1_000_000;
 const MAX_ACKNOWLEDGE_FILES = 50;
 const MAX_TEMPLATES = 20;
@@ -171,7 +171,12 @@ export interface FolderSettings {
   defaultTemplate: string;
   /** New files here start blank even when a folder above names a default (defaultTemplate ""). */
   defaultTemplateOff: boolean;
+  /** Protected from deleting (deleteLock, Metatrash 0.108.0): "folder" the folder itself, "all"
+   *  everything in it too, "" off. For people and agents; only people set or lift it. Never inherited. */
+  deleteLock: DeleteLock;
 }
+
+export type DeleteLock = '' | 'folder' | 'all';
 
 /** One folder's settings file: `folder` is "" for the root or "notes/" style. */
 export interface SettingsFile {
@@ -270,6 +275,7 @@ export function toSettings(raw: Record<string, unknown>): FolderSettings {
     templates: Array.isArray(raw.templates) ? (raw.templates as unknown[]).map(String) : [],
     defaultTemplate: typeof raw.defaultTemplate === 'string' ? raw.defaultTemplate : '',
     defaultTemplateOff: raw.defaultTemplate === '',
+    deleteLock: raw.deleteLock === 'folder' || raw.deleteLock === 'all' ? raw.deleteLock : '',
     actions: Array.isArray(raw.actions)
       ? (raw.actions as unknown[]).filter((a): a is Record<string, unknown> => !!a && typeof a === 'object' && !Array.isArray(a)).map(toActionForm)
       : [],
@@ -289,6 +295,7 @@ function keyValues(s: FolderSettings, isRoot: boolean): Record<string, unknown> 
   if (!inheritsLocks && (locks.length || (s.inherit && !isRoot))) out.locked = Object.fromEntries(locks);
   const readOnly = s.readOnly.filter(r => r.name.trim());
   if (readOnly.length) out.readOnly = Object.fromEntries(readOnly.map(r => [r.name, r.level]));
+  if (s.deleteLock) out.deleteLock = s.deleteLock;
   const services: Record<string, unknown>[] = [];
   if (s.github) {
     const svc: Record<string, string> = { type: 'github', repo: s.github.repo.trim() };
@@ -352,7 +359,7 @@ export function toObject(s: FolderSettings, original: Record<string, unknown>, i
     if (!(key in values)) continue;
     out[key] = comparable(key, values[key]) === comparable(key, original[key]) ? original[key] : values[key];
   }
-  for (const key of ['inherit', 'purpose', 'children', 'home', 'sort', 'templates', 'defaultTemplate', 'locked', 'readOnly', 'publishedVersion', 'print', 'footer', 'services', 'actions']) {
+  for (const key of ['inherit', 'purpose', 'children', 'home', 'sort', 'templates', 'defaultTemplate', 'locked', 'readOnly', 'deleteLock', 'publishedVersion', 'print', 'footer', 'services', 'actions']) {
     if (key in values && !(key in out)) out[key] = values[key];
   }
   return out;
@@ -376,7 +383,7 @@ export interface Effective { keys: Record<string, string>; from: Record<string, 
 /**
  * A folder's settings with inherited ones filled in, as Metatrash's effectiveSettings: `texts` maps
  * a folder to its settings text (missing folders start as Metatrash makes them). Services,
- * readOnly, publishedVersion, actions, home and inherit itself are never inherited.
+ * readOnly, deleteLock, publishedVersion, actions, home and inherit itself are never inherited.
  */
 export function effectiveSettings(texts: Map<string, string | null>, folder: string): Effective {
   const own = texts.get(folder) ?? defaultSettingsText(folder);
@@ -385,7 +392,7 @@ export function effectiveSettings(texts: Map<string, string | null>, folder: str
   if (folder === '' || keys.inherit !== 'true') return { keys, from };
   const parent = effectiveSettings(texts, parentFolder(folder));
   for (const [k, v] of Object.entries(parent.keys)) {
-    if (!(k in keys) && k !== 'services' && k !== 'readOnly' && k !== 'publishedVersion' && k !== 'actions' && k !== 'home' && k !== 'sort' && k !== 'inherit') {
+    if (!(k in keys) && k !== 'services' && k !== 'readOnly' && k !== 'deleteLock' && k !== 'publishedVersion' && k !== 'actions' && k !== 'home' && k !== 'sort' && k !== 'inherit') {
       keys[k] = v;
       from[k] = parent.from[k];
     }

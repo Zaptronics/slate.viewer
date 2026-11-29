@@ -322,6 +322,8 @@ pub struct FolderDescription {
     acknowledge: bool,
     /// The order the folder lists in (`sort`, Metatrash 0.101.0): "a-z" or "z-a".
     sort: Option<String>,
+    /// Locked against deleting (`deleteLock`, Metatrash 0.108.0): "folder" or "all".
+    delete_lock: Option<String>,
 }
 
 /// The `.metatrash.json` descriptions in a Metatrash space folder (any folder may have one).
@@ -367,6 +369,7 @@ pub async fn folder_descriptions(root: String) -> Result<Vec<FolderDescription>,
                         published_version: value["publishedVersion"].as_u64(),
                         acknowledge,
                         sort: value["sort"].as_str().map(String::from),
+                        delete_lock: value["deleteLock"].as_str().map(String::from),
                     });
                 }
             }

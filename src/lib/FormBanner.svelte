@@ -33,9 +33,11 @@
     /** The form is open to fill in, so the answers sent can come back. */
     canFixSentBack?: boolean;
     onFixSentBack?: () => void;
+    /** A workflow template (Collumii, Viewer 0.54.0): publish its workflow file with it. Absent where it can't be. */
+    onPublish?: () => void;
   }
 
-  let { form, unavailable, editing, draft, sent, onFill, onDiscardDraft, onSubmissions, quiz = null, canRetry = false, onFixAnswers, onStartAgain, sentBack = null, canFixSentBack = false, onFixSentBack }: Props = $props();
+  let { form, unavailable, editing, draft, sent, onFill, onDiscardDraft, onSubmissions, quiz = null, canRetry = false, onFixAnswers, onStartAgain, sentBack = null, canFixSentBack = false, onFixSentBack, onPublish }: Props = $props();
 
   /**
    * Where the copies go, without the person's own folder: owner/space for /owner/space/folder/,
@@ -97,6 +99,8 @@
       <span>{quiz.quiz.older ? 'The quiz changed since you passed it. ' : ''}Answer the questions and choose Send.{covered ? ` It covers ${covered}.` : ''}</span>
     {:else if draft}
       <span>Your answers are saved on this computer as you type. They aren't sent until you choose Send.</span>
+    {:else if form.workflow}
+      <span>Fill in your part below and choose Send. It then goes to the next person, and you can follow it from the task file in your Private space.</span>
     {:else}
       <span>Fill in the form below and choose Send. Your answers are filed in {reviewSpace}.</span>
     {/if}
@@ -115,6 +119,9 @@
       <button onclick={() => onStartAgain?.()} title="Clear the answers">Start Again</button>
     {:else if draft}
       <button onclick={onDiscardDraft} title="Forget the answers saved on this computer">Discard Draft</button>
+    {/if}
+    {#if form.workflow && onPublish}
+      <button onclick={onPublish} title="Check this form and its workflow file together and make them the version new requests use">Publish Workflow</button>
     {/if}
     {#if editing}
       <button class="primary" onclick={onFill}>Fill In</button>

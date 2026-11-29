@@ -3,7 +3,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { backend, capabilities, type FolderListing, type LoadedDocument } from './lib/backend';
   import { rememberPlacesWhile, showAddress, siteLink, siteTitle } from './lib/site';
-  import { rememberSpace, spaceOfPath } from './lib/siteSpaces';
+  import { lastOtherSpace, pickerSession, privateSpaceOf, rememberSpace, spaceAddress, spaceOfPath, type PickerSession } from './lib/siteSpaces';
   import SettingsDialog from './lib/SettingsDialog.svelte';
   import type { SlateChangesEndDetail, SlateCompareEndDetail, SlateEditorApi, SlateFillEndDetail, SlateForm, SlateFormAnswers, SlateFormSubmitDetail, SlateModeChangeDetail, SlateOutline, SlateOutlineHeading, SlateUploadedAttachment, SlateWorkspaceMode } from '../public/slate/slate-editor';
   import { basename, dirname, extname, joinPath, toLocalPath } from './lib/paths';
@@ -35,7 +35,7 @@
   import FolderProperties from './lib/FolderProperties.svelte';
   import {
     mtsync, sameFolder, describeState, lastSyncTime, spacePathProblem, conflictOriginal, isSignedOut, SPACE_FILE_LIMIT, spaceLimitText,
-    DEFAULT_SERVER, fileLock, canConvert, sizeLabel, type SpaceRef, type FolderDescription, type VirtualFile } from './lib/space';
+    DEFAULT_SERVER, fileLock, deleteLockOf, canConvert, sizeLabel, type SpaceRef, type FolderDescription, type VirtualFile } from './lib/space';
   import QuickOpen from './lib/QuickOpen.svelte';
   import HistoryPanel from './lib/HistoryPanel.svelte';
   import { entryLabel, fileHistory, findPublishedEntry, formatWhen, revisionText, versionLabel, type HistoryEntry } from './lib/history';
@@ -44,6 +44,9 @@
   import { acknowledge, fetchPolicies, outstandingFiles, policyFor, quizFor, quizzesCovering, setAttentionBadge, thingsToDo, type Policies } from './lib/policies';
   import FormBanner from './lib/FormBanner.svelte';
   import SubmissionsDialog from './lib/SubmissionsDialog.svelte';
+  import RecordBar from './lib/RecordBar.svelte';
+  import { fetchRecord, fetchTasks, publishWorkflow, startWorkflow, stepRecord, type RecordView } from './lib/workflows';
+  import type { AccountError } from './lib/siteAccount';
   import {
     answerKeyName, answerKeyText, clearDraft, fetchAccountTodo, fetchReceipt, fetchReceipts, loadDraft, parseFiledCopy, reusableAnswers, reviewCopy,
     saveDraft, submitForm, todoWords, type AccountReceipt, type AccountTodo, type FiledCopy, type FormDraft, type Receipt, type Review, needsInfo } from './lib/forms';
@@ -154,6 +157,18 @@
 
   /** On the website: whether someone is signed in (the account menu, or Sign In when not). */
   let signedIn = $state(true);
+  /** The site's list of the person's spaces (the website, signed in): names the open space and the Private space. */
+  let siteSession = $state<PickerSession | null>(null);
+  const privateSpace = $derived(web ? privateSpaceOf(siteSession) : null);
+  const openSpaceName = $derived(web ? siteSession?.spaces.find(s => s.space === spaceOfPath(root))?.name : undefined);
+
+  /** The Private space button: opens it, or from inside it goes back to the space before. */
+  function togglePrivateSpace() {
+    if (!privateSpace) return;
+    const target = spaceOfPath(root) !== privateSpace.space ? privateSpace.space
+      : lastOtherSpace(privateSpace.space) ?? siteSession?.spaces.find(s => s.owned && !s.privateSpace)?.space ?? 'public';
+    if (target) location.href = spaceAddress(target);
+  }
   /** On the website: the signed-in account's name, for the account menu. */
   let account = $state('');
   /** metatrash.com: the Settings dialog's address (#settings/<tab>…, without the #), or null. */
@@ -576,6 +591,7 @@
     listFailures = 0;
     root = dir;
     folderFiles = listing.files;
+    recordFiles = backend.sync.records?.(dir) ?? {};
     emptyFolders = listing.emptyFolders;
     folderTruncated = listing.truncated;
     if (showFiles) setSection('files', true);
@@ -719,6 +735,7 @@
         else empty = [...empty, made];
       }
       folderFiles = files;
+      recordFiles = backend.sync.records?.(listed) ?? {};
       emptyFolders = empty;
       folderTruncated = listing.truncated;
       // Settings can change with any sync (or a save from Properties).
@@ -1236,6 +1253,14 @@
       await message(`Can't delete it. ${lockedNote}`, { title: 'Slate Viewer', kind: 'info' });
       return;
     }
+    // Protected from deleting in a folder's properties (Metatrash 0.108.0). On the website the
+    // server says so instead, as it doesn't send these settings with the file list.
+    const lockedFolder = openedSpace ? deleteLockOf(descriptions, relative, isFolder) : null;
+    if (lockedFolder !== null) {
+      const where = lockedFolder === '' ? 'The top folder of this space' : `The folder ${lockedFolder.replace(/\/$/, '')}`;
+      await message(`Can't delete it. ${where} is protected from deleting. To delete it, turn that off in the folder's properties (Security) first.`, { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
     const target = joinPath(root, relative);
     const notes = isFolder ? folderFiles.filter(f => f.toLowerCase().startsWith(relative.toLowerCase() + '/')).length : 0;
     const openInside = path !== null && within(path, target);
@@ -1243,7 +1268,11 @@
       isFolder
         ? `Delete the folder ${basename(relative)} and everything in it${notes ? ` (${notes} note${notes === 1 ? '' : 's'})` : ''}?`
         : `Delete ${basename(relative)}?`,
-      `It goes to the ${trashName}, so you can get it back from there.${rootInSpace() ? ' It is deleted from the space too.' : ''}`,
+      // The website has no Recycle Bin (0.53.0): a delete there is a change to the space, and only
+      // the space's history keeps the earlier versions.
+      web
+        ? 'It is deleted from the space. Earlier versions stay in the space\'s history.'
+        : `It goes to the ${trashName}, so you can get it back from there.${rootInSpace() ? ' It is deleted from the space too.' : ''}`,
     ];
     if (openInside && dirty) lines.push(`${name} has unsaved changes, which will be lost.`);
     const choice = await message(lines.join('\n\n'), {
@@ -2276,10 +2305,13 @@
     try {
       filling = true;
       const person = readOnly ? undefined : await formPerson();
+      // A workflow template (Collumii, 0.54.0): the sender fills in the first section only.
+      const first = web && currentForm?.workflow ? currentForm.sections[0]?.id : undefined;
       await editor.startFill({
         inPreview: true,
         readOnly,
         person,
+        ...(first ? { section: first } : {}),
         answers: draft?.answers,
         status: blocked
           ?? (draft ? draft.note ?? `Your draft from ${formatWhen(new Date(draft.savedAt).toISOString())}.`
@@ -2318,6 +2350,8 @@
 
   function onFillEnd(detail: SlateFillEndDetail) {
     clearTimeout(draftTimer);
+    recordFilling = null;
+    recordFillShown = false;
     const file = fillingPath;
     fillingPath = null;
     filling = false;
@@ -2339,6 +2373,10 @@
     const published = relative !== null ? policyFor(policies, relative) : null;
     const version = published?.file && !(published.file.draft && publishedView?.path !== file) ? published.folder.version : undefined;
     const resends = sentBack?.path === file ? sentBack.receipt.id : undefined;
+    if (web && currentForm?.workflow && relative !== null && openedSpace) {
+      await sendWorkflow(file, openedSpace.space, relative, detail.answers);
+      return;
+    }
     let result;
     try {
       result = await submitForm(file, detail.answers, version, resends);
@@ -2446,6 +2484,158 @@
     await editor.setFormAnswers({});
     editor.setFormProblems([]);
     editor.setFormStatus('Your answers are kept on this computer until you send them.');
+  }
+
+  // ---- Workflows (Collumii, Enterprise; Viewer 0.54.0) ------------------------------------
+  // A form whose front matter names a workflow file is sent a section at a time: the sender fills
+  // in the first, and each person after gets a task file (a record pointer) in their Private space.
+  // Opening one shows the record (the site reads the pointer as it) with the record bar above it.
+
+  /** The open space's record pointers (workflow task and record files), path -> record ID. */
+  let recordFiles = $state<Record<string, string>>({});
+  const currentRecord = $derived(web && currentRelative !== null ? recordFiles[currentRelative] ?? null : null);
+  let recordView = $state<RecordView | null>(null);
+  let recordProblem = $state('');
+  let recordBusy = $state(false);
+  /** The record whose section is being filled in, and whether its fill shows. */
+  let recordFilling: string | null = null;
+  let recordFillShown = $state(false);
+  /** A task in the Private space is new or changed: the red dot on its button. */
+  let tasksUnread = $state(false);
+
+  $effect(() => {
+    const id = currentRecord;
+    untrack(() => void loadRecord(id));
+  });
+
+  async function loadRecord(id: string | null) {
+    recordProblem = '';
+    if (!id) { recordView = null; return; }
+    if (recordView?.record !== id) recordView = null;
+    try {
+      const view = await fetchRecord(id);
+      if (currentRecord === id) recordView = view;
+    } catch (error) {
+      if (currentRecord === id) recordProblem = (error as Error).message;
+    }
+    void loadTasks();
+  }
+
+  let tasksOff = false;
+  async function loadTasks() {
+    if (!web || !privateSpace || tasksOff) return;
+    try {
+      tasksUnread = (await fetchTasks()).some(t => t.unread);
+    } catch (error) {
+      // A site without workflows (not Enterprise, or before Collumii 0.96.84) has no such route.
+      if ((error as AccountError).status === 404) tasksOff = true;
+      tasksUnread = false;
+    }
+  }
+
+  $effect(() => {
+    if (!web || !privateSpace) return;
+    untrack(() => void loadTasks());
+    const timer = setInterval(() => void loadTasks(), 120_000);
+    return () => clearInterval(timer);
+  });
+
+  async function fillRecord() {
+    const view = recordView;
+    if (!editor || !view?.yours || !view.template) return;
+    if (editor.getWorkspaceMode() !== 'preview') await setMode('preview');
+    recordFilling = view.record;
+    try {
+      await editor.startFill({
+        inPreview: true,
+        template: view.template,
+        section: view.yours,
+        earlier: view.earlier,
+        answers: view.draft,
+        submitLabel: 'Submit',
+        person: await formPerson(),
+        status: 'Submit sends your part on. Save keeps it in the record for later.',
+      });
+      recordFillShown = true;
+    } catch (error) {
+      recordFilling = null;
+      await showError(error);
+    }
+  }
+
+  async function recordAction(action: string, extra: { answers?: SlateFormAnswers; note?: string; to?: number } = {}) {
+    const view = recordView;
+    if (!view || recordBusy) return;
+    if (action === 'cancel') {
+      const choice = await message(`Cancel your ${view.title}? Nobody will need to do anything more on it.`, { title: 'Slate Viewer', kind: 'warning', buttons: { ok: 'Cancel Request', cancel: 'Keep It' } });
+      if (choice !== 'Cancel Request') return;
+    }
+    if ((action === 'save' || action === 'submit') && !extra.answers && editor?.isFilling()) extra = { ...extra, answers: editor.getFormAnswers() };
+    recordBusy = true;
+    recordProblem = '';
+    if (action === 'submit' && editor?.isFilling()) editor.setFormStatus('Sending…', { busy: true });
+    try {
+      const next = await stepRecord(view.record, action, view.revision, extra);
+      recordView = next;
+      if (action === 'save') {
+        if (editor?.isFilling()) editor.setFormStatus('Saved in the record. Submit sends it on.', { busy: false });
+      } else {
+        if (recordFilling && editor?.isFilling()) editor.endFill();
+        recordFilling = null;
+        recordFillShown = false;
+        // The record reads differently now: read the file again.
+        if (path) await loadHere(path, { pushHistory: false, quiet: true });
+      }
+      void loadTasks();
+    } catch (error) {
+      const e = error as AccountError;
+      if (e.code === 'invalid_answers' && e.fields?.length && editor?.isFilling()) {
+        editor.setFormProblems(e.fields);
+        editor.setFormStatus(e.fields.length === 1 ? '1 answer needs fixing.' : `${e.fields.length} answers need fixing.`, { kind: 'error', busy: false });
+      } else {
+        if (editor?.isFilling()) editor.setFormStatus(e.message, { kind: 'error', busy: false });
+        recordProblem = e.message;
+        // Someone else acted first: show the record as it is now.
+        if (e.code === 'conflict' || e.code === 'record_closed' || e.code === 'not_your_step') void loadRecord(view.record);
+      }
+    } finally {
+      recordBusy = false;
+    }
+  }
+
+  /** Send on a workflow template: the first section starts a record. */
+  async function sendWorkflow(file: string, space: string, relative: string, answers: SlateFormAnswers) {
+    if (!editor) return;
+    try {
+      await startWorkflow(space, relative, answers);
+    } catch (error) {
+      const e = error as AccountError;
+      if (fillingPath !== file) return;
+      if (e.code === 'invalid_answers' && e.fields?.length) {
+        editor.setFormProblems(e.fields);
+        editor.setFormStatus(e.fields.length === 1 ? '1 answer needs fixing.' : `${e.fields.length} answers need fixing.`, { kind: 'error', busy: false });
+      } else editor.setFormStatus(e.message || 'The form could not be sent.', { kind: 'error', busy: false });
+      return;
+    }
+    if (fillingPath !== file) return;
+    fillSent = true;
+    clearDraft(file);
+    editor.endFill();
+    void loadTasks();
+    await message(`Sent. It goes to the next person now. Your task file for it is in your Private space, where you can follow it.`, { title: 'Slate Viewer', kind: 'info' });
+  }
+
+  /** Publish Workflow: the form and its workflow file, checked together, become a new version. */
+  async function publishCurrent() {
+    const relative = currentRelative;
+    if (!openedSpace || relative === null) return;
+    if (dirty && !(await save())) return;
+    try {
+      const out = await publishWorkflow(openedSpace.space, relative);
+      await message(`Published version ${out.version} of ${out.title}, with ${out.steps} steps. New requests use it; requests already started keep the version they began on.`, { title: 'Slate Viewer', kind: 'info' });
+    } catch (error) {
+      await message(`The workflow wasn't published: ${(error as Error).message}`, { title: 'Slate Viewer', kind: 'warning' });
+    }
   }
 
   // ---- Reviews (Metatrash 0.50.0) ------------------------------------------------------
@@ -2706,6 +2896,7 @@
     if (!openedSpace) return null;
     if (openedSpace.access === 'read only') return `${openedSpace.space} is a read-only space.`;
     if (lockedForEveryone(rel)) return `${rel} ${everyoneReason}.`;
+    if (recordFiles[rel]) return `${rel} is a workflow record: Collumii keeps it, so it can't be edited. Use the bar above it.`;
     const source = virtualFiles[rel]?.source;
     if (source) return `${rel} comes from ${source}, so it can't be changed here: Metatrash Sync puts the space's version back.`;
     return null;
@@ -3776,6 +3967,7 @@
         signedIn = who?.signedIn === true;
         account = typeof who?.account === 'string' ? who.account : '';
         rememberPlacesWhile(signedIn);
+        if (signedIn) void pickerSession().then(found => { siteSession = found; }, () => {});
       }, () => rememberPlacesWhile(false));
       const phone = matchMedia('(max-width: 800px)');
       const update = () => { narrow = phone.matches; drawer = null; };
@@ -3817,7 +4009,9 @@
       onFormInput((event as CustomEvent<{ name: string; answers: SlateFormAnswers }>).detail.answers);
     });
     host.addEventListener('slate:form-submit', event => {
-      void sendForm((event as CustomEvent<SlateFormSubmitDetail>).detail);
+      const detail = (event as CustomEvent<SlateFormSubmitDetail>).detail;
+      if (recordFilling) void recordAction('submit', { answers: detail.answers });
+      else void sendForm(detail);
     });
     host.addEventListener('slate:fill-end', event => {
       onFillEnd((event as CustomEvent<SlateFillEndDetail>).detail);
@@ -3952,7 +4146,10 @@
   {todoSpaces}
 />
 <div class="layout" class:narrow>
-  <ActivityBar sections={shownSections} expanded={activityLabels && !narrow} onToggle={toggleSection} onToggleExpanded={toggleActivityLabels} />
+  <ActivityBar sections={shownSections} expanded={activityLabels && !narrow} onToggle={toggleSection} onToggleExpanded={toggleActivityLabels}
+    privateSpace={privateSpace ? { name: privateSpace.name, open: spaceOfPath(root) === privateSpace.space, dot: tasksUnread } : null}
+    onPrivateSpace={togglePrivateSpace}
+  />
   {#if openSections.length}
     <div class="side" style:width="{sidebarWidth}px">
       <SidePanel
@@ -3965,6 +4162,7 @@
             <FilesSection
               bind:this={filesSection}
               {root}
+              spaceName={openSpaceName}
               files={sidebarFiles}
               {virtualFiles}
               onConvert={openedSpace ? (relative => void convertToMarkdown(relative)) : undefined}
@@ -4091,6 +4289,19 @@
         sentBack={sentBack?.path === path ? sentBack.receipt : null}
         canFixSentBack={filling && !fillReadOnly}
         onFixSentBack={() => void fixSentBack()}
+        onPublish={web && currentForm.workflow && openedSpace && openedSpace.access !== 'read only' ? () => void publishCurrent() : undefined}
+      />
+    {:else if currentRecord}
+      <RecordBar
+        view={recordView}
+        problem={recordProblem}
+        busy={recordBusy}
+        filling={recordFillShown}
+        onFill={() => void fillRecord()}
+        onSave={() => void recordAction('save')}
+        onReturn={(to, note) => void recordAction('return', { to, note })}
+        onDecline={note => void recordAction('decline', { note })}
+        onCancel={() => void recordAction('cancel')}
       />
     {:else if shownCopy && canReview}
       <ReviewBanner

@@ -10,7 +10,9 @@ const API = '/api/v1/site/account';
 /** owner (Metatrash 0.95.23) is set on a space of an account this person manages, such as an organisation they are an
  * admin of; it is absent on their own spaces. */
 /** limit: the owner's storage limit for the space in bytes, absent for none (Metatrash 0.99.3). */
-export interface AccountSpace { id: string; name: string; slug: string; space?: string; ready: boolean; web?: boolean; timezone?: string; usage?: Usage; owner?: string; limit?: number }
+export interface AccountSpace { id: string; name: string; slug: string; space?: string; ready: boolean; web?: boolean; timezone?: string; usage?: Usage; owner?: string; limit?: number;
+  /** The person's Private space (Metatrash 0.108.0): only ever theirs, not counted, can't be shared, moved or deleted. */
+  privateSpace?: boolean }
 /** Storage in bytes (Metatrash 0.89.0): git is the space's text with every version, files its virtual files (every version
  * kept), bytes both. measured is when the oldest number was measured. */
 export interface Usage { bytes: number; git: number; files: number; measured?: string }
@@ -148,7 +150,7 @@ export interface Security {
 }
 
 export class AccountError extends Error {
-  constructor(message: string, readonly status: number, readonly code: string) { super(message); }
+  constructor(message: string, readonly status: number, readonly code: string, readonly fields: { name: string; message: string }[] = []) { super(message); }
 }
 
 let csrf: Promise<string> | null = null;
@@ -167,10 +169,15 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: Record<strin
   let data: unknown = null;
   try { data = await res.json(); } catch { /* not JSON */ }
   if (!res.ok) {
-    const error = (data as { error?: { message?: string; code?: string } } | null)?.error;
-    throw new AccountError(error?.message ?? `The site answered ${res.status}.`, res.status, error?.code ?? '');
+    const error = (data as { error?: { message?: string; code?: string; fields?: { name: string; message: string }[] } } | null)?.error;
+    throw new AccountError(error?.message ?? `The site answered ${res.status}.`, res.status, error?.code ?? '', error?.fields ?? []);
   }
   return data as T;
+}
+
+/** A POST to one of the account routes an extension adds, such as Collumii's workflows/<action> (Viewer 0.54.0). */
+export function accountPost<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  return call<T>('POST', path, body);
 }
 
 /** Running a folder action again on every file it covers (Metatrash 0.101.0): confirm false asks how many and who

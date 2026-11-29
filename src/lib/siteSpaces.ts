@@ -11,6 +11,8 @@ export interface PickerSpace {
   access: 'read_only' | 'read_write';
   owned?: boolean;
   web?: boolean;
+  /** The person's own Private space: only ever theirs (Metatrash 0.108.0). */
+  privateSpace?: boolean;
 }
 
 export interface PickerSession {
@@ -74,12 +76,27 @@ export function spaceOfPath(path: string | null | undefined): string | null {
   return parts[0] && parts[1] ? `${parts[0]}/${parts[1]}` : null;
 }
 
+/** The person's Private space (owner/slug), or null. */
+export function privateSpaceOf(session: PickerSession | null): PickerSpace | null {
+  return session?.spaces.find(s => s.privateSpace) ?? null;
+}
+
+/**
+ * Where the Private space button goes back to: the space opened most recently in this browser
+ * that isn't the Private space, or null.
+ */
+export function lastOtherSpace(privateSpace: string): string | null {
+  return visitedSpaces().find(v => v.space !== privateSpace)?.space ?? null;
+}
+
 /** The app's address for a space: its first note opens. */
 export function spaceAddress(space: string): string {
   return `/spaces/${space.split('/').map(encodeURIComponent).join('/')}/`;
 }
 
 export interface PickerGroups {
+  /** The person's Private space, first in the picker. */
+  private: PickerSpace[];
   recent: PickerSpace[];
   public: PickerSpace[];
   yours: PickerSpace[];
@@ -107,9 +124,10 @@ export function groupSpaces(session: PickerSession, visited: VisitedSpace[], fil
     .slice(0, 5)
     .map(v => known.get(v.space)!);
   return {
-    recent,
+    private: session.spaces.filter(s => s.privateSpace && matches(s, f)),
+    recent: recent.filter(s => !s.privateSpace),
     public: session.spaces.filter(s => !s.owner && matches(s, f)),
-    yours: session.spaces.filter(s => s.owner && s.owned && matches(s, f)),
+    yours: session.spaces.filter(s => s.owner && s.owned && !s.privateSpace && matches(s, f)),
     shared: session.spaces.filter(s => s.owner && !s.owned && matches(s, f)),
     visited: others.filter(s => matches(s, f)),
   };

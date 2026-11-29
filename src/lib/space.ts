@@ -117,6 +117,27 @@ export interface FolderDescription {
   acknowledge?: boolean;
   /** The order the folder lists in (`sort`, Metatrash 0.101.0): "z-a" for Z to A; A to Z otherwise. */
   sort?: string | null;
+  /** Locked against deleting (`deleteLock`, Metatrash 0.108.0): "folder" (the folder itself) or "all" (everything in it too). */
+  deleteLock?: string | null;
+}
+
+/**
+ * The folder ("" for the top, otherwise "notes/") whose deleteLock stops deleting `relative`, or
+ * null, as Metatrash 0.108.0 decides: a file, when a folder around it says "all"; a folder, when
+ * it or a folder in it is locked at all, or a folder around it says "all".
+ */
+export function deleteLockOf(descriptions: FolderDescription[], relative: string, isFolder: boolean): string | null {
+  const locks = new Map(descriptions.filter(d => d.deleteLock === 'folder' || d.deleteLock === 'all').map(d => [d.folder, d.deleteLock]));
+  if (locks.size === 0) return null;
+  const own = isFolder ? relative + '/' : relative;
+  const around = [''];
+  for (let i = own.indexOf('/'); i >= 0; i = own.indexOf('/', i + 1)) around.push(own.slice(0, i + 1));
+  for (const folder of around) {
+    if (locks.get(folder) === 'all' || (isFolder && folder === own && locks.has(folder))) return folder;
+  }
+  if (!isFolder) return null;
+  const inside = [...locks.keys()].filter(f => f.startsWith(own)).sort();
+  return inside[0] ?? null;
 }
 
 /** A Go path.Match pattern (`*`, `?`, `[a-z]`, `\\` escapes) as a regular expression. */

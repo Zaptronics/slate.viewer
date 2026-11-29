@@ -14,6 +14,8 @@ export interface ListedFile {
   path: string;
   virtual?: { sha256: string; size: number; type: string; textSha256?: string; source?: string; refresh?: string };
   sort?: string;
+  /** A record pointer (Metatrash 0.105.0): a workflow record's task or record file, which reads as the record. */
+  record?: { record: string; section?: string; form?: string };
 }
 export interface ListPage { state: string; files: ListedFile[]; nextCursor: string | null; removed?: string[] }
 export interface ListQuery { [key: string]: string | number | undefined; limit?: number; cursor?: string; since?: string }

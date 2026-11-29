@@ -30,6 +30,7 @@
   // A heading shows only when something is under it. The public space sits under Help, below the
   // documentation (0.45.0).
   const sections = $derived(groups ? ([
+    ['Private space', groups.private],
     ['Recent', groups.recent],
     ['Your spaces', groups.yours],
     ['Shared with you', groups.shared],

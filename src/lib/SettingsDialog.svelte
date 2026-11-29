@@ -134,7 +134,8 @@
   const selected = $derived(found?.space ?? null);
   const spacePage = $derived<SpacePage>(found?.page ?? 'general');
   /** The selected space's pages: the built-in ones, then the edition's that apply to it. */
-  const spacePages = $derived<{ id: string; label: string }[]>([...SPACE_PAGES, ...(acct && selected ? spacePageAdditions.filter(p => p.visible(acct!, selected)) : [])]);
+  // A Private space has nothing to share or hand over: only its General page.
+  const spacePages = $derived<{ id: string; label: string }[]>(selected?.privateSpace ? [SPACE_PAGES[0]] : [...SPACE_PAGES, ...(acct && selected ? spacePageAdditions.filter(p => p.visible(acct!, selected)) : [])]);
   const pageAddition = $derived(spacePageAdditions.find(p => p.id === spacePage) ?? null);
   /** An address under spaces that names nothing: a space that isn't yours, or was deleted. */
   const unknown = $derived(!!acct && rest.length > 0 && !spacesPage && rest[0] !== 'new' && !found);
@@ -380,9 +381,16 @@
             {/each}
           </div>
 
-          {#if spacePage === 'general'}
+          {#if spacePage === 'general' || selected.privateSpace}
+          {#if selected.privateSpace}
+          <h3>Only ever yours</h3>
+          <p class="muted">This is your Private space. Nobody else can be invited to it, it can’t be made readable on the web, moved, given away or deleted, and it doesn’t count toward your space allowance. Your own connected apps, agents and folder actions work in it as in any space. To share something from it, copy it into another space. It goes when your account goes.</p>
+          {:else}
           <h3>Readable on the web</h3>
-          {#if selected.web}
+          {/if}
+          {#if selected.privateSpace}
+            <!-- Nothing to choose: a Private space stays private. -->
+          {:else if selected.web}
             <p><span class="pill web">public</span> Anyone with the link can read every file in it on the website, without signing in. AI apps still reach it only through connections you or your members approve.</p>
             <button disabled={busy} onclick={() => void run(() => account.space(selected.id, 'visibility', { visibility: 'private' }))}>Make it private again</button>
           {:else if !webWarning}
@@ -625,9 +633,10 @@
 
           {:else}
           {@const own = acct.spaces.filter(s => !s.owner)}
+          {@const counted = own.filter(s => !s.privateSpace)}
           {@const managed = [...new Set(acct.spaces.filter(s => s.owner).map(s => s.owner!))]}
           <!-- Without a plan there is no allowance to count (0.43.0): the offer below says what a plan gives. -->
-          <h2>Your spaces{#if !(acct.createNeeds && !own.length)}{' '}<span class="muted">{own.length} of {acct.maxSpaces}</span>{/if}</h2>
+          <h2>Your spaces{#if !(acct.createNeeds && !own.length)}{' '}<span class="muted">{counted.length} of {acct.maxSpaces}</span>{/if}</h2>
           {#if acct.invitations.length + acct.offers.length}
             <p class="note">{acct.invitations.length + acct.offers.length === 1 ? 'A space is' : `${acct.invitations.length + acct.offers.length} spaces are`} waiting for you in <button class="link" onclick={() => go('settings/spaces/invitations')}>Invitations</button>.</p>
           {/if}
@@ -636,9 +645,10 @@
               <li>
                 {#if s.space}
                   <a class="main" href={openAddress(s.space)}><strong>{s.name}</strong><span class="sub mono">{s.space}</span></a>
+                  {#if s.privateSpace}<span class="pill" title="Only ever yours; it doesn't count toward your allowance">private</span>{/if}
                   {#if s.web}<span class="pill web" title="Anyone can read it on the website">public</span>{/if}
                   {#if s.usage}<span class="size" title={`Text with its history ${formatBytes(s.usage.git)}, files ${formatBytes(s.usage.files)}${s.limit ? `; limited to ${formatBytes(s.limit)}` : ''}`}>{formatBytes(s.usage.bytes)}{#if s.limit} of {formatBytes(s.limit)}{/if}</span>{/if}
-                  <button onclick={() => go(`settings/spaces/${s.id}`)}>Sharing and settings</button>
+                  <button onclick={() => go(`settings/spaces/${s.id}`)}>{s.privateSpace ? 'Settings' : 'Sharing and settings'}</button>
                 {:else}
                   <span class="main"><strong>{s.name}</strong><span class="sub">Not finished being set up</span></span>
                   <button disabled={busy} onclick={() => retrySpace(s)}>Retry</button>
@@ -733,10 +743,11 @@
             <h4>Delete account</h4>
             {#if acct.unavailable?.includes('spaces')}
               <p class="error">Your spaces can’t be checked just now. Reload shortly.</p>
-            {:else if acct.spaces.length}
-              <p class="muted">You still own {acct.spaces.length === 1 ? 'a space' : `${acct.spaces.length} spaces`}. Before you can delete your account, delete each one or offer it to a member, in <button class="link" onclick={() => go('settings/spaces')}>Spaces</button>.</p>
+            {:else if acct.spaces.some(s => !s.privateSpace)}
+              {@const blocking = acct.spaces.filter(s => !s.privateSpace).length}
+              <p class="muted">You still own {blocking === 1 ? 'a space' : `${blocking} spaces`}. Before you can delete your account, delete each one or offer it to a member, in <button class="link" onclick={() => go('settings/spaces')}>Spaces</button>.</p>
             {:else}
-              <p class="muted">You are signed out everywhere, and your connected apps and folder actions stop. For 30 days, signing in again cancels it; after that your sign-in methods, memberships, agents and email address are removed. What you wrote in other people’s spaces stays there. You’ll be asked to confirm it’s you.</p>
+              <p class="muted">You are signed out everywhere, and your connected apps and folder actions stop. For 30 days, signing in again cancels it; after that your sign-in methods, memberships, agents{acct.spaces.some(s => s.privateSpace) ? ', Private space' : ''} and email address are removed. What you wrote in other people’s spaces stays there. You’ll be asked to confirm it’s you.</p>
               <form class="row" onsubmit={event => { event.preventDefault(); void run(() => account.post('/delete', { email: deleteEmail }), n => { if (n.signedOut) location.href = '/login'; }); }}>
                 <label class="vh" for="settings-delete-account">Type your email address to confirm</label>
                 <input id="settings-delete-account" type="email" bind:value={deleteEmail} maxlength="254" autocomplete="off" placeholder="Type your email address to confirm" required />

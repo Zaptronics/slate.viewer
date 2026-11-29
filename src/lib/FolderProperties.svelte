@@ -832,6 +832,17 @@
             </section>
 
             <section>
+              <h3>Protect from deleting</h3>
+              <p class="hint">Stops accidental deletes, by people and agents alike. Files can still be changed, renamed and moved. To delete something, turn this off first. Only people can turn it on or off.</p>
+              <div class="choice">
+                <label><input type="radio" name="delete-lock" checked={form.deleteLock === ''} disabled={readOnlySpace} onchange={() => (form!.deleteLock = '')} /> Off</label>
+                <label><input type="radio" name="delete-lock" checked={form.deleteLock === 'folder'} disabled={readOnlySpace} onchange={() => (form!.deleteLock = 'folder')} /> This folder can't be deleted (what's in it can)</label>
+                <label><input type="radio" name="delete-lock" checked={form.deleteLock === 'all'} disabled={readOnlySpace} onchange={() => (form!.deleteLock = 'all')} /> Nothing in this folder can be deleted, subfolders and their files included</label>
+              </div>
+              <p class="hint small-print">Needs Metatrash 0.108.0 or later on the server. If something protected is deleted on this computer anyway, Metatrash Sync puts it back.</p>
+            </section>
+
+            <section>
               <h3>Locked settings</h3>
               <p class="hint">Stop the settings on these pages from being changed, and choose who may fill in this folder's forms and take its quizzes. A lock applies to subfolders that use this folder's settings, and they can't override a locked value.</p>
               {#if !isRoot && form.inherit}

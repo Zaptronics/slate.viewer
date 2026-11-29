@@ -23,6 +23,8 @@
     recentFolders: RecentEntry[];
     /** Whether the open folder is a plain folder or a Metatrash space. */
     rootKind?: 'folder' | 'space';
+    /** The open space's name, shown in place of the folder name (the website). */
+    spaceName?: string;
     onOpen: (relative: string, options: OpenOptions) => void;
     /**
      * Creates a note called `name` in `folder` (relative to root, "" for the root itself), from
@@ -88,7 +90,7 @@
     root, files, truncated, current, recentFolders, rootKind = 'folder', onOpen, onCreate, onCloseFolder, onChooseFolder, onOpenFolder,
     descriptions = [], reveal = null, onOpenSpace, emptyFolders = [], editable = true, locked = [],
     onCreateFolder, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
-    virtualFiles = {}, onConvert, onUpload, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName,
+    virtualFiles = {}, spaceName, onConvert, onUpload, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName,
   }: Props = $props();
 
   // ---- Activity --------------------------------------------------------------------
@@ -294,7 +296,7 @@
   const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
   /** The open document's folder (relative), or the root when it is outside the folder. */
   const currentFolder = $derived(current ? parentOf(current) : '');
-  const rootName = $derived(root ? basename(root) || root : '');
+  const rootName = $derived(root ? spaceName || basename(root) || root : '');
   const folderLabel = (folder: string) => (folder ? `${folder}/` : `${rootName} (top)`);
 
   /** Whether the tree has a folder at `path` (relative). */
@@ -623,7 +625,7 @@
   }
 </script>
 
-<Section title="Files" detail={root ? basename(root) || root : undefined} tooltip={root ? (rootPurpose ? `${root}\n${rootPurpose}` : root) : undefined}>
+<Section title="Files" detail={root ? spaceName || basename(root) || root : undefined} tooltip={root ? (rootPurpose ? `${root}\n${rootPurpose}` : root) : undefined}>
   {#snippet detailIcon()}
     {#if root}<KindIcon kind={rootKind} />{/if}
   {/snippet}

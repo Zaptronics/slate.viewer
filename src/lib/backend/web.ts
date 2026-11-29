@@ -102,6 +102,8 @@ const listedSorts = new Map<string, FolderDescription[]>();
  *  (0.41.1): the space's list says which files they are, as `mtsync virtual` does on the desktop.
  *  Without them Files greyed out an uploaded picture and opened it as an empty note. */
 const listedVirtual = new Map<string, VirtualFile[]>();
+/** The record pointers the last listing of each folder found: path -> record ID (Collumii workflows, 0.54.0). */
+const listedRecords = new Map<string, Record<string, string>>();
 interface Mutation { newState: string; file: { id: string; path: string } }
 
 async function readFile(path: string): Promise<ReadResult> {
@@ -369,8 +371,10 @@ export const backend: Backend = {
       const files: string[] = [];
       const virtual: VirtualFile[] = [];
       const sorts: FolderDescription[] = [];
+      const records: Record<string, string> = {};
       for (const f of listing.files.values()) {
         files.push(f.path);
+        if (f.record?.record) records[f.path] = f.record.record;
         if (f.sort && (f.path === '.metatrash.json' || f.path.endsWith('/.metatrash.json'))) {
           sorts.push({ folder: f.path.slice(0, -'.metatrash.json'.length), purpose: null, children: {}, github: false, readOnly: {}, sort: f.sort });
         }
@@ -382,6 +386,7 @@ export const backend: Backend = {
       const visible = new Set(shown.files);
       listedVirtual.set(root, hidden ? virtual : virtual.filter(v => visible.has(v.path)));
       listedSorts.set(root, sorts);
+      listedRecords.set(root, records);
       return { ...shown, truncated: listing.truncated };
     },
     search: async (root, query, _hidden, rank) => {
@@ -444,11 +449,19 @@ export const backend: Backend = {
       }
       return path;
     },
+    // A folder moves as a whole (0.54.0, Metatrash 0.108.0): the same move, with its path.
     rename: async (from, to) => {
       const a = locate(from), b = locate(to);
-      const out = await call<Mutation>('POST', spaceUrl(a.space, 'move'), { from: a.rel, to: b.rel, ifInState: await stateFor(from), strict: false });
+      let out: Mutation & { folder?: { path: string } };
+      try {
+        out = await call<Mutation & { folder?: { path: string } }>('POST', spaceUrl(a.space, 'move'), { from: a.rel, to: b.rel, ifInState: await stateFor(from), strict: false });
+      } catch (error) {
+        if (error instanceof SiteError && error.status === 404 && await folderAt(from)) throw new Error('This server can\'t rename or move folders yet. Move the files in it instead.');
+        throw error;
+      }
       fileStates.delete(from);
-      fileStates.set(to, out.newState);
+      for (const known of [...fileStates.keys()]) if (known.startsWith(from + '/')) fileStates.delete(known);
+      if (!out.folder) fileStates.set(to, out.newState);
     },
     duplicate: async path => {
       const { text } = (await readFile(path)).file;
@@ -567,6 +580,7 @@ export const backend: Backend = {
     log: async () => '',
     syncNow: async () => { await watcher.refresh(); },
     virtual: async folder => listedVirtual.get(folder) ?? [],
+    records: folder => listedRecords.get(folder) ?? {},
     activity: async (folder, viewing) => {
       const { space } = locate(folder);
       // Only owned spaces have activity; the public space answers nothing.

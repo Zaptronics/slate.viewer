@@ -115,6 +115,9 @@ export interface Backend {
     log(lines: number): Promise<string>;
     syncNow(folder: string): Promise<void>;
     virtual(folder: string): Promise<VirtualFile[]>;
+    /** The record pointers (workflow task and record files) the last listing of `folder` found, path -> record
+     *  ID (Collumii workflows, Viewer 0.54.0). Only the website has them. */
+    records?(folder: string): Record<string, string>;
     /** What is happening in the space at `folder` (Metatrash 0.95.9): conversions, agent jobs and who else
      *  has it open, with `viewing` the open file (relative) or ''. Null where it isn't available yet
      *  (the desktop, until mtsync can ask). */
