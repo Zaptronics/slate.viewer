@@ -1,0 +1,5 @@
+# Slate Viewer 0.58.0
+
+- **CSV files open as a spreadsheet.** A .csv or .tsv file shows as a grid in Preview: column titles and row numbers stay in place as you scroll, columns resize and sort with a click on their title, Filters adds a box under each title, and you can select a range of cells (or whole rows and columns) and copy it with Ctrl+C to paste into Excel. Numbers line up on the right and sort as numbers. Untick "First row is titles" when the file has none, and use Show as Text (or switch to Edit) to see and change the text.
+- **Links to data files work on the website.** A link in a document to a .csv, .json or other text file in the space opens that file here, as clicking it in Files does. Before, it opened a new tab that said the file wasn't found.
+- **JSON and other data files look like any other file.** In Files, .json, .yaml, .toml, .xml, .txt, .tsv and .log files are listed like notes and .csv files, no longer greyed out (and in the desktop app, no longer only with Show Hidden Files). Dot files such as .metatrash.json and a folder's AGENTS.md stay hidden as before.

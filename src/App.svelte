@@ -17,7 +17,7 @@
     SECTION_IDS, type ThemePref, type SectionId, rememberPositionsPref, setRememberPositionsPref,
   } from './lib/prefs';
   import { resolveWikiLink, noteFileName } from './lib/wiki';
-  import { firstNote, homeNote, isHiddenFile, hasOwnExtension, isMarkdownName, isSpaceFolderFile, withOwnExtension } from './lib/types';
+  import { firstNote, homeNote, isGridName, isHiddenFile, hasOwnExtension, isMarkdownName, isSpaceFolderFile, withOwnExtension } from './lib/types';
   import type { OpenOptions, SearchMatch } from './lib/types';
   import { cardHost, hasCards } from './lib/cards';
   import ActivityBar from './lib/ActivityBar.svelte';
@@ -31,6 +31,7 @@
   import SyncMenu from './lib/SyncMenu.svelte';
   import ConflictsMenu, { type ConflictEntry } from './lib/ConflictsMenu.svelte';
   import FindBar from './lib/FindBar.svelte';
+  import CsvGrid from './lib/CsvGrid.svelte';
   import OpenSpace from './lib/OpenSpace.svelte';
   import UpdateDialog, { type UpdateCheck } from './lib/UpdateDialog.svelte';
   import FolderProperties from './lib/FolderProperties.svelte';
@@ -251,7 +252,7 @@
     // Another file: stop filling in the form (its answers stay as a draft). The same file
     // reloaded keeps the answers on screen.
     if (editor?.isFilling() && doc.path !== path) editor.endFill();
-    if (doc.path !== path) sentForm = null;
+    if (doc.path !== path) { sentForm = null; gridAsTextFor = null; }
     publishedView = null;
     path = doc.path;
     // A file that isn't Markdown (.txt, .csv, C…) shows as plain text, as in Source (0.44.1),
@@ -259,6 +260,7 @@
     void editor?.setPlainText(!isMarkdownName(doc.path), { fileName: doc.path });
     format = detectFormat(doc.text, doc.hasBom);
     diskText = doc.text;
+    gridRevision++;
     missingOnDisk = false;
     headingPinned = false;
     watch(doc.path);
@@ -2278,6 +2280,19 @@
   let fillReadOnly = $state(false);
   /** Edit, Preview or Source, as Slate last reported it. */
   let workspaceMode = $state<SlateWorkspaceMode>('preview');
+
+  // ---- CSV and TSV as a grid (0.58.0) ------------------------------------------------
+  /** Bumped whenever a document is (re)loaded, so the grid reads its text again. */
+  let gridRevision = $state(0);
+  /** "Show as Text" chosen for this file: the grid comes back when another file opens. */
+  let gridAsTextFor = $state<string | null>(null);
+  const gridShown = $derived(!!path && isGridName(path) && workspaceMode === 'preview' && gridAsTextFor !== path && !picture);
+  let gridText = $state('');
+  $effect(() => {
+    if (!gridShown) return;
+    void gridRevision;
+    gridText = untrack(() => editor?.getMarkdown() ?? diskText ?? '');
+  });
   let formSync: Promise<void> = Promise.resolve();
   /** The answers were sent, so ending fill mode keeps no draft. */
   let fillSent = false;
@@ -4337,6 +4352,18 @@
       }
       return;
     }
+    if (web && !/\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(local)) {
+      // On the website a link to a space's .csv, .json or other text file opens it here, as a click
+      // in Files does (0.58.0). Before, it went to the browser as file?raw, which the site serves for
+      // pictures and virtual files only, so the link answered 404.
+      const relative = root ? relativeIn(root, local) : null;
+      if (relative !== null) { await openFromFolder(relative, { newWindow }); return; }
+      if (await backend.files.read(local).then(() => true, () => false)) {
+        if (newWindow) await openWindow(local);
+        else if (local !== path) await openDocument(local);
+        return;
+      }
+    }
     try {
       await backend.opener.path(local);
     } catch {
@@ -4962,7 +4989,12 @@
         onUseAsAnswers={() => void useAsAnswers()}
       />
     {/if}
-    <div class="host" bind:this={host}></div>
+    <div class="host-area">
+      <div class="host" bind:this={host}></div>
+      {#if gridShown && path}
+        <CsvGrid text={gridText} fileName={path} onShowText={() => (gridAsTextFor = path)} />
+      {/if}
+    </div>
     {#if picture}
       <div class="picture-view" bind:this={pictureView} role="dialog" aria-label="Picture {basename(picture.relative)}" tabindex="0"
         onkeydown={event => { if (event.key === 'Escape') { event.stopPropagation(); picture = null; } }}>
@@ -5112,6 +5144,7 @@
   .nav-strip:hover { color: var(--side-fg); background: var(--side-hover); }
   .nav-strip span { writing-mode: vertical-rl; }
   .nav-strip svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .host-area { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .host { flex: 1; min-height: 0; }
   .picture-view {
     position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column;

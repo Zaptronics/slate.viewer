@@ -80,12 +80,17 @@ fn extension_of(path: &Path) -> String {
     path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase()
 }
 
-/// A file the listing hides unless hidden files are shown: not Markdown or CSV (a
-/// dashboard's source, 0.44.1), a folder's AGENTS.md, or a name starting with a dot
+/// Text and data files listed like notes (0.58.0): CSV (a dashboard's source, 0.44.1), TSV,
+/// JSON, YAML, TOML, XML, INI, logs and plain text. Keep in step with
+/// LISTED_DATA_EXTENSIONS in src/lib/types.ts.
+const LISTED_DATA: &[&str] = &["csv", "tsv", "txt", "json", "jsonc", "jsonl", "ndjson", "yaml", "yml", "toml", "xml", "ini", "log"];
+
+/// A file the listing hides unless hidden files are shown: not Markdown or one of the
+/// text and data files above, a folder's AGENTS.md, or a name starting with a dot
 /// (.metatrash.json, .gitignore).
 pub fn is_hidden_file(path: &Path) -> bool {
     let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-    !(is_markdown(path) || extension_of(path) == "csv") || name.eq_ignore_ascii_case("AGENTS.md") || name.starts_with('.')
+    !(is_markdown(path) || LISTED_DATA.contains(&extension_of(path).as_str())) || name.eq_ignore_ascii_case("AGENTS.md") || name.starts_with('.')
 }
 
 /// True when `root` is a folder Metatrash Sync keeps in step with a space.
@@ -401,15 +406,16 @@ mod tests {
         for dir in ["notes/sub", ".git", "node_modules/pkg", "empty", "hidden-only"] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
-        for file in ["b.md", "a.MD", "notes/c.markdown", "notes/sub/d.md", "notes/x.txt", ".git/e.md", "node_modules/pkg/f.md", "notes/AGENTS.md"] {
+        for file in ["b.md", "a.MD", "notes/c.markdown", "notes/sub/d.md", "notes/x.bin", ".git/e.md", "node_modules/pkg/f.md", "notes/AGENTS.md"] {
             fs::write(root.join(file), "# hello world\n").unwrap();
         }
         fs::write(root.join("hidden-only/.metatrash.json"), "{}").unwrap();
+        fs::write(root.join("notes/data.json"), "{}").unwrap();
         fs::write(root.join("hidden-only/agents.md"), "# agents\n").unwrap();
         let walk = markdown_files(&root, false);
         let mut names: Vec<String> = walk.files.iter().map(|p| relative(&root, p)).collect();
         names.sort();
-        assert_eq!(names, ["a.MD", "b.md", "notes/c.markdown", "notes/sub/d.md"]);
+        assert_eq!(names, ["a.MD", "b.md", "notes/c.markdown", "notes/data.json", "notes/sub/d.md"]);
         let mut empty: Vec<String> = walk.empty_folders.iter().map(|p| relative(&root, p)).collect();
         empty.sort();
         assert_eq!(empty, ["empty", "hidden-only"]);
@@ -419,7 +425,7 @@ mod tests {
         let walk = markdown_files(&root, true);
         let mut names: Vec<String> = walk.files.iter().map(|p| relative(&root, p)).collect();
         names.sort();
-        assert_eq!(names, ["a.MD", "b.md", "hidden-only/.metatrash.json", "hidden-only/agents.md", "notes/AGENTS.md", "notes/c.markdown", "notes/sub/d.md", "notes/x.txt"]);
+        assert_eq!(names, ["a.MD", "b.md", "hidden-only/.metatrash.json", "hidden-only/agents.md", "notes/AGENTS.md", "notes/c.markdown", "notes/data.json", "notes/sub/d.md", "notes/x.bin"]);
         let empty: Vec<String> = walk.empty_folders.iter().map(|p| relative(&root, p)).collect();
         assert_eq!(empty, ["empty"]);
 

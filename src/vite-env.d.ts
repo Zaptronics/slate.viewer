@@ -11,3 +11,6 @@ interface Window {
   /** True for the window of a launch with no file or folder named: it resumes the last session. */
   __SLATE_VIEWER_RESUME__?: boolean;
 }
+
+/** Tabulator, the CSV grid (0.58.0): its own types are a separate package, so it is untyped here. */
+declare module 'tabulator-tables';

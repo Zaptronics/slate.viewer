@@ -1,7 +1,7 @@
 {
   "name": "slate-viewer",
   "private": true,
-  "version": "0.57.0",
+  "version": "0.58.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,13 +12,15 @@
     "test:templates": "node --experimental-strip-types --test tests/templates.test.mjs",
     "test:activity": "node --experimental-strip-types --test tests/activity.test.mjs",
     "test:listing": "node --experimental-strip-types --test tests/listing.test.mjs",
+    "test:csv": "node --experimental-strip-types --test tests/csv.test.mjs",
     "tauri": "tauri",
     "release": "tauri build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
-    "@tauri-apps/plugin-opener": "^2"
+    "@tauri-apps/plugin-opener": "^2",
+    "tabulator-tables": "6.7.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^6",

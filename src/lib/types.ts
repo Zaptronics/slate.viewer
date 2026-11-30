@@ -34,13 +34,24 @@ export const displayName = (name: string) => {
 export const withOwnExtension = (name: string, fallback = '.md') => (hasOwnExtension(name) ? name : name + fallback);
 
 /**
- * Listed only with View > Show Hidden Files: not Markdown or CSV (a dashboard's source, 0.44.1),
- * a folder's AGENTS.md, or a dot name.
+ * Text and data files listed like notes (0.58.0): CSV and TSV (a dashboard's source, 0.44.1), JSON,
+ * YAML, TOML, XML, INI, logs and plain text. They open here as text (CSV and TSV as a grid).
+ * Keep in step with LISTED_DATA in src-tauri/src/workspace.rs.
+ */
+export const LISTED_DATA_EXTENSIONS = ['csv', 'tsv', 'txt', 'json', 'jsonc', 'jsonl', 'ndjson', 'yaml', 'yml', 'toml', 'xml', 'ini', 'log'];
+const LISTED_NAME = new RegExp(`\\.(md|markdown|mdown|mkd|${LISTED_DATA_EXTENSIONS.join('|')})$`, 'i');
+
+/**
+ * Listed only with View > Show Hidden Files (and dimmed when shown): not Markdown or one of the
+ * text and data files above, a folder's AGENTS.md, or a dot name (.metatrash.json).
  */
 export const isHiddenFile = (path: string) => {
   const name = fileName(path);
-  return !/\.(md|markdown|mdown|mkd|csv)$/i.test(name) || name.toLowerCase() === 'agents.md' || name.startsWith('.');
+  return !LISTED_NAME.test(name) || name.toLowerCase() === 'agents.md' || name.startsWith('.');
 };
+
+/** A CSV or TSV file, which shows as a grid in Preview (0.58.0). */
+export const isGridName = (path: string) => /\.(csv|tsv)$/i.test(fileName(path));
 
 /** Markdown, which the editor shows as a page (the home page and New File's starting title). */
 export const isMarkdownName = (path: string) => /\.(md|markdown|mdown|mkd)$/i.test(fileName(path));
