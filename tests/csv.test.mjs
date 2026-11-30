@@ -1,7 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCsv, detectDelimiter, columnLetter, cellNumber, isNumberColumn } from '../src/lib/csv.ts';
+import { parseCsv, detectDelimiter, columnLetter, cellNumber, isNumberColumn, numberStats, toTsv, toCsv } from '../src/lib/csv.ts';
 import { isHiddenFile, isGridName } from '../src/lib/types.ts';
+
+// 0.60.0: a selection's numbers, and copying it for Excel.
+test('numbers in a selection', () => {
+  assert.deepEqual(numberStats(['1', '2', 'x', '', '$3', '4%']), { count: 4, sum: 10, min: 1, max: 4, average: 2.5 });
+  assert.equal(numberStats(['a', '']), null);
+});
+
+test('the grid writes CSV back, quoting only what needs it, and reads it again the same', () => {
+  const rows = [['name', 'note'], ['Smith, J', 'said "hi"\nthen left'], ['Lee', 'ok']];
+  const text = toCsv(rows);
+  assert.equal(text, 'name,note\n"Smith, J","said ""hi""\nthen left"\nLee,ok\n');
+  assert.deepEqual(parseCsv(text).rows, rows);
+  assert.equal(toCsv([['a;b', 'c']], ';'), '"a;b";c\n');
+});
+
+test('tab-separated copy quotes what Excel needs', () => {
+  assert.equal(toTsv([['Name', 'Note'], ['Lee', 'said "hi"'], ['Kim', 'two\nlines']]), 'Name\tNote\r\nLee\t"said ""hi"""\r\nKim\t"two\nlines"\r\n');
+});
 
 // 0.58.0: CSV and TSV files show as a grid.
 test('quoted fields keep delimiters, quotes and line breaks', () => {

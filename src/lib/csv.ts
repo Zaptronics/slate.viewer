@@ -113,3 +113,36 @@ export function isNumberColumn(values: string[]): boolean {
 }
 
 export const DELIMITER_NAMES: Record<Delimiter, string> = { ',': 'comma', ';': 'semicolon', '\t': 'tab', '|': 'pipe' };
+
+export interface NumberStats { count: number; sum: number; min: number; max: number; average: number }
+
+/** Count, sum, min, max and average of the cells that are numbers (0.60.0); null when none are. */
+export function numberStats(values: Iterable<string>): NumberStats | null {
+  let count = 0, sum = 0, min = Infinity, max = -Infinity;
+  for (const v of values) {
+    const n = cellNumber(v);
+    if (Number.isNaN(n)) continue;
+    count++;
+    sum += n;
+    if (n < min) min = n;
+    if (n > max) max = n;
+  }
+  return count ? { count, sum, min, max, average: sum / count } : null;
+}
+
+/** Rows of cells as tab-separated text for the clipboard, quoted where a cell needs it, as Excel pastes it (0.60.0). */
+export function toTsv(rows: string[][]): string {
+  const cell = (v: string) => (/[\t\n\r"]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  return rows.map(r => r.map(cell).join('\t')).join('\r\n') + '\r\n';
+}
+
+/**
+ * Rows of cells back to CSV text (0.60.0, the grid in Edit), one row a line with "\n" (the
+ * editor keeps the file's own line ends). A cell is quoted only when it holds the delimiter, a
+ * quote or a line break, so cells the grid didn't change come back as they were unless the file
+ * quoted them without needing to.
+ */
+export function toCsv(rows: string[][], delimiter: Delimiter = ','): string {
+  const cell = (v: string) => (v.includes(delimiter) || /["\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  return rows.map(r => r.map(cell).join(delimiter)).join('\n') + '\n';
+}

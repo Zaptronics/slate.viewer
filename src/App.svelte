@@ -2284,13 +2284,23 @@
   // ---- CSV and TSV as a grid (0.58.0) ------------------------------------------------
   /** Bumped whenever a document is (re)loaded, so the grid reads its text again. */
   let gridRevision = $state(0);
-  const gridShown = $derived(!!path && isGridName(path) && workspaceMode === 'preview' && !picture);
+  // Preview shows the grid read-only, Edit the same grid editable, Source the text (0.60.0, Dave).
+  const gridShown = $derived(!!path && isGridName(path) && workspaceMode !== 'source' && !picture);
+  const gridEditable = $derived.by(() => workspaceMode === 'edit' && !readOnly && !lockReason);
   let gridText = $state('');
   $effect(() => {
     if (!gridShown) return;
     void gridRevision;
     gridText = untrack(() => editor?.getMarkdown() ?? diskText ?? '');
   });
+
+  /** A change made in the grid: it becomes the document's text, saved like any other edit. */
+  async function onGridChange(text: string) {
+    if (!editor) return;
+    gridText = text;
+    await editor.setMarkdown(text);
+    dirty = missingOnDisk || editor.getMarkdown() !== baseline;
+  }
   let formSync: Promise<void> = Promise.resolve();
   /** The answers were sent, so ending fill mode keeps no draft. */
   let fillSent = false;
@@ -4350,15 +4360,21 @@
       }
       return;
     }
-    if (web && !/\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(local)) {
+    const missingLink = (name: string) => linkProblem(`There is no file ${name} in this space, or you can't read it. Check the link's spelling and folder: a link with no folder in it is to a file beside this note.`);
+    if (web && /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(local)) {
+      // A picture still opens as file?raw, which the site serves; one the open space's listing
+      // doesn't have says so first (0.59.1), rather than opening a tab that answers 404.
+      const relative = root ? relativeIn(root, local) : null;
+      if (relative !== null && !folderTruncated && !sidebarFiles.includes(relative)) { missingLink(relative); return; }
+    } else if (web) {
       // On the website a link to a space's .csv, .json or other text file opens it here, as a click
       // in Files does (0.58.0). Before, it went to the browser as file?raw, which the site serves for
       // pictures and virtual files only, so the link answered 404.
-      // A link to a file that isn't there says so (0.58.1): before, it too went to file?raw and a 404.
+      // A link to a file that isn't there says so (0.59.0): before, it too went to file?raw and a 404.
       const relative = root ? relativeIn(root, local) : null;
       const readable = (relative !== null && !!virtualFiles[relative]) || await backend.files.read(local).then(() => true, () => false);
       if (!readable) {
-        linkProblem(`There is no file ${relative ?? local} in this space, or you can't read it. Check the link's spelling and folder: a link with no folder in it is to a file beside this note.`);
+        missingLink(relative ?? local);
         return;
       }
       if (relative !== null) { await openFromFolder(relative, { newWindow }); return; }
@@ -4994,7 +5010,7 @@
     <div class="host-area">
       <div class="host" bind:this={host}></div>
       {#if gridShown && path}
-        <CsvGrid text={gridText} fileName={path} />
+        <CsvGrid text={gridText} fileName={path} editable={gridEditable} onChange={text => void onGridChange(text)} />
       {/if}
     </div>
     {#if picture}
