@@ -252,7 +252,7 @@
     // Another file: stop filling in the form (its answers stay as a draft). The same file
     // reloaded keeps the answers on screen.
     if (editor?.isFilling() && doc.path !== path) editor.endFill();
-    if (doc.path !== path) { sentForm = null; gridAsTextFor = null; }
+    if (doc.path !== path) sentForm = null;
     publishedView = null;
     path = doc.path;
     // A file that isn't Markdown (.txt, .csv, C…) shows as plain text, as in Source (0.44.1),
@@ -2284,9 +2284,7 @@
   // ---- CSV and TSV as a grid (0.58.0) ------------------------------------------------
   /** Bumped whenever a document is (re)loaded, so the grid reads its text again. */
   let gridRevision = $state(0);
-  /** "Show as Text" chosen for this file: the grid comes back when another file opens. */
-  let gridAsTextFor = $state<string | null>(null);
-  const gridShown = $derived(!!path && isGridName(path) && workspaceMode === 'preview' && gridAsTextFor !== path && !picture);
+  const gridShown = $derived(!!path && isGridName(path) && workspaceMode === 'preview' && !picture);
   let gridText = $state('');
   $effect(() => {
     if (!gridShown) return;
@@ -4356,13 +4354,17 @@
       // On the website a link to a space's .csv, .json or other text file opens it here, as a click
       // in Files does (0.58.0). Before, it went to the browser as file?raw, which the site serves for
       // pictures and virtual files only, so the link answered 404.
+      // A link to a file that isn't there says so (0.58.1): before, it too went to file?raw and a 404.
       const relative = root ? relativeIn(root, local) : null;
-      if (relative !== null) { await openFromFolder(relative, { newWindow }); return; }
-      if (await backend.files.read(local).then(() => true, () => false)) {
-        if (newWindow) await openWindow(local);
-        else if (local !== path) await openDocument(local);
+      const readable = (relative !== null && !!virtualFiles[relative]) || await backend.files.read(local).then(() => true, () => false);
+      if (!readable) {
+        linkProblem(`There is no file ${relative ?? local} in this space, or you can't read it. Check the link's spelling and folder: a link with no folder in it is to a file beside this note.`);
         return;
       }
+      if (relative !== null) { await openFromFolder(relative, { newWindow }); return; }
+      if (newWindow) await openWindow(local);
+      else if (local !== path) await openDocument(local);
+      return;
     }
     try {
       await backend.opener.path(local);
@@ -4992,7 +4994,7 @@
     <div class="host-area">
       <div class="host" bind:this={host}></div>
       {#if gridShown && path}
-        <CsvGrid text={gridText} fileName={path} onShowText={() => (gridAsTextFor = path)} />
+        <CsvGrid text={gridText} fileName={path} />
       {/if}
     </div>
     {#if picture}

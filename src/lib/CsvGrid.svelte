@@ -3,12 +3,12 @@
    * A CSV or TSV file as a spreadsheet grid (0.58.0), shown in Preview in place of its text.
    * Tabulator (MIT) draws it, loaded only when a grid first opens: frozen header and row numbers,
    * columns that resize and sort, filters, and cell ranges you select and copy as in a spreadsheet.
-   * The grid only reads: the text is changed in Edit or Source, as before.
+   * The grid only reads: the text is shown and changed in Edit or Source, as before.
    */
   import { onDestroy } from 'svelte';
   import { parseCsv, columnLetter, cellNumber, isNumberColumn, DELIMITER_NAMES, type ParsedTable } from './csv';
 
-  let { text, fileName, onShowText }: { text: string; fileName: string; onShowText: () => void } = $props();
+  let { text, fileName }: { text: string; fileName: string } = $props();
 
   const HEADER_KEY = 'slate-viewer.grid.header';
   const FILTERS_KEY = 'slate-viewer.grid.filters';
@@ -119,7 +119,6 @@
     <span class="grid-actions">
       <label title="Use the first row as the column titles"><input type="checkbox" checked={header} onchange={toggleHeader} /> First row is titles</label>
       <button type="button" class:on={filters} aria-pressed={filters} onclick={toggleFilters} title="A filter box under each column title">Filters</button>
-      <button type="button" onclick={onShowText} title="Show the file as text">Show as Text</button>
     </span>
   </div>
   {#if problem}

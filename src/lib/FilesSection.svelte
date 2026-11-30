@@ -579,6 +579,17 @@
   const revealLabel = /Mac/i.test(navigator.userAgent) ? 'Reveal in &Finder' : /Windows/i.test(navigator.userAgent) ? 'Show in &Explorer' : 'Show in File &Manager';
 
   /** New File/Folder here (in a folder, beside a file, or in the root on empty space), rename, delete and the usual extras. */
+  /** Saves the file at a site address: the server answers it as an attachment, so the page stays. */
+  function startDownload(href: string) {
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = '';
+    link.rel = 'noopener';
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+
   async function showMenu(event: MouseEvent, node: Node | null) {
     if (!root) return;
     event.preventDefault();
@@ -636,6 +647,10 @@
         // the site looked for a file of that name (Metatrash before 0.95.11 answered not found).
         const address = location.origin + siteAddress(target) + (node.folder ? '/' : '');
         items.push({ text: 'Copy &Address', action: () => void navigator.clipboard.writeText(address).catch(console.error) });
+        // Download (0.58.1, Metatrash 0.110.0): a file as itself (?download), a folder as a zip
+        // of everything in it (folder/?export).
+        const download = siteAddress(target) + (node.folder ? '/?export' : '?download');
+        items.push({ text: node.folder ? 'Do&wnload as Zip' : 'Do&wnload', action: () => startDownload(download) });
       }
     }
     if (editable && onPublish && (!node || node.folder)) {
