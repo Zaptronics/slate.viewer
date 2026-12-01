@@ -3111,9 +3111,11 @@
     }
   }
 
-  async function recordAction(action: string, extra: { answers?: SlateFormAnswers; note?: string; to?: number } = {}) {
+  async function recordAction(action: string, extra: { answers?: SlateFormAnswers; note?: string; to?: number; at?: number } = {}) {
     const view = recordView;
     if (!view || recordBusy) return;
+    // Someone with two steps running at once acts on the one shown (Company 0.96.93).
+    if (view.yourStep && action !== 'cancel') extra = { ...extra, at: view.yourStep };
     if (action === 'cancel') {
       const choice = await message(`Cancel your ${view.title}? Nobody will need to do anything more on it.`, { title: 'Slate Viewer', kind: 'warning', buttons: { ok: 'Cancel Request', cancel: 'Keep It' } });
       if (choice !== 'Cancel Request') return;
@@ -5000,6 +5002,7 @@
         filling={recordFillShown}
         onFill={() => void fillRecord()}
         onSave={() => void recordAction('save')}
+        onAcknowledge={() => void recordAction('acknowledge')}
         onReturn={(to, note) => void recordAction('return', { to, note })}
         onDecline={note => void recordAction('decline', { note })}
         onCancel={() => void recordAction('cancel')}

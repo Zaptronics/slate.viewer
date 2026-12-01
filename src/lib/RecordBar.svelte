@@ -4,8 +4,11 @@
   // says where it is, lists the steps and the history, and offers what this person may do now:
   // fill in their section and Submit it (or Save it for later), send it back to an earlier step
   // or decline it with a note, or, for the sender before anyone else has sent theirs, cancel it.
+  // Viewer 0.61.0: steps running at once show joined with "&", an acknowledgement step has an
+  // Acknowledge button instead of Fill In, Send Back offers the steps the site allows, and the
+  // history says when a connected app acted for someone or an approval still stands.
   import { formatWhen } from './history';
-  import { actionText, statusText, stepState, type RecordView } from './workflows';
+  import { actionText, statusText, stepState, viaText, type RecordView } from './workflows';
 
   interface Props {
     view: RecordView | null;
@@ -16,12 +19,13 @@
     filling: boolean;
     onFill: () => void;
     onSave: () => void;
+    onAcknowledge: () => void;
     onReturn: (to: number, note: string) => void;
     onDecline: (note: string) => void;
     onCancel: () => void;
   }
 
-  let { view, problem, busy, filling, onFill, onSave, onReturn, onDecline, onCancel }: Props = $props();
+  let { view, problem, busy, filling, onFill, onSave, onAcknowledge, onReturn, onDecline, onCancel }: Props = $props();
 
   let showHistory = $state(false);
   /** Send Back or Decline, while its note is being written. */
@@ -31,11 +35,18 @@
 
   const can = (a: string) => !!view?.actions.includes(a as RecordView['actions'][number]);
   const closed = $derived(view !== null && view.status !== 'open');
+  /** The reader's step now, if it is their turn. */
+  const mine = $derived(view?.yourStep ? view.steps[view.yourStep - 1] : undefined);
+  const turnText = $derived(!view || !mine ? '' : view.kind === 'acknowledge'
+    ? `Your turn: read it through, then Acknowledge (${mine.title}).`
+    : `Your turn: ${mine.title}${view.approval ? ' (an approval)' : ''}.`);
+  /** Where Send Back may go: what the site says, else every earlier step. */
+  const backTo = $derived(view?.returnTo?.length ? view.returnTo : Array.from({ length: Math.max(0, (view?.step ?? 1) - 1) }, (_, i) => i + 1));
 
   function ask(kind: 'return' | 'decline') {
     asking = kind;
     note = '';
-    to = Math.max(1, (view?.step ?? 2) - 1);
+    to = backTo.length ? backTo[backTo.length - 1] : 1;
   }
 
   function send() {
@@ -47,25 +58,25 @@
   }
 </script>
 
-<div class="bar" class:closed class:yours={!!view?.yours} role="status">
+<div class="bar" class:closed class:yours={!!turnText} role="status">
   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h7l3 3v8H3z M10 2.5v3h3 M5.5 8.5l1.7 1.7 3.3-3.4" /></svg>
   <div class="text">
     {#if view}
       <b>{view.title}</b>
-      <span class:done={view.status === 'done'} class:ask={!!view.yours}>
-        {view.yours ? `Your turn: ${view.steps[view.step - 1]?.title ?? ''}.` : statusText(view) + '.'}
+      <span class:done={view.status === 'done'} class:ask={!!turnText}>
+        {turnText || statusText(view) + '.'}
       </span>
       <ol class="steps">
         {#each view.steps as s, i}
-          <li class="step {s.state}" title={s.person ?? ''}>
-            <span class="n">{i + 1}</span> {s.title}{#if s.person}<span class="who"> {s.person}</span>{/if}<span class="state"> · {stepState(s)}</span>
+          <li class="step {s.state}" class:parallel={s.parallel} title={(s.parallel ? 'At the same time as the step before. ' : '') + (s.person ?? '')}>
+            {#if s.parallel}<span class="with" aria-label="at the same time as">&amp;</span>{/if}<span class="n">{i + 1}</span> {s.title}{#if s.person}<span class="who"> {s.person}</span>{/if}<span class="state"> · {stepState(s)}</span>
           </li>
         {/each}
       </ol>
       {#if showHistory}
         <ul class="history">
           {#each view.history as e}
-            <li><span class="when">{formatWhen(e.at)}</span> {e.by} {actionText(e.action)} (step {e.step}){#if e.note}: <q>{e.note}</q>{/if}</li>
+            <li><span class="when">{formatWhen(e.at)}</span> {e.by}{viaText(e.via)} {actionText(e.action)} (step {e.step}){#if e.note}: <q>{e.note}</q>{/if}</li>
           {/each}
         </ul>
       {/if}
@@ -74,7 +85,7 @@
           {#if asking === 'return'}
             <label>Send back to
               <select bind:value={to}>
-                {#each view.steps.slice(0, view.step - 1) as s, i}<option value={i + 1}>{i + 1}. {s.title}</option>{/each}
+                {#each backTo as n}<option value={n}>{n}. {view.steps[n - 1]?.title ?? ''}</option>{/each}
               </select>
             </label>
           {/if}
@@ -96,6 +107,9 @@
     <div class="buttons">
       {#if view.yours && !filling}
         <button class="primary" disabled={busy} onclick={onFill} title="Fill in your section of this record">Fill In</button>
+      {/if}
+      {#if can('acknowledge')}
+        <button class="primary" disabled={busy} onclick={onAcknowledge} title="Confirm you have read this record">Acknowledge</button>
       {/if}
       {#if view.yours && filling && can('save')}
         <button disabled={busy} onclick={onSave} title="Keep your answers in the record without sending them on">Save</button>
@@ -133,6 +147,8 @@
   .step.done .n { color: #fff; background: var(--side-accent); border-color: var(--side-accent); }
   .step.current { color: var(--side-fg); font-weight: 600; }
   .step.current .n { border-color: var(--side-accent); color: var(--side-accent); }
+  .step.parallel { margin-left: -8px; }
+  .step .with { margin-right: 5px; color: var(--side-muted); font-weight: 400; }
   .history { margin: 6px 0 0; padding-left: 18px; color: var(--side-muted); }
   .history .when { color: var(--side-fg); }
   .ask-note { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
