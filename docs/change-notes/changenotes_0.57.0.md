@@ -5,3 +5,4 @@
 - **You're told when a conversion fails.** A message says why in plain words (the converter wasn't answering, the file is scanned pages, it took too long) and what to try.
 - **A dropped file looks busy from the start.** A PDF you drop shows as converting from the moment it's stored until its Markdown is ready, with no quiet gap.
 - **Less asking in the background.** The website no longer checks what's happening in the space every 3 seconds when nothing is.
+- **Front matter gives a page its title.** A document that starts with front matter (settings between two --- lines) and has no # heading now shows its title, or else its subject, as the heading in Preview and in Document Nav. In Edit the front matter folds into one quiet Properties line; click it to see and change the settings (Slate 0.28.0).

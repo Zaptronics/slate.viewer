@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.28.1 — 2026-12-01
+
+- **Slate reports the right version**: 0.28.0 shipped with `APP_VERSION` still `'0.27.0'` in `src/slate.js`, so `slate.js` (and the Company 0.96.88 check script) named the old version. It now says 0.28.1. No other change. From now on the Company release helper refuses a Slate release whose `APP_VERSION` doesn't match `package.json`.
+
+## 0.28.0 — 2026-11-30
+
+- **Front matter's title as the page heading** (Dave, small bugs batch item 16): when a Markdown file starts with front matter holding `title:` (else `subject:`) and has no `# ` heading of its own, Preview shows that value as the page's top heading and Document Nav lists it, with the document's sections under it. Display only: nothing is written into the file. `frontMatterHeading`, `showFrontMatterTitle`, `parseDocumentOutline` in `src/slate.js`; `slate.css`.
+- **Front matter collapsed in Edit**: the block shows as one quiet line, "Properties ▸ 3 settings" (with the title heading under it when it has one), and opens to its YAML when clicked or when the cursor goes into it; it closes again when the cursor leaves. Source is unchanged. A `frontmatter` block in `detectLiveBlocks` / `renderLiveWidget` (`src/slate.js`) and `src/live-preview.js`.
+- `test/front-matter-check.mjs` (new) checks the heading in Preview and Nav, the subject fallback, a document's own heading winning, and the collapsed line opening on click with the file unchanged. Claude ran it and every other check in `test/` on Linux; all passed. `slate.js` is built on the laptop (`npm run build`).
+
+## 0.27.0 — 2026-11-29
+
+- **Form sections** (Collumii workflows, Metatrash 0.108.0): a line holding only `{{section id=manager title="Manager approval"}}` starts a section, and every field belongs to the section it follows. `parseForm` gives `sections` (`{ id, title, line }`) and each field its `section`, and refuses what the server refuses: a section line with anything else on it, one after the first field, a repeated or badly formed id, a section without fields, more than 20, any in a quiz. Fill mode and `fillMarkdown` never show the section lines. `src/forms.js` (`readSection`, `sectionHidden`).
+- **Fill in one section**: `startFill({ template, section, earlier })` fills in `template` (the host's text, not the open document) showing only `section`'s questions; `earlier` holds the answers of the sections before it, which show-if questions may look at. Checks and the answers sent cover that section only. Slate Viewer uses it for a workflow step's task file. `src/slate.js`.
+- `test/form-sections-check.mjs` checks the parsing, the refusals and the one-section view; Claude ran it with `forms-flow-check`, which passed. `slate.js` must be built on the laptop (`npm run build`): the VM has only the Windows esbuild.
+
+## 0.26.2 — 2026-11-23
+
+- **Diagrams fit at any page zoom**: a host that zooms the page with CSS `zoom` (Slate Viewer's Ctrl+wheel, Ctrl+= and Ctrl+− on the website set it on `<html>`) made Mermaid measure labels at the zoomed size, so at 90% every box was 10% too small and text was cut off, while the same page at 100% was fine. Mermaid's scratch element is now zoomed back to 1 while it measures (an adopted stylesheet, allowed under a strict CSP: `measureUnzoomed`), and diagrams are drawn again when the zoom on `<html>` or `<body>` changes (`watchPageZoom`; the cache is per theme and zoom). `src/slate.js`.
+- `test/diagram-labels-check.mjs` also zooms the page to 90% and 130% and checks the diagram is drawn again and fits; 0.26.1 fails it. Claude ran it, `reveal-hold-check` and `diagram-zoom-check`, which passed. See docs/release-0.26.2.md.
+
+## 0.26.1 — 2026-11-23
+
+- **Diagram labels no longer get cut off** on pages with a strict Content-Security-Policy (Metatrash and Collumii pages, Slate Viewer): Mermaid sizes each label with a `style=""` attribute (width, line-height, wrapping) and measures it that way, but the policy dropped those attributes when the drawing went into the page, so labels took Preview's line-height 1.7 and `overflow-wrap: anywhere`, grew taller and wrapped differently, and their last line or end was clipped. The attributes are now applied through the CSSOM, which the policy allows (`applyDiagramStyles` in `src/slate.js`, in the page and the full-size copy), and the diagram box resets Preview's text settings (`slate.css`).
+- **Diagrams wait for their font**: a diagram is drawn once the diagram font (`Inter`, then `Segoe UI`) has loaded, or after 3 seconds, so a web font that arrives late (the site's Inter) doesn't leave labels measured in the narrower fallback and too wide for their boxes (`diagramFontsReady`).
+- **Outline clicks and #anchor links land on the heading**: the jump was worked out from where the heading was when it started, but diagrams (and pictures or embeds) above it could still be drawing and change height afterwards, leaving the heading part way down the page or above it; clicking again got closer each time. Now, after `revealLine` in Preview, each change of size puts the heading back at the top (instantly, ending a smooth scroll on its way to the old place) until the reader scrolls, clicks or types in the page, another document opens, the host restores a place, or 15 s pass (`holdPreviewLine` in `src/slate.js`). Slate Viewer's Document Nav and its #heading addresses on the site both use `revealLine`, so they need no change.
+- `test/reveal-hold-check.mjs` checks a jump made while diagrams are drawing ends on the heading, jumps back and forth still scroll smoothly and end on the heading, and the reader's own scroll is left alone.
+- `test/diagram-labels-check.mjs` checks every label fits its box under a strict policy with a late web font, in the page and full size. Claude ran both new checks (each fails on 0.26.0) and `diagram-zoom-check`, which passed. See docs/release-0.26.1.md.
+
 ## 0.26.0 — 2026-11-19
 
 - **Zoom and pan diagrams**: a dense Mermaid diagram drawn to the page's width no longer has to stay too small to read. In the page (Preview, Edit and Show Changes), Ctrl+wheel (⌘ on a Mac) zooms a diagram where the pointer is and Ctrl+drag moves it; the plain wheel still scrolls the page, and a host's own Ctrl+wheel (Slate Viewer's page zoom) doesn't hear it. Zooming changes the SVG's `viewBox`, so the drawing stays sharp. Once zoomed, a ⟲ button at the diagram's top right shows the whole diagram again; printing always does.

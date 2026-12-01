@@ -3895,6 +3895,9 @@
    */
   let wheelSum = 0;
   function onZoomWheel(event: WheelEvent) {
+    // On the website Ctrl+wheel is the browser's own zoom, like Ctrl+= and Ctrl+0 (0.60.1). The
+    // site used to set its own CSS zoom here, which the keys and the browser couldn't undo.
+    if (web) return;
     if (!(event.ctrlKey || event.metaKey) || event.deltaY === 0) return;
     event.preventDefault();
     wheelSum = Math.abs(event.deltaY) >= 50 ? event.deltaY : wheelSum + event.deltaY;
@@ -4153,10 +4156,13 @@
               { text: '&Paper', checked: theme === 'paper', action: () => chooseTheme('paper') },
             ],
           },
-          separator,
-          { text: 'Zoom &In', keys: 'Ctrl+=', action: () => setZoom(zoom + 0.1) },
-          { text: 'Zoom O&ut', keys: 'Ctrl+-', action: () => setZoom(zoom - 0.1) },
-          { text: resetZoomText, keys: 'Ctrl+0', enabled: zoom !== 1, action: () => setZoom(1) },
+          // On the website the browser's own zoom does this (0.60.1).
+          ...(web ? [] : [
+            separator,
+            { text: 'Zoom &In', keys: 'Ctrl+=', action: () => setZoom(zoom + 0.1) },
+            { text: 'Zoom O&ut', keys: 'Ctrl+-', action: () => setZoom(zoom - 0.1) },
+            { text: resetZoomText, keys: 'Ctrl+0', enabled: zoom !== 1, action: () => setZoom(1) },
+          ]),
         ],
       },
       {
@@ -4482,7 +4488,7 @@
     // Search works line by line, so a selection over several lines finds its first line.
     const find = selected.split(/\r?\n/).map(line => line.trim()).find(Boolean)?.slice(0, 200) ?? '';
     const link = linkFromEvent(event);
-    if (!find && !link) return;
+    if (!find && !link && zoom === 1) return;
     event.preventDefault();
 
     const editable = !readOnly && editor.getWorkspaceMode() !== 'preview' && !!(event.target as Element).closest?.('.cm-content');
@@ -4718,7 +4724,8 @@
         await editor.setReadOnly(true);
       }
       showWindow();
-      if (zoom !== 1) void appWindow.setZoom(zoom);
+      // A zoom the website saved before 0.60.1 is dropped: the browser zooms the site now.
+      if (web) { zoom = 1; if (zoomPref() !== 1) setZoomPref(1); } else if (zoom !== 1) void appWindow.setZoom(zoom);
       baseline = editor.getMarkdown();
       const initialFolder = window.__SLATE_VIEWER_INITIAL_FOLDER__;
       const initial = window.__SLATE_VIEWER_INITIAL_FILE__;
