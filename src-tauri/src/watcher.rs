@@ -74,6 +74,7 @@ pub fn watch_document(window: WebviewWindow, path: Option<String>) -> Result<(),
     let request = watchers.begin(&label);
 
     let Some(path) = path.map(PathBuf::from) else { return Ok(()) };
+    crate::guard::check_read(&path)?;
     let folder = path.parent().ok_or("The document has no folder.")?.to_path_buf();
 
     let app = window.app_handle().clone();
@@ -102,6 +103,7 @@ pub fn watch_folder(window: WebviewWindow, root: Option<String>) -> Result<(), S
     let request = watchers.begin(&key);
 
     let Some(root) = root.map(PathBuf::from) else { return Ok(()) };
+    crate::guard::check_read(&root)?;
     let app = window.app_handle().clone();
     let watched = root.clone();
     let sync_state = root.join(".mtsync").join("state.json");

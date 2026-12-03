@@ -10,7 +10,12 @@
 //!   one that needs a newer Slate Viewer asks to update.
 //!
 //! The check runs shortly after launch and then twice a day, and from Help > Check for Updates.
-//! Everything downloaded is checked against its SHA-256 before use.
+//! Everything downloaded is checked against its SHA-256 before use. A checksum read from the same
+//! release only proves the download is whole, not who made it (security audit 2026-12-03, F-03),
+//! so a download must also come from a GitHub release (`release_url_ok`), and on Windows, before
+//! it is run, carry a valid Authenticode signature by ZAPTRONICS LIMITED, the certificate the
+//! release workflows sign with (`check_publisher`). Someone who could publish a release but not
+//! sign with that certificate can no longer get a program run.
 //!
 //! A newer Slate Viewer is offered in the update dialog (UpdateDialog.svelte), which shows the
 //! release's change notes from the Metatrash docs (`/docs/tools/slate-viewer/change-logs/changenotes_<version>.md`).
@@ -143,8 +148,69 @@ async fn get_json<T: for<'de> Deserialize<'de>>(url: &str) -> Result<T, String> 
     response.json().await.map_err(|e| format!("Unexpected answer from {url}: {e}"))
 }
 
+/// Who signs the Windows release files (Azure Artifact Signing, see the release workflows).
+const PUBLISHER: &str = "ZAPTRONICS LIMITED";
+
+/// True for a file of a GitHub release (`https://github.com/<owner>/<repo>/releases/download/...`),
+/// the only place the release workflows publish to.
+fn release_url_ok(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://github.com/") else { return false };
+    let parts: Vec<&str> = rest.split('/').collect();
+    parts.len() >= 6
+        && parts[2] == "releases"
+        && parts[3] == "download"
+        && parts.iter().all(|p| !p.is_empty() && *p != "." && *p != "..")
+        && !url.contains(['?', '#', '\\', '@'])
+}
+
+/// The certificate subject's common name (`CN=...`), if it has one.
+fn common_name(subject: &str) -> Option<&str> {
+    subject.split(',').map(str::trim).find_map(|part| part.strip_prefix("CN=")).map(|cn| cn.trim_matches('"'))
+}
+
+/// Get-AuthenticodeSignature's answer (`Status|Subject`) is a valid signature by the publisher.
+fn publisher_ok(answer: &str) -> bool {
+    let (status, subject) = answer.trim().split_once('|').unwrap_or((answer.trim(), ""));
+    status == "Valid" && common_name(subject).is_some_and(|cn| cn.eq_ignore_ascii_case(PUBLISHER))
+}
+
+/// Windows: refuses a program that isn't validly signed by the publisher. Elsewhere the files
+/// aren't signed yet, so this checks nothing (the download still had to match its checksum).
+fn check_publisher(path: &Path) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "$s = Get-AuthenticodeSignature -LiteralPath $env:SLATE_VERIFY_FILE; [string]$s.Status + '|' + [string]$s.SignerCertificate.Subject",
+    ])
+    .env("SLATE_VERIFY_FILE", path)
+    .stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().map_err(|e| format!("Could not check the download's signature: {e}"))?;
+    let answer = String::from_utf8_lossy(&out.stdout).to_string();
+    if out.status.success() && publisher_ok(&answer) {
+        return Ok(());
+    }
+    Err(format!(
+        "The download isn't signed by {PUBLISHER} ({}), so it wasn't run.",
+        answer.trim().split('|').next().filter(|s| !s.is_empty()).unwrap_or("no signature")
+    ))
+}
+
 /// Downloads `asset` and checks its size and SHA-256.
 async fn download(asset: &Asset) -> Result<Vec<u8>, String> {
+    if !release_url_ok(&asset.url) {
+        return Err(format!("{} isn't a GitHub release download, so nothing was installed.", asset.url));
+    }
     let response = client()?.get(&asset.url).send().await.map_err(|e| format!("Download failed: {e}"))?;
     if !response.status().is_success() {
         return Err(format!("Download failed: {} answered {}", asset.url, response.status()));
@@ -254,6 +320,10 @@ fn place_mtsync(bytes: &[u8], want: &str) -> Result<(), String> {
 
     // 1. The new program runs and is what the release says.
     std::fs::write(&fresh, bytes).map_err(|e| format!("Could not write {}: {e}", fresh.display()))?;
+    if let Err(problem) = check_publisher(&fresh) {
+        let _ = std::fs::remove_file(&fresh);
+        return Err(problem);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -422,6 +492,10 @@ async fn install_viewer(app: &AppHandle, asset: Asset) -> Result<(), String> {
     let bytes = download(&asset).await?;
     let setup = std::env::temp_dir().join("SlateViewer-setup.exe");
     std::fs::write(&setup, bytes).map_err(|e| format!("Could not save the setup: {e}"))?;
+    if let Err(problem) = check_publisher(&setup) {
+        let _ = std::fs::remove_file(&setup);
+        return Err(problem);
+    }
     // Unattended: /P shows only a progress bar (no questions; it closes Slate Viewer if it is still
     // running), /UPDATE installs over this version where it is and leaves the shortcuts alone, and
     // /R starts the new version when it is done.
@@ -541,6 +615,34 @@ pub fn start(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_urls() {
+        assert!(release_url_ok("https://github.com/davezap/slate.viewer/releases/download/v0.61.0/SlateViewer-windows-x64-setup.exe"));
+        assert!(release_url_ok("https://github.com/Zaptronics/metatrash/releases/download/v0.110.1/mtsync-windows-amd64.exe"));
+        for bad in [
+            "http://github.com/davezap/slate.viewer/releases/download/v1/x.exe",
+            "https://evil.example/davezap/slate.viewer/releases/download/v1/x.exe",
+            "https://github.com.evil.example/a/b/releases/download/v1/x.exe",
+            "https://github.com/davezap/slate.viewer/raw/main/x.exe",
+            "https://github.com/a/b/releases/download/v1/../../../x.exe",
+            "https://github.com/a/b/releases/download/v1/x.exe?redirect=1",
+            "https://github.com@evil.example/a/b/releases/download/v1/x.exe",
+        ] {
+            assert!(!release_url_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn publisher_answers() {
+        assert!(publisher_ok("Valid|CN=ZAPTRONICS LIMITED, O=ZAPTRONICS LIMITED, L=Auckland, C=NZ\r\n"));
+        assert!(publisher_ok("Valid|O=ZAPTRONICS LIMITED, CN=Zaptronics Limited"));
+        assert!(!publisher_ok("NotSigned|"));
+        assert!(!publisher_ok("HashMismatch|CN=ZAPTRONICS LIMITED"));
+        assert!(!publisher_ok("Valid|CN=Someone Else, O=ZAPTRONICS LIMITED"));
+        assert!(!publisher_ok("Valid|CN=ZAPTRONICS LIMITED EVIL"));
+        assert!(!publisher_ok(""));
+    }
 
     #[test]
     fn checksum() {

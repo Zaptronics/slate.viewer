@@ -180,7 +180,10 @@ and the package manager updates and removes it.
 - **Server changes.** The check also reads `https://metatrash.com/api/v1/tool-schema.json`. Its `clients`
   block names the oldest mtsync and Slate Viewer the server works with: a too-old mtsync is updated at
   once, and a too-old Slate Viewer asks to update even if that version was skipped.
-- The code is `src-tauri/src/updates.rs`. Everything downloaded is checked against its SHA-256 first.
+- The code is `src-tauri/src/updates.rs`. Everything downloaded is checked against its SHA-256 first, must
+  come from a GitHub release (`https://github.com/<owner>/<repo>/releases/download/...`), and on Windows must
+  carry a valid Authenticode signature by **ZAPTRONICS LIMITED** before it runs (0.62.0; the release workflows
+  sign with Azure Artifact Signing). An unsigned or differently signed setup or mtsync is deleted, not run.
 
 ## What works
 
@@ -481,6 +484,16 @@ The app only runs `mtsync` commands; it never reads mtsync's settings, sign-in o
   The document has to be saved first.
 - Window size and position, theme, zoom and the last editor mode are remembered. A window stays hidden until its theme is applied, so it doesn't flash white on start.
 - `.md` / `.markdown` file association in the installer; opening a second file reuses the running app.
+- **What a document can't make the app do** (0.62.0, security audit 2026-12-03). Documents come from other people
+  (synced spaces, email), so the window runs under a Content-Security-Policy (`tauri.conf.json`): no inline
+  script, no event handlers, scripts only from the app itself (and YouTube's and Vimeo's player scripts for
+  embedded videos). Every command that reads or writes a file checks the path too (`src-tauri/src/guard.rs`):
+  full paths only, no `..`; nothing read from folders that hold keys and sign-ins (`.ssh`, `.aws`, `.gnupg`,
+  mtsync's own `metatrash` config folder, ...); nothing saved into AppData, Library, `.config`, `.local`,
+  Program Files, Windows or other system folders (the temporary folder is fine), nor as a dot-file or dot-folder
+  straight in the home folder; and no program, script or shortcut file (`.exe`, `.cmd`, `.ps1`, `.js`, `.lnk`,
+  `.url`, `.sh`, `.desktop`, ...) is ever saved, renamed to or copied into being. Such files can still be moved
+  to the bin. A space can't be synced into the home folder itself or a whole drive.
 
 ## When something goes wrong
 

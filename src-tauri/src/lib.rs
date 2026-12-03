@@ -2,6 +2,7 @@ mod applog;
 mod attention;
 mod documents;
 mod files;
+mod guard;
 mod mtsync;
 mod rank;
 mod updates;
@@ -231,6 +232,11 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>, viewer_update_manif
         })
         .setup(|app| {
             applog::init(app.handle());
+            // Images are shown from any folder the person opens (asset protocol); never from
+            // the folders that hold sign-ins and keys, even inside one of those (F-01a).
+            for dir in guard::Places::here().secret {
+                let _ = app.asset_protocol_scope().forbid_directory(&dir, true);
+            }
             updates::start(app.handle());
             let cwd = std::env::current_dir().unwrap_or_default();
             let args: Vec<String> = std::env::args().collect();

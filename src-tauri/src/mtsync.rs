@@ -270,6 +270,12 @@ pub async fn mtsync_list() -> Result<Vec<Registration>, String> {
 /// "already syncs …", or that the service isn't running); failures come back as Err.
 #[tauri::command]
 pub async fn mtsync_add(space: String, folder: String, server: Option<String>) -> Result<Output, String> {
+    // The page chooses the folder: it must be one files may be synced into (not the home folder,
+    // a drive, AppData, ...), and neither value may pass for one of mtsync's options.
+    crate::guard::check_sync_folder(std::path::Path::new(&folder))?;
+    if space.starts_with('-') || space.trim().is_empty() {
+        return Err(format!("{space} is not a space name."));
+    }
     let out = run(server, vec!["add".into(), space, folder]).await?;
     if !out.ok {
         return Err(out.message());

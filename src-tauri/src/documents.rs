@@ -19,6 +19,9 @@ pub struct LoadedDocument {
 
 /// Lets the webview load images that sit beside (or below) the document.
 pub(crate) fn allow_document_folder(app: &AppHandle, path: &Path) {
+    if crate::guard::check_read(path).is_err() {
+        return;
+    }
     if let Some(folder) = path.parent() {
         let _ = app.asset_protocol_scope().allow_directory(folder, true);
     }
@@ -27,6 +30,7 @@ pub(crate) fn allow_document_folder(app: &AppHandle, path: &Path) {
 #[tauri::command(async)]
 pub fn read_document(app: AppHandle, path: String) -> Result<LoadedDocument, String> {
     let path = PathBuf::from(path);
+    crate::guard::check_read(&path)?;
     let bytes = fs::read(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
     let text = String::from_utf8(bytes)
         .map_err(|_| format!("{} is not a UTF-8 text file.", path.display()))?;
@@ -43,6 +47,7 @@ pub fn read_document(app: AppHandle, path: String) -> Result<LoadedDocument, Str
 #[tauri::command(async)]
 pub fn write_document(app: AppHandle, path: String, text: String, has_bom: bool) -> Result<(), String> {
     let path = PathBuf::from(path);
+    crate::guard::check_write(&path)?;
     let mut bytes = Vec::with_capacity(text.len() + 3);
     if has_bom {
         bytes.extend_from_slice(UTF8_BOM.as_bytes());
@@ -62,6 +67,7 @@ pub fn delete_conflict_copy(path: String) -> Result<(), String> {
     if !is_conflict_copy(name) {
         return Err(format!("{} is not a sync conflict copy.", path.display()));
     }
+    crate::guard::check_remove(&path)?;
     fs::remove_file(&path).map_err(|e| format!("Could not delete {}: {e}", path.display()))
 }
 
@@ -86,11 +92,18 @@ fn is_conflict_copy(name: &str) -> bool {
 #[tauri::command(async)]
 pub fn save_attachment(document_path: String, folder: String, name: String, bytes: Vec<u8>) -> Result<String, String> {
     let document = PathBuf::from(document_path);
+    crate::guard::check_write(&document)?;
     let base = document.parent().ok_or("The document has no folder.")?;
     let target_dir = base.join(&folder);
+    let name = sanitise_file_name(&name);
+    // The folder must stay beside the document (no "..", no full path of its own) and the file
+    // must be one a document may hold.
+    if Path::new(&folder).is_absolute() || !crate::guard::within(&target_dir, base) {
+        return Err(format!("{folder} is not a folder beside the document."));
+    }
+    crate::guard::check_write(&target_dir.join(&name))?;
     fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
 
-    let name = sanitise_file_name(&name);
     let target = unique_path(&target_dir, &name);
     write_atomically(&target, &bytes).map_err(|e| e.to_string())?;
 
@@ -112,6 +125,7 @@ pub fn upload_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
         .and_then(|v| v.to_str().ok())
         .ok_or("The file's place is missing.")?;
     let path = PathBuf::from(from_hex(hex).ok_or("The file's place is not readable.")?);
+    crate::guard::check_write(&path)?;
     let folder = path.parent().ok_or("The file has no folder.")?;
     if !folder.is_dir() {
         return Err(format!("{} is not a folder.", folder.display()));

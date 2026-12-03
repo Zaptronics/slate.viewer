@@ -184,6 +184,7 @@ pub async fn list_folder(app: AppHandle, root: String, hidden: Option<bool>) -> 
     let hidden = hidden.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let root = PathBuf::from(root);
+        crate::guard::check_read(&root)?;
         if !root.is_dir() {
             return Err(format!("{} is not a folder.", root.display()));
         }
@@ -209,6 +210,7 @@ pub async fn search_folder(root: String, query: String, hidden: Option<bool>) ->
         return Ok(SearchResults { matches: Vec::new(), truncated: false });
     }
     let root = PathBuf::from(root);
+    crate::guard::check_read(&root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let files = markdown_files(&root, hidden).files;
         let mut matches = Vec::new();
@@ -250,6 +252,7 @@ pub async fn rank_folder(root: String, query: String, hidden: Option<bool>) -> R
         return Ok(SearchResults { matches: Vec::new(), truncated: false });
     }
     let root = PathBuf::from(root);
+    crate::guard::check_read(&root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let mut notes = Vec::new();
         for file in markdown_files(&root, hidden).files {
@@ -296,6 +299,7 @@ pub fn create_note(folder: String, name: String, title: Option<String>) -> Resul
         return Err(problem);
     }
     let path = PathBuf::from(folder).join(&file);
+    crate::guard::check_write(&path)?;
     if path.exists() {
         return Err(format!("{} already exists.", path.display()));
     }
@@ -334,6 +338,7 @@ pub struct FolderDescription {
 /// The `.metatrash.json` descriptions in a Metatrash space folder (any folder may have one).
 #[tauri::command]
 pub async fn folder_descriptions(root: String) -> Result<Vec<FolderDescription>, String> {
+    crate::guard::check_read(&PathBuf::from(&root))?;
     tauri::async_runtime::spawn_blocking(move || {
         let root = PathBuf::from(root);
         let mut found = Vec::new();

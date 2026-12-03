@@ -68,6 +68,7 @@ fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
 #[tauri::command(async)]
 pub fn trash_path(path: String) -> Result<(), String> {
     let path = PathBuf::from(path);
+    crate::guard::check_remove(&path)?;
     if !path.exists() {
         return Err(format!("{} is already gone.", path.display()));
     }
@@ -79,6 +80,8 @@ pub fn trash_path(path: String) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn rename_path(from: String, to: String) -> Result<(), String> {
     let (from, to) = (PathBuf::from(from), PathBuf::from(to));
+    crate::guard::check_remove(&from)?;
+    crate::guard::check_write(&to)?;
     if !from.exists() {
         return Err(format!("{} no longer exists.", from.display()));
     }
@@ -105,6 +108,7 @@ pub fn create_folder(parent: String, name: String) -> Result<String, String> {
         return Err(problem);
     }
     let path = PathBuf::from(parent).join(&name);
+    crate::guard::check_write(&path)?;
     if path.exists() {
         return Err(format!("{} already exists.", path.display()));
     }
@@ -120,7 +124,9 @@ pub fn duplicate_file(path: String, space_names: bool) -> Result<String, String>
     if !path.is_file() {
         return Err(format!("{} is not a file.", path.display()));
     }
+    crate::guard::check_read(&path)?;
     let target = copy_name(&path, space_names);
+    crate::guard::check_write(&target)?;
     fs::copy(&path, &target).map_err(|e| format!("Could not copy {}: {e}", path.display()))?;
     Ok(target.to_string_lossy().into_owned())
 }
