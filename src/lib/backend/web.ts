@@ -667,6 +667,14 @@ export const backend: Backend = {
     emailAddress: async (root, folder, name) => (await call<{ address: string }>('GET', spaceUrl(locate(root).space, 'email', { folder, name: name || undefined }))).address,
     query: async (dashboard, query) => {
       const { space, rel } = locate(dashboard);
+      if (query.sql) {
+        // A sql card (Slate 0.29.0, Metatrash 0.112.0): execute_sql, read only; Slate turns the rows into
+        // a chart's groups or a count's number.
+        const answer = await call<{ columns: { name: string }[]; rows: unknown[][]; truncated?: boolean }>('POST', spaceUrl(space, 'sql'), { sql: query.sql, read: true });
+        const fields = answer.columns.map(c => c.name);
+        const rows = answer.rows.map(row => ({ values: Object.fromEntries(fields.map((f, i) => [f, row[i] === null || row[i] === undefined ? '' : String(row[i])])) }));
+        return { kind: 'rows', fields, rows, count: rows.length, value: rows.length, measure: 'count', truncated: answer.truncated };
+      }
       return call<CardQueryResult>('POST', spaceUrl(space, 'query'), { ...query, base: rel });
     },
     notices: async files => {

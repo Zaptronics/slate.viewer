@@ -110,7 +110,11 @@ export const backend: Backend = {
     policies: async folder => JSON.parse(await invoke<string>('mtsync_policies', { folder })) as Policies,
     acknowledge: (file, version) => invoke('mtsync_ack', { file, version }),
     readers: async folder => JSON.parse(await invoke<string>('mtsync_readers', { folder })) as ReaderReport,
-    query: async (dashboard, query) => JSON.parse(await invoke<string>('mtsync_query', { dashboard, query: JSON.stringify(query) })) as CardQueryResult,
+    query: async (dashboard, query) => {
+      // mtsync has no SQL yet (Viewer 0.63.0): sql cards show on the website.
+      if (query.sql) throw new Error('SQL cards show on the website; the desktop app can’t run them yet.');
+      return JSON.parse(await invoke<string>('mtsync_query', { dashboard, query: JSON.stringify(query) })) as CardQueryResult;
+    },
     notices: async files => (JSON.parse(await invoke<string>('mtsync_notices', { files })) as { notices: NoticeStatus[] }).notices,
     notice: (file, blob) => invoke('mtsync_notice', { file, blob }),
   },
