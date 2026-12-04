@@ -51,7 +51,14 @@
   });
 
   onMount(() => {
-    void pickerSession().then(s => (session = s), error => (failed = error instanceof Error ? error.message : String(error)));
+    void pickerSession().then(s => {
+      // Lists kept from before 0.62.1 may hold the docs: they belong under Help only.
+      if (s.docsSpace && visited.some(v => v.space === s.docsSpace)) {
+        forgetSpace(s.docsSpace);
+        visited = visitedSpaces();
+      }
+      session = s;
+    }, error => (failed = error instanceof Error ? error.message : String(error)));
     void tick().then(() => input?.focus());
     const away = (event: PointerEvent) => {
       const target = event.target as Element | null;

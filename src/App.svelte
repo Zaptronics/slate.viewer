@@ -3527,7 +3527,7 @@
       if (dir !== root) return;
       openedSpace = { space: registration.space, server, access, folder: registration.folder, state: registration.state };
       // On the website the space picker lists the spaces this browser opened.
-      if (web) rememberSpace(registration.space, row && row.name !== row.space ? row.name : undefined, row?.web ?? false);
+      if (web && registration.space !== siteSession?.docsSpace) rememberSpace(registration.space, row && row.name !== row.space ? row.name : undefined, row?.web ?? false);
       void loadDescriptions();
       void loadVirtualFiles();
       void loadPolicies();

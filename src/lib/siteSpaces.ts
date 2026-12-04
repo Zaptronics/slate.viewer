@@ -24,6 +24,8 @@ export interface PickerSession {
   csrf?: string;
   /** The site's documentation address (/docs/), when it has one (Metatrash 0.95.22). */
   docs?: string;
+  /** The docs' space (owner/slug, Metatrash 0.111.1): listed under Help only, never as visited. */
+  docsSpace?: string;
 }
 
 export async function pickerSession(): Promise<PickerSession> {
@@ -116,11 +118,13 @@ export function groupSpaces(session: PickerSession, visited: VisitedSpace[], fil
   const f = filter.trim().toLowerCase();
   const known = new Map(session.spaces.map(s => [s.space, s]));
   const publicNames = new Set(session.spaces.filter(s => !s.owner).map(s => s.space));
+  // The docs are always under Help, so they are never listed as a space the person visited (0.62.1).
+  const notDocs = (v: VisitedSpace) => v.space !== session.docsSpace;
   const others: PickerSpace[] = visited
-    .filter(v => v.web === true && !known.has(v.space) && !publicNames.has(v.space) && v.space.includes('/'))
+    .filter(v => notDocs(v) && v.web === true && !known.has(v.space) && !publicNames.has(v.space) && v.space.includes('/'))
     .map(v => ({ space: v.space, name: v.name, owner: v.space.split('/')[0], access: 'read_only', web: true }));
   const recent = f ? [] : visited
-    .filter(v => v.space !== current && known.has(v.space))
+    .filter(v => notDocs(v) && v.space !== current && known.has(v.space))
     .slice(0, 5)
     .map(v => known.get(v.space)!);
   return {
