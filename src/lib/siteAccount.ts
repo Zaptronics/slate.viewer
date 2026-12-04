@@ -15,7 +15,9 @@ export interface AccountSpace { id: string; name: string; slug: string; space?: 
   privateSpace?: boolean }
 /** Storage in bytes (Metatrash 0.89.0): git is the space's text with every version, files its virtual files (every version
  * kept), bytes both. measured is when the oldest number was measured. */
-export interface Usage { bytes: number; git: number; files: number; measured?: string }
+export interface Usage { bytes: number; git: number; files: number; measured?: string;
+  /** The space's databases (Metatrash 0.112.0); a space the server hasn't opened since it started counts them in git. */
+  databases?: number }
 /** The account's storage: the sum over its spaces. deleted is what its deleted spaces take up until they are removed for
  * good (not in bytes); allowance is 0 or absent while no limit applies. */
 export interface Storage extends Usage { deleted?: number; allowance?: number }
@@ -199,6 +201,43 @@ export async function rerunAction(space: string, folder: string, action: string,
   }
   return data as Rerun;
 }
+
+/** A space's databases (Metatrash 0.112.0): main is always there; its owner adds more. A table a person made is
+ * locked against agents changing its columns or dropping it until a person releases it. */
+export interface DatabaseTable { name: string; database: string; createdBy?: string; locked: boolean }
+export interface SpaceDatabase { name: string; bytes: number; tables: DatabaseTable[] }
+export interface SpaceDatabases { space: string; databases: SpaceDatabase[]; max: number }
+
+async function spacePost<T>(space: string, resource: string, body: Record<string, unknown>): Promise<T> {
+  const res = await fetch(`/api/v1/site/spaces/${space.split('/').map(encodeURIComponent).join('/')}/${resource}`, {
+    method: 'POST', credentials: 'same-origin', body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', 'X-Metatrash-CSRF': await token() },
+  });
+  let data: unknown = null;
+  try { data = await res.json(); } catch { /* not JSON */ }
+  if (!res.ok) {
+    const error = (data as { error?: { message?: string; code?: string } } | null)?.error;
+    throw new AccountError(error?.message ?? `The site answered ${res.status}.`, res.status, error?.code ?? '');
+  }
+  return data as T;
+}
+
+export const databases = {
+  list: async (space: string): Promise<SpaceDatabases> => {
+    const res = await fetch(`/api/v1/site/spaces/${space.split('/').map(encodeURIComponent).join('/')}/databases`, { credentials: 'same-origin' });
+    let data: unknown = null;
+    try { data = await res.json(); } catch { /* not JSON */ }
+    if (!res.ok) {
+      const error = (data as { error?: { message?: string; code?: string } } | null)?.error;
+      throw new AccountError(error?.message ?? `The site answered ${res.status}.`, res.status, error?.code ?? '');
+    }
+    return data as SpaceDatabases;
+  },
+  add: (space: string, name: string) => spacePost<SpaceDatabases>(space, 'databases', { name }),
+  remove: (space: string, name: string) => spacePost<SpaceDatabases>(space, 'databases', { name, remove: true }),
+  lock: (space: string, database: string, table: string, locked: boolean) =>
+    spacePost<{ table: DatabaseTable }>(space, 'table-lock', { database, table, locked }),
+};
 
 export const account = {
   get: () => call<Account>('GET', ''),

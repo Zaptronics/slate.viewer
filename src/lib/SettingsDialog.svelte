@@ -18,6 +18,7 @@
   import SecurityPanel from './SecurityPanel.svelte';
   import { brand, settingsAdditions, securityAdditions, spacePageAdditions } from '$edition';
   import ServicesPanel from './ServicesPanel.svelte';
+  import DataSourcesPanel from './DataSourcesPanel.svelte';
   import {
     account, AccountError, browserZone, downloadAddress, formatBytes, formatDay, measuredAgo, openAddress, timeZones,
     type Account, type AccountSpace, type Notice, type Security, type Services, type Sharing,
@@ -61,6 +62,7 @@
   /** An owned space's pages: …/spaces/<space>/<page>. */
   const SPACE_PAGES = [
     { id: 'general', label: 'General' }, { id: 'members', label: 'Members' }, { id: 'ownership', label: 'Ownership' },
+    { id: 'data', label: 'Data sources' },
   ] as const;
   /** A space page an edition adds (0.47.0), such as an organisation's Access page; its id is the page. */
   type SpacePage = (typeof SPACE_PAGES)[number]['id'] | string;
@@ -438,6 +440,9 @@
           </p>
           {/if}
 
+          {:else if spacePage === 'data' && selected.space}
+            <DataSourcesPanel space={selected.space} />
+
           {:else if pageAddition}
             <pageAddition.component {acct} space={selected} {busy} {run} />
 
@@ -708,7 +713,7 @@
             {@const st = acct.storage}
             {@const ago = measuredAgo(st.measured)}
             <h3>Storage</h3>
-            <p class="storage">Your spaces take up <strong>{formatBytes(st.bytes)}</strong>{#if st.allowance} of {formatBytes(st.allowance)}{/if}{#if st.bytes}: {formatBytes(st.git)} of text with its history and {formatBytes(st.files)} of files{/if}.</p>
+            <p class="storage">Your spaces take up <strong>{formatBytes(st.bytes)}</strong>{#if st.allowance} of {formatBytes(st.allowance)}{/if}{#if st.bytes}: {formatBytes(st.git)} of text with its history{#if st.databases}, {formatBytes(st.databases)} of databases{/if} and {formatBytes(st.files)} of files{/if}.</p>
             {#if st.deleted}<p class="muted">Spaces you deleted take up another {formatBytes(st.deleted)} until they are removed for good, 30 days after you deleted them.</p>{/if}
             <p class="hint">Every version of every file is kept, so a space’s history counts, and deleting a file may not free any space. Spaces shared with you count for their owners, not for you.{#if ago}{' '}Measured {ago}.{/if}</p>
           {:else if acct.unavailable?.includes('storage')}
