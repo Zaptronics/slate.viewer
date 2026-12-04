@@ -206,7 +206,11 @@ export async function rerunAction(space: string, folder: string, action: string,
  * locked against agents changing its columns or dropping it until a person releases it. */
 export interface DatabaseTable { name: string; database: string; createdBy?: string; locked: boolean }
 export interface SpaceDatabase { name: string; bytes: number; tables: DatabaseTable[] }
-export interface SpaceDatabases { space: string; databases: SpaceDatabase[]; max: number }
+/** maxBytes, off, agentNoSchema and agentReadOnly (Metatrash 0.114.0) come from the owner's organisation rules. */
+export interface SpaceDatabases {
+  space: string; databases: SpaceDatabase[]; max: number
+  maxBytes?: number; off?: boolean; agentNoSchema?: boolean; agentReadOnly?: boolean
+}
 
 async function spacePost<T>(space: string, resource: string, body: Record<string, unknown>): Promise<T> {
   const res = await fetch(`/api/v1/site/spaces/${space.split('/').map(encodeURIComponent).join('/')}/${resource}`, {

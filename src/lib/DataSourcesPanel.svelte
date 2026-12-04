@@ -60,6 +60,15 @@
     and agents read like the space’s CSV files and form folders. Databases count toward the space’s storage. Tables a person
     makes are locked: agents can change their rows but not their columns, and can’t rename or drop them, until you release them here.
   </p>
+  {#if data.off}
+    <p class="warning" role="note">This space’s organisation has turned databases off. Their tables are kept but can’t be read or changed, and no database can be added. The space’s files can still be read as data sources.</p>
+  {:else if data.agentReadOnly || data.agentNoSchema || (data.maxBytes && data.maxBytes < 1 << 30)}
+    <p class="hint" role="note">
+      Your organisation’s rules:
+      {#if data.agentReadOnly}agents can read these databases but not change them.{:else if data.agentNoSchema}agents can change rows but not create, change or drop tables.{/if}
+      {#if data.maxBytes && data.maxBytes < 1 << 30}Each database can hold up to {formatBytes(data.maxBytes)}.{/if}
+    </p>
+  {/if}
   {#each data.databases as db (db.name)}
     <h3>{db.name}{#if db.name === 'main'}{' '}<span class="muted small">the space’s own database</span>{/if}</h3>
     <p class="hint">{db.tables.length} {db.tables.length === 1 ? 'table' : 'tables'}{#if db.bytes}, {formatBytes(db.bytes)}{/if}{#if db.name !== 'main'}. Read its tables as <code>{db.name}.<em>table</em></code>.{/if}</p>
@@ -95,7 +104,9 @@
   {/each}
 
   <h3>Add a database</h3>
-  {#if data.databases.length >= data.max}
+  {#if data.off}
+    <p class="muted">Databases are turned off for this space.</p>
+  {:else if data.databases.length >= data.max}
     <p class="muted">This space has {data.max} databases, the most it can have.</p>
   {:else}
     <form class="row" onsubmit={event => { event.preventDefault(); add(); }}>
