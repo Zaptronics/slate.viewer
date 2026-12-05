@@ -7,6 +7,7 @@
 </script>
 
 <script lang="ts">
+  import { readDrop, type UploadItem } from './dropped';
   import { tick, untrack } from 'svelte';
   import { backend, capabilities } from './backend';
   import { basename, joinPath } from './paths';
@@ -85,10 +86,10 @@
     /** Saves a virtual PDF, Word or HTML file's Markdown beside it. Spaces only. */
     onConvert?: (path: string) => void;
     /** Stores files dropped from outside or picked with Upload Files in `folder` (relative, "" for the root). */
-    onUpload?: (folder: string, files: File[]) => Promise<void>;
+    onUpload?: (folder: string, files: UploadItem[]) => Promise<void>;
     /** Files dropped while the list can't take them (reading on the website, a read-only space): the app
      *  says why, or offers to switch on Editing and upload them (small bugs item 23a). */
-    onDropWhileReading?: (folder: string, files: File[]) => Promise<void>;
+    onDropWhileReading?: (folder: string, files: UploadItem[]) => Promise<void>;
     /** What is happening: this page's uploads, conversions, agent jobs and who else is here. */
     activity?: ActivityItem[];
     /** A failed upload's row was clicked. */
@@ -534,6 +535,8 @@
   async function onDrop(event: DragEvent) {
     event.preventDefault();
     event.stopPropagation();
+    // Taken now: the browser empties the drop's items once this handler awaits (item 25).
+    const reading = dragging || draggedAcross ? null : readDrop(event.dataTransfer);
     const moving = dragging;
     const folder = dropTarget;
     const across = acrossDrag(event);
@@ -543,7 +546,7 @@
       await onDropAcross?.(across, folder, event.ctrlKey || event.metaKey);
       return;
     }
-    const dropped = Array.from(event.dataTransfer?.files ?? []);
+    const dropped = reading ? await reading : [];
     if (!moving && folder !== null && dropped.length && onUpload && editable) {
       expandTo(folder);
       await onUpload(folder, dropped);

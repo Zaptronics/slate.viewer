@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { asDropped, readDrop, type UploadItem } from './lib/dropped';
   import { isRunning, uploadItem, conversionFailure, doclingName, DOCLING_TYPES, PICTURE_TYPES, type ActivityItem, type ConvertStatus, type UploadRow } from './lib/activity';
   import { onMount, tick, untrack } from 'svelte';
   import { backend, capabilities, type FolderListing, type LoadedDocument } from './lib/backend';
@@ -1004,10 +1005,10 @@
    * and loses the page. In a space the person can change, asks to switch on Editing and upload them to
    * `folder`; in a read-only space, says so.
    */
-  async function dropWhileReading(folder: string, files: File[], inPrivate = false) {
+  async function dropWhileReading(folder: string, files: UploadItem[], inPrivate = false) {
     if (!files.length) return;
     if (!inPrivate && openedSpace?.access === 'read only') { await refuseReadOnly(); return; }
-    const what = files.length === 1 ? files[0].name : `${files.length} files`;
+    const what = files.length === 1 ? asDropped(files[0]).path : `${files.length} files`;
     const where = folder ? `${folder}/` : `the top of ${inPrivate ? 'your Private space' : (openSpaceName ?? 'this space')}`;
     const choice = await message(`You're reading, so nothing has been uploaded. Switch on Editing and upload ${what} to ${where}?`, {
       title: 'Slate Viewer', kind: 'info', buttons: { ok: 'Edit and Upload', cancel: 'Cancel' },
@@ -1028,16 +1029,26 @@
   async function onWindowDrop(event: DragEvent) {
     if (!web || event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
     event.preventDefault();
-    const files = Array.from(event.dataTransfer.files);
+    const reading = readDrop(event.dataTransfer);
+    const files = await reading;
     if (!root || !files.length) return;
     // To the open page's folder, else the top of the space.
     const folder = currentRelative?.includes('/') ? currentRelative.slice(0, currentRelative.lastIndexOf('/')) : '';
     if (!canManageFiles) { await dropWhileReading(folder, files); return; }
-    const what = files.length === 1 ? files[0].name : `${files.length} files`;
+    const what = files.length === 1 ? files[0].path : `${files.length} files`;
     const choice = await message(`Upload ${what} to ${folder ? `${folder}/` : `the top of ${openSpaceName ?? 'this space'}`}?`, {
       title: 'Slate Viewer', kind: 'info', buttons: { ok: 'Upload', cancel: 'Cancel' },
     });
     if (choice === 'Upload') await uploadFiles(folder, files);
+  }
+
+  /** A big dropped folder: one question before hundreds of uploads start (item 25). */
+  async function confirmManyUploads(count: number): Promise<boolean> {
+    if (count <= 200) return true;
+    const choice = await message(`Upload ${count} files? Big folders take a while; you can keep working while they go.`, {
+      title: 'Slate Viewer', kind: 'info', buttons: { ok: 'Upload', cancel: 'Cancel' },
+    });
+    return choice === 'Upload';
   }
 
   async function refuseReadOnly() {
@@ -1195,23 +1206,28 @@
    *  later becomes name.md with the original in assets/ (Metatrash 0.95.8). Each file shows as a row
    *  in Files from the start (waiting, uploading with its percentage, storing), and a failed one stays
    *  there in red until it is clicked (0.30.0). */
-  async function uploadFiles(folder: string, files: File[]) {
+  async function uploadFiles(folder: string, items: UploadItem[]) {
     if (!root) return;
     if (!canManageFiles) { await refuseReadOnly(); return; }
+    if (!(await confirmManyUploads(items.length))) return;
     const space = root;
     const taken = new Set([...folderFiles, ...uploads.map(u => u.path)].map(f => f.toLowerCase()));
     const queue: { file: File; relative: string }[] = [];
     const rows: UploadRow[] = [];
-    for (const file of files) {
-      const dot = file.name.lastIndexOf('.');
-      const stem = dot > 0 ? file.name.slice(0, dot) : file.name;
-      const ext = dot > 0 ? file.name.slice(dot) : '';
-      let relative = folder ? `${folder}/${file.name}` : file.name;
+    for (const { file, path: dropped } of items.map(asDropped)) {
+      // A file from a dropped folder keeps its sub-path (item 25): folder/photos/a.jpg.
+      const slash = dropped.lastIndexOf('/');
+      const at = [folder, dropped.slice(0, Math.max(0, slash))].filter(Boolean).join('/');
+      const name = dropped.slice(slash + 1);
+      const dot = name.lastIndexOf('.');
+      const stem = dot > 0 ? name.slice(0, dot) : name;
+      const ext = dot > 0 ? name.slice(dot) : '';
+      let relative = at ? `${at}/${name}` : name;
       for (let n = 2; taken.has(relative.toLowerCase()) && n < 1000; n++) {
-        relative = `${folder ? `${folder}/` : ''}${stem} (${n})${ext}`;
+        relative = `${at ? `${at}/` : ''}${stem} (${n})${ext}`;
       }
       taken.add(relative.toLowerCase());
-      const problem = storageNameProblem(file.name) ?? (rootInSpace() ? storagePathProblem(relative) : null);
+      const problem = storageNameProblem(name) ?? (rootInSpace() ? storagePathProblem(relative) : null);
       if (problem) {
         rows.push({ path: relative, state: 'failed', sent: 0, total: file.size, error: problem });
         continue;
@@ -2907,12 +2923,13 @@
     return wanted;
   }
 
-  async function privateUpload(folder: string, files: File[]) {
+  async function privateUpload(folder: string, items: UploadItem[]) {
     const at = privateRoot;
     if (!at) return;
+    if (!(await confirmManyUploads(items.length))) return;
     const taken = new Set(privateSidebarFiles.map(f => f.toLowerCase()));
-    for (const file of files) {
-      const rel = freeName(folder ? `${folder}/${file.name}` : file.name, taken);
+    for (const { file, path: dropped } of items.map(asDropped)) {
+      const rel = freeName(folder ? `${folder}/${dropped}` : dropped, taken);
       taken.add(rel.toLowerCase());
       try {
         await backend.files.upload(joinPath(at, rel), file);
