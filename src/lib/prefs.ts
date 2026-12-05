@@ -189,3 +189,18 @@ export function rememberPositionsPref(): boolean {
 export function setRememberPositionsPref(on: boolean): void {
   write(POSITIONS_KEY, String(on));
 }
+
+const AUTOSAVE_KEY = 'slate-viewer.autosave';
+
+/**
+ * The website (Metatrash 0.119.0): changes are committed on their own a few seconds after typing
+ * stops (on, the default), or kept as a private draft until Save (off). Either way the server
+ * keeps them, so leaving a file or closing the tab loses nothing.
+ */
+export function autosavePref(): boolean {
+  return read(AUTOSAVE_KEY) !== 'false';
+}
+
+export function setAutosavePref(on: boolean): void {
+  write(AUTOSAVE_KEY, String(on));
+}

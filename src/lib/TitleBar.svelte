@@ -8,6 +8,7 @@
   import { forgetPlace, goingHome } from './site';
   import { customTitleBar, type MenuItem } from './menu';
   import type { ThemePref } from './prefs';
+  import type { WorkingFile } from './backend';
 
   interface Props {
     menu: MenuItem[];
@@ -53,13 +54,54 @@
     todo?: number;
     /** What that number is made of, a line per space, such as "HR: 2 to review"; href opens that space. */
     todoSpaces?: { text: string; href: string | null }[];
+    /**
+     * metatrash.com (0.119.0): the person's unsaved files in all their spaces, kept on the server,
+     * for the drop-down; null hides it (the server keeps none, or signed out).
+     */
+    working?: WorkingFile[] | null;
+    /** The open document's full path, ticked in the list. */
+    current?: string | null;
+    /** Whether changes are committed on their own (on) or kept as a draft until Save (off). */
+    autosave?: boolean;
+    onAutosave?: (on: boolean) => void;
+    onOpenWorking?: (path: string) => void;
+    onDiscardWorking?: (path: string) => void;
+    /** How the open document's changes stand on the server, for the dot's tooltip. */
+    kept?: '' | 'saving' | 'saved' | 'error';
   }
 
   let {
     menu, title, detail, dirty, backTo, forwardTo, onBack, onForward, onFind, sync = null, onSync, syncOpen = false,
     editing = null, onEditing, changes = null, onChanges, theme = 'system', onTheme, onPrint, signedIn = true, account = '', space = null,
     onSubmissions, todo = 0, todoSpaces = [],
+    working = null, current = null, autosave = true, onAutosave, onOpenWorking, onDiscardWorking, kept = '',
   }: Props = $props();
+
+  /** metatrash.com: the unsaved files menu (0.119.0). */
+  let workingOpen = $state(false);
+
+  /** "notes/plan.md" and "dave/notes" for a full path /spaces/dave/notes/notes/plan.md. */
+  function workingWhere(file: WorkingFile): { name: string; folder: string; space: string } {
+    const parts = file.path.replace(/^\/spaces\//, '').split('/');
+    const owned = parts[0] !== 'public';
+    const space = owned ? `${parts[0]}/${parts[1]}` : 'public';
+    const rest = parts.slice(owned ? 2 : 1);
+    return { name: rest.at(-1) ?? '', folder: rest.slice(0, -1).join('/'), space };
+  }
+
+  function workingAge(iso: string): string {
+    const seconds = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+    if (seconds < 60) return 'just now';
+    if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+    return new Date(iso).toLocaleDateString();
+  }
+
+  const dirtyTitle = $derived(
+    kept === 'saved' ? (autosave ? 'Unsaved changes, kept safe on the server: they are saved on their own in a few seconds (Ctrl+S saves now)' : 'Draft: your changes are kept on the server, where only you see them, until you save (Ctrl+S)')
+    : kept === 'saving' ? 'Unsaved changes: keeping them on the server…'
+    : kept === 'error' ? 'Unsaved changes: they could not be kept on the server just now. Save them (Ctrl+S).'
+    : 'Unsaved changes');
 
   /** metatrash.com: the space picker's anchor while it is open. */
   let picker = $state<DOMRect | null>(null);
@@ -90,6 +132,7 @@
     const target = event.target as Element | null;
     if (accountOpen && !target?.closest('[data-account-menu]')) accountOpen = false;
     if (themeOpen && !target?.closest('[data-theme-menu]')) themeOpen = false;
+    if (workingOpen && !target?.closest('[data-working-menu]')) workingOpen = false;
   }
 
   const themes: { value: ThemePref; label: string; hint: string }[] = [
@@ -144,7 +187,7 @@
 
   <div class="title" data-tauri-drag-region>
     <span class="name" data-tauri-drag-region>{title}</span>
-    {#if dirty}<span class="dirty" title="Unsaved changes" data-tauri-drag-region>●</span>{/if}
+    {#if dirty}<span class="dirty" class:kept={kept === 'saved'} class:failed={kept === 'error'} title={dirtyTitle} data-tauri-drag-region>●</span>{/if}
     {#if detail}<span class="detail" data-tauri-drag-region>{detail}</span>{/if}
   </div>
 
@@ -180,6 +223,63 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" /></svg>Reading
         {/if}
       </button>
+    {/if}
+    {#if working}
+      <!-- Unsaved files (0.119.0): what the server keeps for this person in all their spaces,
+           and the autosave switch. -->
+      <div class="working-wrap" data-working-menu>
+        <button
+          class="working"
+          class:has={working.length > 0}
+          title={working.length ? `${working.length} unsaved file${working.length === 1 ? '' : 's'}` : `Unsaved files: none. Autosave is ${autosave ? 'on' : 'off'}.`}
+          aria-label="Unsaved files"
+          aria-haspopup="menu"
+          aria-expanded={workingOpen}
+          onclick={() => { picker = null; accountOpen = false; themeOpen = false; workingOpen = !workingOpen; }}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h4" /></svg>
+          {#if working.length}<span class="count" class:warn={working.some(f => f.conflict)} aria-hidden="true">{working.length > 99 ? '99+' : working.length}</span>{/if}
+        </button>
+        {#if workingOpen}
+          <div class="working-menu dropdown" role="menu" aria-label="Unsaved files">
+            <div class="dropdown-label">Unsaved files</div>
+            {#if !working.length}
+              <div class="working-none dropdown-sub">Nothing unsaved. Changes you make are kept here until they are saved.</div>
+            {:else}
+              <div class="working-list">
+                {#each working as file (file.path)}
+                  {@const where = workingWhere(file)}
+                  <div class="working-row" class:current={file.path === current}>
+                    <button
+                      role="menuitem"
+                      class="dropdown-row"
+                      disabled={file.unavailable}
+                      title={file.unavailable ? `${where.space} can't be opened now; you can still discard these changes.` : file.note || `Open ${where.name}`}
+                      onclick={() => { workingOpen = false; onOpenWorking?.(file.path); }}
+                    >
+                      <span class="dropdown-tick" aria-hidden="true">
+                        {#if file.conflict}<span class="red-dot"></span>{:else if file.path === current}✓{/if}
+                      </span>
+                      <span class="dropdown-what">
+                        <span class="working-name">{where.name}</span>
+                        <span class="dropdown-sub">{where.space}{where.folder ? ` / ${where.folder}` : ''} · {file.conflict ? 'needs you' : file.mode === 'draft' ? 'draft' : 'saving soon'} · {workingAge(file.updatedAt)}</span>
+                      </span>
+                    </button>
+                    <button class="working-discard" title="Discard these changes" aria-label={`Discard the changes to ${where.name}`} onclick={() => { workingOpen = false; onDiscardWorking?.(file.path); }}>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+            <hr />
+            <button role="menuitemcheckbox" class="dropdown-row" aria-checked={autosave} onclick={() => onAutosave?.(!autosave)}>
+              <span class="dropdown-tick" aria-hidden="true">{autosave ? '✓' : ''}</span>
+              <span class="dropdown-what"><span>Autosave</span><span class="dropdown-sub">{autosave ? 'Changes are saved on their own a few seconds after you stop typing' : 'Off: changes stay a private draft until you save (Ctrl+S)'}</span></span>
+            </button>
+          </div>
+        {/if}
+      </div>
     {/if}
     {#if changes !== null}
       <button
@@ -382,6 +482,25 @@
   .theme[aria-expanded="true"] { background: var(--side-hover); color: var(--side-fg); }
   .theme-wrap { position: relative; }
   .theme-menu { position: absolute; right: 0; top: 38px; z-index: 4000; width: 250px; }
+  .dirty.kept { opacity: .55; }
+  .dirty.failed { color: #d93025; }
+  .working-wrap { position: relative; }
+  .working { position: relative; }
+  .working[aria-expanded="true"] { background: var(--side-hover); color: var(--side-fg); }
+  .working .count.warn { background: #d93025; }
+  .working:not(.has) .count { display: none; }
+  .working.has .count { background: var(--side-accent); }
+  .working.has .count.warn { background: #d93025; }
+  .working-menu { position: absolute; right: 0; top: 38px; z-index: 4000; width: min(340px, calc(100vw - 16px)); }
+  .working-none { padding: 2px 10px 6px; }
+  .working-list { max-height: 50vh; overflow: auto; }
+  .working-row { display: flex; align-items: center; }
+  .working-row > .dropdown-row { flex: 1; min-width: 0; }
+  .working-row.current .working-name { font-weight: 600; }
+  .working-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .working-discard { flex: none; width: 26px; height: 26px; opacity: .6; }
+  .working-discard:hover { opacity: 1; }
+  .working-discard svg { width: 12px; height: 12px; }
   .change {
     display: flex; align-items: center; height: 28px; padding: 0 10px; margin-left: 4px;
     color: var(--side-fg); font-size: 12px; text-decoration: none; white-space: nowrap;

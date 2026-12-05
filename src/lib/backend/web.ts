@@ -13,7 +13,7 @@ import type { ActivityResult, ConvertStatus } from '../activity';
 import { isMarkdownName, withOwnExtension, type SearchMatch } from '../types';
 import type { CardQueryResult, NoticeStatus } from '../cards';
 import { keptListing, type Listed, type ListQuery } from './listing';
-import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten } from './types';
+import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten, WorkingFile, WorkingFiles } from './types';
 import { createPoller, retryAfterMilliseconds } from './polling';
 import { brand } from '$edition';
 
@@ -153,6 +153,90 @@ async function writeFile(path: string, text: string, createOnly = false): Promis
     }
     throw error;
   }
+}
+
+// ---- Working files: unsaved changes kept on the server (Metatrash 0.119.0) ----------
+
+interface WorkingRow { space: string; path: string; mode: 'autosave' | 'draft'; pending: boolean; conflict?: boolean; note?: string; updatedAt: string; unavailable?: boolean; baseState?: string; baseText?: string; text?: string; newState?: string }
+
+function workingUnavailable(): Error {
+  const error = new Error('Unsaved changes are not kept on this server.');
+  error.name = 'WorkingUnavailable';
+  return error;
+}
+
+/** Calls a working-files route; a server without them (404 on the route itself) is WorkingUnavailable. */
+async function workingCall<T>(method: string, url: string, body?: unknown, keepalive = false): Promise<T> {
+  try {
+    if (keepalive) {
+      // The page is going away: fetch with keepalive outlives it (a body up to 64 KB).
+      const { csrf } = await siteSession();
+      const res = await fetch(url, { method, keepalive: true, credentials: 'same-origin', body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-Metatrash-CSRF': csrf } : {}) } });
+      if (!res.ok) throw new SiteError(`The site answered ${res.status}.`, res.status, '');
+      return null as T;
+    }
+    return await call<T>(method, url, body);
+  } catch (error) {
+    // working_unavailable: the table isn't there yet. A server older than 0.119.0 has no route,
+    // which list() (asked first) hears as any 404.
+    if (error instanceof SiteError && error.status === 404 && (error.code === 'working_unavailable' || url.endsWith('/working'))) throw workingUnavailable();
+    throw error;
+  }
+}
+
+function workingFile(row: WorkingRow): WorkingFile {
+  const path = SPACES + row.space + '/' + row.path;
+  return { path, mode: row.mode, pending: row.pending, conflict: row.conflict, note: row.note, updatedAt: row.updatedAt,
+    unavailable: row.unavailable, baseText: row.baseText, text: row.text };
+}
+
+const working: WorkingFiles = {
+  list: async () => (await workingCall<{ files: WorkingRow[] }>('GET', `${API}/working`)).files.map(workingFile),
+  get: async path => {
+    const { space, rel } = locate(path);
+    const row = await workingCall<WorkingRow>('GET', spaceUrl(space, 'working', { path: rel }));
+    if (!row.pending) return null;
+    // Saving compares against what these changes are based on, not the file as it is now.
+    if (row.baseState) fileStates.set(path, row.baseState);
+    return workingFile(row);
+  },
+  put: async (path, text, mode, fresh) => {
+    const { space, rel } = locate(path);
+    const body = { text, mode, ifInState: await stateFor(path), fresh };
+    const url = spaceUrl(space, 'working', { path: rel });
+    // While the page is being left, a small save still goes out.
+    if (leavingPage && text.length < 60_000) {
+      await workingCall('PUT', url, body, true);
+      return { path, mode, pending: true, updatedAt: new Date().toISOString() };
+    }
+    return workingFile(await workingCall<WorkingRow>('PUT', url, body));
+  },
+  commit: async path => {
+    const { space, rel } = locate(path);
+    try {
+      const out = await workingCall<WorkingRow>('POST', spaceUrl(space, 'working', { path: rel }), { commit: true });
+      if (out.newState) fileStates.set(path, out.newState);
+    } catch (error) {
+      if (error instanceof SiteError && error.status === 409) {
+        const conflict = new Error(`${rel} changed on the server while you were editing.`);
+        conflict.name = 'SaveConflict';
+        throw conflict;
+      }
+      throw error;
+    }
+  },
+  discard: async path => {
+    const { space, rel } = locate(path);
+    await workingCall('DELETE', `${API}/working?${new URLSearchParams({ space, path: rel })}`);
+  },
+};
+
+/** True once the page is being left (pagehide), so a last save uses fetch keepalive. */
+let leavingPage = false;
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => { leavingPage = true; });
+  window.addEventListener('pageshow', () => { leavingPage = false; });
 }
 
 // ---- Watching: polls `files?since=` while the page is visible -----------------------
@@ -774,6 +858,8 @@ export const backend: Backend = {
     path: async path => { window.open(backend.files.url(path), '_blank', 'noopener'); },
     reveal: async () => {},
   },
+
+  working,
 
   on: async (event, handler): Promise<Unlisten> => {
     const set = listeners.get(event) ?? new Set();

@@ -2,7 +2,7 @@
   import { asDropped, readDrop, type UploadItem } from './lib/dropped';
   import { isRunning, uploadItem, conversionFailure, doclingName, DOCLING_TYPES, PICTURE_TYPES, type ActivityItem, type ConvertStatus, type UploadRow } from './lib/activity';
   import { onMount, tick, untrack } from 'svelte';
-  import { backend, capabilities, type FolderListing, type LoadedDocument } from './lib/backend';
+  import { backend, capabilities, type FolderListing, type LoadedDocument, type WorkingFile } from './lib/backend';
   import { rememberPlacesWhile, showAddress, siteLink, siteTitle } from './lib/site';
   import { lastOtherSpace, pickerSession, privateSpaceOf, rememberSpace, spaceAddress, spaceOfPath, type PickerSession } from './lib/siteSpaces';
   import SettingsDialog from './lib/SettingsDialog.svelte';
@@ -15,7 +15,7 @@
     themePref, setThemePref, zoomPref, setZoomPref, ZOOM_MIN, ZOOM_MAX, sidebarWidthPref, setSidebarWidthPref,
     sectionsPref, setSectionsPref, sectionWeightsPref, setSectionWeightsPref, activityLabelsPref, setActivityLabelsPref,
     outlinePinnedPref, setOutlinePinnedPref, firstVisit, useLandingLayout, pinnedOutlineWidthPref, setPinnedOutlineWidthPref, showHiddenPref, setShowHiddenPref,
-    SECTION_IDS, type ThemePref, type SectionId, rememberPositionsPref, setRememberPositionsPref,
+    SECTION_IDS, type ThemePref, type SectionId, rememberPositionsPref, setRememberPositionsPref, autosavePref, setAutosavePref,
   } from './lib/prefs';
   import { resolveWikiLink, noteFileName } from './lib/wiki';
   import { firstNote, homeNote, isGridName, isHiddenFile, hasOwnExtension, isMarkdownName, isSpaceFolderFile, withOwnExtension } from './lib/types';
@@ -260,6 +260,9 @@
     if (doc.path !== path) sentForm = null;
     publishedView = null;
     path = doc.path;
+    // Read from the space: the next kept change starts the server's row again from this text.
+    workingFresh = true;
+    workingStatus = '';
     // A file that isn't Markdown (.txt, .csv, C…) shows as plain text, as in Source (0.44.1),
     // coloured by the language its name's extension names, in the editor even in Preview (0.46.0).
     void editor?.setPlainText(!isMarkdownName(doc.path), { fileName: doc.path });
@@ -285,6 +288,8 @@
       cardsOpened(doc.text);
       baseline = editor.getMarkdown();
       dirty = false;
+      // Changes kept on the server from before (another visit, a closed tab) come back.
+      await restoreWorking(doc.path);
       // A saved folder place (opening a folder, a new launch) puts its own view back after this.
       if (!restoring) await showDocumentPlace();
       checkForm();
@@ -311,7 +316,7 @@
    */
   async function openDocument(target: string) {
     if (!dirty) await loadHere(target);
-    else if (root) { if (await confirmDiscard()) await loadHere(target); }
+    else if (root) { if (await confirmDiscard(true)) await loadHere(target); }
     else await openWindow(target);
   }
 
@@ -330,6 +335,9 @@
     if (target === path && !(await diskUnchangedOrConfirmed())) return false;
     // Saving the same text gives mtsync nothing to upload, so there's no pass to wait for.
     const sameAsDisk = target === path && diskText === text;
+    // Kept changes on their way to the server land first, so none arrives after this save.
+    const kept = target === path && keepsWorking();
+    if (kept) await settleWorking();
     try {
       await backend.files.write(target, text, hasBom);
     } catch (error) {
@@ -342,6 +350,8 @@
       return false;
     }
     if (inSpace !== null && !sameAsDisk) syncPendingSince = Date.now();
+    // Saved: the server's kept copy is done with.
+    if (kept) await dropWorking(target);
     if (target !== path) watch(target);
     path = target;
     format = { ...format, hasBom };
@@ -381,6 +391,7 @@
   }
 
   async function save(): Promise<boolean> {
+    if (path && dirty && autosave && keepsWorking()) return commitWorking(path);
     return path ? writeTo(path) : saveAs();
   }
 
@@ -528,7 +539,7 @@
     const target = savedFile ?? homeNote(notes, await homeSetting(dir)) ?? (notes.length === 1 ? notes[0] : null);
     await whileRestoring(async () => {
       if (target && !(path && sameFolder(path, joinPath(dir, target)))) {
-        if (!(await confirmDiscard())) return;
+        if (!(await confirmDiscard(true))) return;
         await loadHere(joinPath(dir, target));
       }
       if (saved && savedFile && path && sameFolder(path, joinPath(dir, savedFile))) await restoreView(saved);
@@ -1769,7 +1780,7 @@
   /** Back and Forward step through the documents opened in this window (links, sidebar, Open). */
   async function goBack() {
     const previous = history.at(-1);
-    if (!previous || !(await confirmDiscard())) return;
+    if (!previous || !(await confirmDiscard(true))) return;
     const leaving = path;
     history = history.slice(0, -1);
     await loadHere(previous, { pushHistory: false });
@@ -1778,23 +1789,254 @@
 
   async function goForward() {
     const next = forward.at(-1);
-    if (!next || !(await confirmDiscard())) return;
+    if (!next || !(await confirmDiscard(true))) return;
     const leaving = path;
     forward = forward.slice(0, -1);
     await loadHere(next, { pushHistory: false });
     if (leaving) history = [...history, leaving];
   }
 
-  /** Asks about unsaved changes. Resolves true when it is fine to discard the document. */
-  async function confirmDiscard(): Promise<boolean> {
+  /**
+   * Asks about unsaved changes. Resolves true when it is fine to discard the document. `leaving`:
+   * only moving to another document, so on the website, where the server keeps the changes
+   * (0.119.0 working files), it just makes sure they are there and doesn't ask.
+   */
+  async function confirmDiscard(leaving = false): Promise<boolean> {
     if (!dirty) return true;
+    if (leaving && keepsWorking() && (await flushWorking())) return true;
     const choice = await message(`Do you want to save the changes to ${name}?`, {
       title: 'Slate Viewer',
       kind: 'warning',
       buttons: { yes: 'Save', no: "Don't Save", cancel: 'Cancel' },
     });
     if (choice === 'Save') return save();
+    if (choice === "Don't Save" && keepsWorking() && path) await dropWorking(path);
     return choice === "Don't Save";
+  }
+
+  // ---- Unsaved changes kept on the server (the website, Metatrash 0.119.0) ----------
+  //
+  // On the website each change is sent to the server a moment after typing stops, where it is
+  // safe from a closed tab or a crash. With autosave on, the server commits it as you after 10
+  // seconds of quiet (Ctrl+S commits now); with it off it stays your private draft until Save.
+  // Either way you can open another file without saving, and the drop-down in the bar lists
+  // what is unsaved in all your spaces.
+
+  const workingApi = backend.working;
+  /** The server keeps unsaved changes: it answered the list (not the desktop app, an older server, or signed out). */
+  let workingOn = $state(false);
+  let autosave = $state(autosavePref());
+  /** The person's unsaved files in all their spaces, for the drop-down. */
+  let workingFiles = $state<WorkingFile[]>([]);
+  /** The next send starts the server's row again from the text last read (a load, Keep Mine, a merge). */
+  let workingFresh = true;
+  /** This document has changes kept on the server. */
+  let workingKept = false;
+  let workingTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When the oldest change not yet sent was made. */
+  let workingSince = 0;
+  /** Sends go one after another, so an older text never lands after a newer one. */
+  let workingQueue: Promise<boolean> = Promise.resolve(true);
+  /** Texts this window sent lately: the space showing one of them is its own autosave. */
+  const sentTexts: string[] = [];
+  /** '' nothing sent yet, 'saving', 'saved' (the server has every change), 'error'. */
+  let workingStatus = $state<'' | 'saving' | 'saved' | 'error'>('');
+  let workingRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async function refreshWorking() {
+    if (!workingApi) return;
+    try {
+      workingFiles = await workingApi.list();
+      workingOn = true;
+    } catch (error) {
+      if ((error as Error).name === 'WorkingUnavailable' || (error as { status?: number }).status === 401) {
+        workingOn = false;
+        workingFiles = [];
+      }
+    }
+  }
+  /** Asked once at start; loading a document waits for it, so its kept changes come back. */
+  const workingReady = web ? refreshWorking() : Promise.resolve();
+
+  function scheduleWorkingRefresh() {
+    clearTimeout(workingRefreshTimer);
+    workingRefreshTimer = setTimeout(() => void refreshWorking(), 1500);
+  }
+
+  /** The open document's changes go to the server: an editable file in a space, on the website. */
+  function keepsWorking(): boolean {
+    return workingOn && !!workingApi && !!path && !!openedSpace && spaceRelative(path) !== null && !lockReason && !missingOnDisk;
+  }
+
+  /** A change was made: send it a second after typing stops, or every few seconds while it goes on. */
+  function scheduleWorking() {
+    if (!dirty || !keepsWorking()) return;
+    const now = Date.now();
+    if (!workingTimer) workingSince = now;
+    clearTimeout(workingTimer);
+    workingTimer = setTimeout(() => {
+      workingTimer = undefined;
+      void sendWorking();
+    }, Math.max(0, Math.min(1000, workingSince + 5000 - now)));
+  }
+
+  /** Sends the document's text now (after any send under way). True when the server has it. */
+  function sendWorking(): Promise<boolean> {
+    clearTimeout(workingTimer);
+    workingTimer = undefined;
+    if (!workingApi || !editor || !path || !keepsWorking()) return Promise.resolve(false);
+    const target = path;
+    const text = toFileText(editor.getMarkdown(), format);
+    const mode = autosave ? 'autosave' : 'draft';
+    workingStatus = 'saving';
+    workingQueue = workingQueue.then(async () => {
+      try {
+        const fresh = target === path && workingFresh;
+        await workingApi.put(target, text, mode, fresh);
+        sentTexts.push(text);
+        if (sentTexts.length > 20) sentTexts.shift();
+        if (target === path) {
+          if (fresh) workingFresh = false;
+          workingKept = true;
+          workingStatus = 'saved';
+        }
+        scheduleWorkingRefresh();
+        return true;
+      } catch (error) {
+        if ((error as Error).name === 'WorkingUnavailable') workingOn = false;
+        if (target === path) workingStatus = 'error';
+        console.warn('Unsaved changes not kept:', error);
+        return false;
+      }
+    });
+    return workingQueue;
+  }
+
+  /** Makes sure the server has the document's latest text. True when it does. */
+  async function flushWorking(): Promise<boolean> {
+    if (!keepsWorking()) return false;
+    return sendWorking();
+  }
+
+  /** Waits for sends under way and stops the timer (before a Save writes the file itself). */
+  async function settleWorking() {
+    clearTimeout(workingTimer);
+    workingTimer = undefined;
+    await workingQueue;
+  }
+
+  /** Drops what the server kept for `target` (saved, or the changes thrown away). */
+  async function dropWorking(target: string) {
+    if (!workingApi) return;
+    if (target === path) {
+      await settleWorking();
+      workingKept = false;
+      workingFresh = true;
+      workingStatus = '';
+    }
+    try {
+      await workingApi.discard(target);
+    } catch (error) {
+      console.warn('Kept changes not dropped:', error);
+    }
+    workingFiles = workingFiles.filter(file => file.path !== target);
+    scheduleWorkingRefresh();
+  }
+
+  /** Puts back changes the server kept for this document, from an earlier visit or another tab. */
+  async function restoreWorking(target: string) {
+    await workingReady;
+    workingKept = false;
+    if (!workingApi || !editor || target !== path || !keepsWorking()) return;
+    let kept: WorkingFile | null;
+    try {
+      kept = await workingApi.get(target);
+    } catch {
+      return;
+    }
+    if (!kept || kept.text === undefined || target !== path || !editor) return;
+    // Saving now compares against what these changes were made on, so a change someone made
+    // since is noticed (Compare, or Keep Mine) instead of written over.
+    if (kept.baseText !== undefined) diskText = kept.baseText;
+    await editor.setMarkdown(kept.text);
+    workingFresh = false;
+    workingKept = true;
+    dirty = true;
+    workingStatus = 'saved';
+    if (kept.conflict && kept.note) {
+      void message(`${name}: ${kept.note}`, { title: 'Slate Viewer', kind: 'warning' });
+    }
+  }
+
+  /** Ctrl+S with autosave on: the server commits the kept text now. */
+  async function commitWorking(target: string): Promise<boolean> {
+    if (!workingApi || !editor) return writeTo(target);
+    const markdown = editor.getMarkdown();
+    const text = toFileText(markdown, format);
+    if (!(await flushWorking())) return writeTo(target);
+    try {
+      await workingApi.commit(target);
+    } catch (error) {
+      // Changed underneath (or refused): the usual save asks, with their version.
+      if ((error as Error).name === 'SaveConflict') return writeTo(target);
+      await showError(error);
+      return false;
+    }
+    if (target === path && editor) {
+      diskText = text;
+      baseline = markdown;
+      dirty = editor.getMarkdown() !== baseline;
+      historyStamp += 1;
+      syncPendingSince = Date.now();
+    }
+    scheduleWorkingRefresh();
+    return true;
+  }
+
+  function setAutosave(on: boolean) {
+    autosave = on;
+    setAutosavePref(on);
+    // The open document's kept changes follow the new choice.
+    if (dirty && keepsWorking()) void sendWorking();
+  }
+
+  /** Opens a file from the drop-down: here when it is in the open space, otherwise at its address. */
+  async function openWorking(target: string) {
+    if (target === path) return;
+    if (openedSpace && spaceRelative(target) !== null) {
+      await openDocument(target);
+      return;
+    }
+    if (dirty && keepsWorking() && !(await flushWorking())) {
+      if (!(await confirmDiscard())) return;
+    }
+    location.href = target.split('/').map(encodeURIComponent).join('/');
+  }
+
+  async function discardWorking(target: string) {
+    const file = workingFiles.find(f => f.path === target);
+    const choice = await message(`Throw away the unsaved changes to ${basename(target)}?${file?.mode === 'draft' ? ' Only you have seen them.' : ''}`, {
+      title: 'Slate Viewer',
+      kind: 'warning',
+      buttons: { ok: 'Discard Changes', cancel: 'Cancel' },
+    });
+    if (choice !== 'Discard Changes') return;
+    await dropWorking(target);
+    if (target === path && editor) {
+      // Back to the file as it is in the space.
+      try {
+        await reloadFrom(await backend.files.read(target));
+      } catch (error) {
+        await showError(error);
+      }
+    }
+  }
+
+  if (web && typeof window !== 'undefined') {
+    // The tab is closing or going away: send what is waiting (a small text goes with keepalive).
+    window.addEventListener('pagehide', () => {
+      if (workingTimer) void sendWorking();
+    });
   }
 
   // ---- Changes made by other programs ------------------------------------------
@@ -1846,8 +2088,17 @@
     const current = editor.getMarkdown();
     if (doc.text === toFileText(current, format) && doc.hasBom === format.hasBom) {
       // Our own save, or someone saved exactly what we have.
+      diskText = doc.text;
       baseline = current;
       dirty = false;
+      if (workingOn) scheduleWorkingRefresh();
+      return;
+    }
+    // This window's own autosave, committed by the server while more was typed (0.119.0).
+    if (sentTexts.includes(doc.text)) {
+      diskText = doc.text;
+      historyStamp += 1;
+      scheduleWorkingRefresh();
       return;
     }
     // The text this window last read or saved (0.47.2): nobody else changed the file. The site
@@ -1868,6 +2119,9 @@
       if (choice !== 'Use Theirs') {
         // Keep Mine: the user has seen theirs, so the next save replaces it without asking again.
         diskText = doc.text;
+        // Kept changes now start from theirs, so autosave replaces it too.
+        workingFresh = true;
+        if (dirty) scheduleWorking();
         return;
       }
     }
@@ -1887,6 +2141,7 @@
     if (!editor || !path) return;
     // The user is looking at this version now, so saving the merge mustn't warn about it again.
     diskText = doc.text;
+    workingFresh = true;
     const label = openedSpace && spaceRelative(path) !== null ? 'Metatrash version' : 'Disk version';
     try {
       await editor.compare(doc.text, { label });
@@ -1952,7 +2207,7 @@
       return;
     }
     if (path !== originalPath) {
-      if (!(await confirmDiscard())) return;
+      if (!(await confirmDiscard(true))) return;
       await loadHere(originalPath);
       if (path !== originalPath) return;
     }
@@ -2040,6 +2295,8 @@
     await editor.setMarkdown(doc.text);
     baseline = editor.getMarkdown();
     dirty = false;
+    // Their version replaced what was kept on the server.
+    if (workingKept && keepsWorking()) void dropWorking(doc.path);
     checkForm();
     historyStamp += 1;
     if (scroller) scroller.scrollTop = scrollTop;
@@ -4784,6 +5041,7 @@
     cleanups.push(() => window.removeEventListener('afterprint', afterPrint));
     host.addEventListener('slate:change', () => {
       if (editor) dirty = missingOnDisk || editor.getMarkdown() !== baseline;
+      scheduleWorking();
       scheduleFormCheck();
       if (editor && openedSpace) docBytes = new TextEncoder().encode(editor.getMarkdown()).length;
       scheduleFindRefresh();
@@ -4940,6 +5198,13 @@
   onSubmissions={openedSpace || web ? () => showSubmissions() : undefined}
   todo={todoCount}
   {todoSpaces}
+  working={web && workingOn ? workingFiles : null}
+  current={path}
+  {autosave}
+  onAutosave={setAutosave}
+  onOpenWorking={target => void once('nav', () => openWorking(target))}
+  onDiscardWorking={target => void discardWorking(target)}
+  kept={keepsWorking() ? workingStatus : ''}
 />
 <div class="layout" class:narrow>
   <ActivityBar sections={shownSections} expanded={activityLabels && !narrow} onToggle={toggleSection} onToggleExpanded={toggleActivityLabels}

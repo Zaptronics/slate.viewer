@@ -54,6 +54,40 @@ export interface BackendEvents {
 
 export type Unlisten = () => void;
 
+/**
+ * A file the person is editing on the website, kept by the server between keystrokes and Git
+ * (Metatrash 0.119.0, working files): `autosave` rows are committed as the person after 10 seconds
+ * of quiet; `draft` rows (autosave off) wait until they save. `path` is the full path.
+ */
+export interface WorkingFile {
+  path: string;
+  mode: 'autosave' | 'draft';
+  pending: boolean;
+  /** Autosave stopped: the file changed underneath, or the save was refused (`note` says why). */
+  conflict?: boolean;
+  note?: string;
+  updatedAt: string;
+  /** The space can't be opened now (deleted, access removed); it can still be discarded. */
+  unavailable?: boolean;
+  /** With get(): what the changes are based on, and the changed text. */
+  baseText?: string;
+  text?: string;
+}
+
+/** Working files (the website only). Every call throws `WorkingUnavailable` when the server has none. */
+export interface WorkingFiles {
+  /** The person's unsaved files in all their spaces, newest first. */
+  list(): Promise<WorkingFile[]>;
+  /** The kept changes to this file, or null when there are none. Reading its base makes the next save compare against it. */
+  get(path: string): Promise<WorkingFile | null>;
+  /** Keeps `text` as the file's unsaved text; `fresh` after the file was (re)read. */
+  put(path: string, text: string, mode: 'autosave' | 'draft', fresh: boolean): Promise<WorkingFile>;
+  /** Commits the kept text now (Ctrl+S); a file changed underneath is refused as 'SaveConflict'. */
+  commit(path: string): Promise<void>;
+  /** Drops the kept text (after a save, or Discard). */
+  discard(path: string): Promise<void>;
+}
+
 export interface Backend {
   readonly capabilities: Capabilities;
 
@@ -223,4 +257,7 @@ export interface Backend {
   };
 
   on<K extends keyof BackendEvents>(event: K, handler: (payload: BackendEvents[K]) => void): Promise<Unlisten>;
+
+  /** The website only: unsaved changes kept on the server (autosave and drafts). */
+  working?: WorkingFiles;
 }
