@@ -467,11 +467,12 @@ export const backend: Backend = {
       return path;
     },
     // A folder moves as a whole (0.54.0, Metatrash 0.108.0): the same move, with its path.
-    rename: async (from, to) => {
+    rename: async (from, to, updateLinks) => {
       const a = locate(from), b = locate(to);
       let out: Mutation & { folder?: { path: string } };
       try {
-        out = await call<Mutation & { folder?: { path: string } }>('POST', spaceUrl(a.space, 'move'), { from: a.rel, to: b.rel, ifInState: await stateFor(from), strict: false });
+        const body = { from: a.rel, to: b.rel, ifInState: await stateFor(from), strict: false, ...(updateLinks ? { updateLinks: true } : {}) };
+        out = await call<Mutation & { folder?: { path: string } }>('POST', spaceUrl(a.space, 'move'), body);
       } catch (error) {
         if (error instanceof SiteError && error.status === 404 && await folderAt(from)) throw new Error('This server can\'t rename or move folders yet. Move the files in it instead.');
         throw error;
@@ -479,6 +480,16 @@ export const backend: Backend = {
       fileStates.delete(from);
       for (const known of [...fileStates.keys()]) if (known.startsWith(from + '/')) fileStates.delete(known);
       if (!out.folder) fileStates.set(to, out.newState);
+    },
+    // The links index (Metatrash 0.116.0): an older server answers 404, and the move just goes ahead.
+    linkedFrom: async path => {
+      const { space, rel } = locate(path);
+      try {
+        const out = await call<{ linkedFrom: { path: string }[] }>('GET', spaceUrl(space, 'links', { path: rel }));
+        return out.linkedFrom.map(l => l.path);
+      } catch {
+        return null;
+      }
     },
     duplicate: async path => {
       const { text } = (await readFile(path)).file;

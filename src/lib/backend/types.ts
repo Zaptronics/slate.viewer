@@ -78,7 +78,11 @@ export interface Backend {
     createFromTemplate?(folder: string, template: string | null, name: string, clock: { today: string; now: string }): Promise<string>;
     /** Returns the new folder's full path. */
     createFolder(parent: string, name: string): Promise<string>;
-    rename(from: string, to: string): Promise<void>;
+    /** `updateLinks` (website, Metatrash 0.116.0): Markdown links the move would break are rewritten in the same change. */
+    rename(from: string, to: string, updateLinks?: boolean): Promise<void>;
+    /** The files of the space whose Markdown links reach `path` (a file, or a folder and what is in it), on the
+     *  website (Metatrash 0.116.0). null when the server can't say. */
+    linkedFrom?(path: string): Promise<string[] | null>;
     /** `spaceNames`: keep the copy's name to what Metatrash accepts. Returns the copy's full path. */
     duplicate(path: string, spaceNames: boolean): Promise<string>;
     /** To the recycle bin. */

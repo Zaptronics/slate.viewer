@@ -153,11 +153,14 @@
   let readOnly = $state(false);
   let zoom = $state(zoomPref());
 
-  // On metatrash.com a space opens for reading; editing is a switch the person turns on, and the
-  // choice lasts for the browser tab's session (every space in it).
+  // On metatrash.com a space opens for reading; editing is a switch the person turns on. The choice
+  // is remembered in the browser (small bugs item 23b), so a new tab starts the way the last one was
+  // left; before, it lasted only for the tab (sessionStorage), and every new tab started reading.
   const web = capabilities.kind === 'web';
   const EDITING_KEY = 'metatrash.editing';
-  let editing = $state(web && (() => { try { return sessionStorage.getItem(EDITING_KEY) === 'on'; } catch { return false; } })());
+  let editing = $state(web && (() => {
+    try { return (localStorage.getItem(EDITING_KEY) ?? sessionStorage.getItem(EDITING_KEY)) === 'on'; } catch { return false; }
+  })());
 
   /** On the website: whether someone is signed in (the account menu, or Sign In when not). */
   let signedIn = $state(true);
@@ -181,7 +184,7 @@
 
   function setEditing(on: boolean) {
     editing = on;
-    try { sessionStorage.setItem(EDITING_KEY, on ? 'on' : 'off'); } catch { /* private window: this page only */ }
+    try { localStorage.setItem(EDITING_KEY, on ? 'on' : 'off'); } catch { /* private window: this page only */ }
   }
 
   const name = $derived(path ? basename(path) : 'Untitled');
@@ -996,6 +999,47 @@
   }
   const trashName = /Windows/i.test(navigator.userAgent) ? 'Recycle Bin' : 'Trash';
 
+  /**
+   * Files dropped on the website while reading (small bugs item 23a): the browser no longer opens them
+   * and loses the page. In a space the person can change, asks to switch on Editing and upload them to
+   * `folder`; in a read-only space, says so.
+   */
+  async function dropWhileReading(folder: string, files: File[], inPrivate = false) {
+    if (!files.length) return;
+    if (!inPrivate && openedSpace?.access === 'read only') { await refuseReadOnly(); return; }
+    const what = files.length === 1 ? files[0].name : `${files.length} files`;
+    const where = folder ? `${folder}/` : `the top of ${inPrivate ? 'your Private space' : (openSpaceName ?? 'this space')}`;
+    const choice = await message(`You're reading, so nothing has been uploaded. Switch on Editing and upload ${what} to ${where}?`, {
+      title: 'Slate Viewer', kind: 'info', buttons: { ok: 'Edit and Upload', cancel: 'Cancel' },
+    });
+    if (choice !== 'Edit and Upload') return;
+    setEditing(true);
+    await (inPrivate ? privateUpload(folder, files) : uploadFiles(folder, files));
+  }
+
+  /** On the website the whole page takes dropped files, so the browser never opens one in place of
+   *  Collumii (23a). Drops the Files lists or the editor take (they prevent the default) are theirs. */
+  function onWindowDragOver(event: DragEvent) {
+    if (!web || event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = root ? 'copy' : 'none';
+  }
+
+  async function onWindowDrop(event: DragEvent) {
+    if (!web || event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    const files = Array.from(event.dataTransfer.files);
+    if (!root || !files.length) return;
+    // To the open page's folder, else the top of the space.
+    const folder = currentRelative?.includes('/') ? currentRelative.slice(0, currentRelative.lastIndexOf('/')) : '';
+    if (!canManageFiles) { await dropWhileReading(folder, files); return; }
+    const what = files.length === 1 ? files[0].name : `${files.length} files`;
+    const choice = await message(`Upload ${what} to ${folder ? `${folder}/` : `the top of ${openSpaceName ?? 'this space'}`}?`, {
+      title: 'Slate Viewer', kind: 'info', buttons: { ok: 'Upload', cancel: 'Cancel' },
+    });
+    if (choice === 'Upload') await uploadFiles(folder, files);
+  }
+
   async function refuseReadOnly() {
     await message(`${openedSpace?.space ?? 'This'} is a read-only space, so its files can't be changed here.`, { title: 'Slate Viewer', kind: 'info' });
   }
@@ -1077,6 +1121,27 @@
   }
 
   /**
+   * Before a rename or move on the website: when other pages link to it, asks whether to update their links
+   * (small bugs item 17c, Metatrash 0.116.0). true = update (also when nothing else links there: the moved
+   * file's own links are kept right), false = move only (or a server without the links index), null = cancelled.
+   */
+  async function askUpdateLinks(from: string, relative: string, isFolder: boolean): Promise<boolean | null> {
+    const linking = await backend.files.linkedFrom?.(from).catch(() => null);
+    if (!linking) return false;
+    // Nothing else links here: only the moved file's own links are kept right, without asking.
+    if (!linking.length) return true;
+    const shown = linking.slice(0, 5).join('\n');
+    const more = linking.length > 5 ? `\nand ${linking.length - 5} more` : '';
+    const what = isFolder ? `files in ${relative}/` : relative;
+    const choice = await message(
+      `${linking.length === 1 ? '1 page links' : `${linking.length} pages link`} to ${what}:\n\n${shown}${more}\n\nUpdate those links so they keep working after the move? Links in the moved ${isFolder ? 'files' : 'file'} are updated too. Earlier versions stay in history.`,
+      { title: 'Slate Viewer', kind: 'info', buttons: { yes: 'Update Links', no: 'Move Only', cancel: 'Cancel' } },
+    );
+    if (choice === 'Update Links') return true;
+    return choice === 'Move Only' ? false : null;
+  }
+
+  /**
    * Renames or moves `relative` to `target` (both relative to the root). The open document follows
    * along, unsaved changes and all; saving afterwards writes to its new place. mtsync sees a file
    * that moved with the same content as a move, so it keeps its history in the space.
@@ -1096,9 +1161,11 @@
     }
     const from = joinPath(root, relative);
     const to = joinPath(root, target);
+    const updateLinks = await askUpdateLinks(from, relative, isFolder);
+    if (updateLinks === null) return null;
     const released = await releaseDocument(from);
     try {
-      await backend.files.rename(from, to);
+      await backend.files.rename(from, to, updateLinks);
     } catch (error) {
       if (released && path) watch(path);
       await showError(error);
@@ -2756,9 +2823,11 @@
     const problem = spacePathProblem(isFolder ? `${target}/x.md` : target);
     if (problem) { await message(problem, { title: 'Slate Viewer', kind: 'warning' }); return null; }
     const from = joinPath(at, relative), to = joinPath(at, target);
+    const updateLinks = await askUpdateLinks(from, relative, isFolder);
+    if (updateLinks === null) return null;
     const released = await releaseDocument(from);
     try {
-      await backend.files.rename(from, to);
+      await backend.files.rename(from, to, updateLinks);
     } catch (error) {
       if (released && path) watch(path);
       await showError(error);
@@ -4787,7 +4856,7 @@
   });
 </script>
 
-<svelte:window onkeydown={onKeydown} onmouseup={onMouseUp} />
+<svelte:window onkeydown={onKeydown} onmouseup={onMouseUp} ondragover={onWindowDragOver} ondrop={event => void onWindowDrop(event)} />
 
 <div class="shell">
 <TitleBar
@@ -4839,6 +4908,7 @@
               {virtualFiles}
               onConvert={openedSpace ? (relative => void convertToMarkdown(relative)) : undefined}
               onUpload={uploadFiles}
+              onDropWhileReading={web && openedSpace ? dropWhileReading : undefined}
               activity={shownActivity}
               onDismissUpload={relative => void dismissUpload(relative)}
               {emptyFolders}
@@ -4904,6 +4974,7 @@
                 onDelete={(relative, isFolder) => void privateDelete(relative, isFolder)}
                 onProperties={relative => { propertiesPage = 'general'; propertiesInPrivate = true; propertiesFor = relative; }}
                 onUpload={privateUpload}
+                onDropWhileReading={(folder, files) => dropWhileReading(folder, files, true)}
                 onDropAcross={(from, toFolder, copy) => dropAcross(from, privateRoot, toFolder, copy)}
                 descriptions={privateDescriptions}
                 {showHidden}

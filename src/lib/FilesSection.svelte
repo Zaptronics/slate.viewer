@@ -86,6 +86,9 @@
     onConvert?: (path: string) => void;
     /** Stores files dropped from outside or picked with Upload Files in `folder` (relative, "" for the root). */
     onUpload?: (folder: string, files: File[]) => Promise<void>;
+    /** Files dropped while the list can't take them (reading on the website, a read-only space): the app
+     *  says why, or offers to switch on Editing and upload them (small bugs item 23a). */
+    onDropWhileReading?: (folder: string, files: File[]) => Promise<void>;
     /** What is happening: this page's uploads, conversions, agent jobs and who else is here. */
     activity?: ActivityItem[];
     /** A failed upload's row was clicked. */
@@ -103,7 +106,7 @@
     root, files, truncated, current, recentFolders, rootKind = 'folder', onOpen, onCreate, onCloseFolder, onChooseFolder, onOpenFolder,
     descriptions = [], reveal = null, onOpenSpace, emptyFolders = [], editable = true, locked = [],
     onCreateFolder, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
-    virtualFiles = {}, spaceName, onConvert, onUpload, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName, onDropAcross,
+    virtualFiles = {}, spaceName, onConvert, onUpload, onDropWhileReading, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName, onDropAcross,
   }: Props = $props();
 
   // ---- Activity --------------------------------------------------------------------
@@ -496,7 +499,7 @@
   }
 
   /** Files dragged in from outside (Explorer, Finder, the desktop): they are uploaded where they drop. */
-  const bringsFiles = (event: DragEvent) => !dragging && editable && !!onUpload && !!event.dataTransfer?.types.includes('Files');
+  const bringsFiles = (event: DragEvent) => !dragging && (editable ? !!onUpload : !!onDropWhileReading) && !!event.dataTransfer?.types.includes('Files');
 
   /** Over a folder row the target is that folder; over a file, the file's folder; elsewhere, the root. */
   function onDragOver(event: DragEvent, folder: string, hovered: Node | null = null) {
@@ -544,6 +547,10 @@
     if (!moving && folder !== null && dropped.length && onUpload && editable) {
       expandTo(folder);
       await onUpload(folder, dropped);
+      return;
+    }
+    if (!moving && folder !== null && dropped.length && !editable && onDropWhileReading) {
+      await onDropWhileReading(folder, dropped);
       return;
     }
     if (!moving || folder === null) return;
