@@ -1452,11 +1452,10 @@
   }
 
   function toggleSection(id: SectionId) {
-    if (narrow) {
-      drawer = drawer === id ? null : id;
-      return;
-    }
-    setSection(id, !sections[id]);
+    if (narrow) drawer = drawer === id ? null : id;
+    else setSection(id, !sections[id]);
+    // Opening Search (its button or the View menu) puts the cursor in its box (0.65.0).
+    if (id === 'search' && (narrow ? drawer === id : sections[id])) void tick().then(() => searchSection?.focus());
   }
 
   // A file opened from the drawer (or a link) closes it, to show the file.
@@ -3596,7 +3595,7 @@
    * Replace takes the old copy away first, so the move no longer fails with "Destination exists".
    * A file that can't be converted (a zip) says so.
    *
-   * 0.64.0: a picture (JPEG, PNG, TIFF) is converted the same way when asked: its text goes in
+   * 0.65.0: a picture (JPEG, PNG, TIFF) is converted the same way when asked: its text goes in
    * `<name>.md` and the picture moves into `assets/`. Pictures are never converted on upload.
    */
   async function convertToMarkdown(relative: string) {

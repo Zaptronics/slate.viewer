@@ -181,7 +181,7 @@ export const DOCLING_TYPES = new Set([
 ]);
 
 /**
- * Pictures (Metatrash 0.114.0): never converted on upload, but Convert to Markdown asks for a fresh
+ * Pictures (Metatrash 0.115.0): never converted on upload, but Convert to Markdown asks for a fresh
  * conversion of them where the server's converter reads pictures, then pairs them like a PDF.
  */
 export const PICTURE_TYPES = new Set(['image/jpeg', 'image/png', 'image/tiff']);
