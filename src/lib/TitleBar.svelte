@@ -165,14 +165,20 @@
       </button>
     {/if}
     {#if editing !== null}
+      <!-- The mode button (0.65.0): a pill the size of Change Space that names the mode, so reading
+           is never mistaken for editing; it was a small Edit switch before. -->
       <button
-        class="switch"
-        role="switch"
-        aria-checked={editing}
-        title={editing ? 'Editing is on: changes save to the space (Ctrl+S). Click to only read.' : 'Reading only. Click to edit this space.'}
+        class="mode"
+        class:on={editing}
+        aria-pressed={editing}
+        title={editing ? 'Editing: changes save to the space (Ctrl+S). Click to switch to Reading.' : 'Reading: nothing here can be changed. Click to switch to Editing.'}
         onclick={() => onEditing?.(!editing)}
       >
-        <span class="track"><span class="knob"></span></span>Edit
+        {#if editing}
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" /></svg>Editing
+        {:else}
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" /></svg>Reading
+        {/if}
       </button>
     {/if}
     {#if changes !== null}
@@ -358,18 +364,15 @@
   .sync.error .dot { background: #c0392b; }
   @keyframes pulse { 50% { opacity: .3; } }
   .sync:not(button) { display: flex; align-items: center; box-sizing: border-box; color: var(--side-muted); }
-  .switch {
-    display: flex; gap: 7px; width: auto; height: 28px; padding: 0 8px; font: inherit; font-size: 12px;
+  /* Reading: an outlined pill like Change Space. Editing: filled with the accent colour. */
+  .mode {
+    display: flex; align-items: center; gap: 6px; width: auto; min-width: 92px; height: 28px; padding: 0 12px; margin: 0 4px;
+    font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer;
+    color: var(--side-fg); border: 1px solid var(--side-border); border-radius: 14px;
   }
-  .track {
-    position: relative; width: 26px; height: 14px; border-radius: 7px; background: var(--side-border); transition: background .15s;
-  }
-  .knob {
-    position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--side-bar); transition: left .15s;
-  }
-  .switch[aria-checked="true"] { color: var(--side-fg); }
-  .switch[aria-checked="true"] .track { background: var(--side-accent); }
-  .switch[aria-checked="true"] .knob { left: 14px; }
+  .mode svg { width: 15px; height: 15px; }
+  .mode.on { color: #fff; background: var(--side-accent); border-color: var(--side-accent); }
+  .mode.on:hover:not(:disabled) { color: #fff; background: var(--side-accent); filter: brightness(1.1); }
   .changes[aria-pressed="true"] { background: var(--side-hover); color: var(--side-accent); }
   .theme {
     position: relative; display: grid; place-items: center; width: 32px; height: 32px; color: var(--side-muted); border-radius: 6px;
@@ -410,7 +413,7 @@
     .web .brand-mark { height: 18px; }
     .web .nav, .web .detail, .web .print, .web .sync { display: none; }
     .web .tools { margin-right: 0; }
-    .web .switch { padding: 0 4px; }
+    .web .mode { min-width: 0; padding: 0 8px; margin: 0 2px; }
     .web .change { padding: 0 8px; margin-left: 2px; }
     .web .wide { display: none; }
     .web .phone { display: inline; }

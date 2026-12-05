@@ -4309,7 +4309,7 @@
         case 'edit-off':
           if (!web || !openedSpace || openedSpace.access === 'read only') { linkProblem('Editing can only be switched on metatrash.com, in a space you can change.'); return true; }
           setEditing(name === 'edit-on');
-          flash(button('.titlebar [role="switch"]'));
+          flash(button('.titlebar .mode'));
           return true;
         case 'theme/light': case 'theme/dark': case 'theme/system': case 'theme/paper':
           chooseTheme(name.slice(6) as ThemePref);
