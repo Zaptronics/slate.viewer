@@ -699,7 +699,9 @@ export const backend: Backend = {
         if (at.space !== space) throw new Error('A dashboard shows notices from its own space only.');
         return at.rel;
       });
-      if (space === 'public' || !(await siteSession()).signedIn) throw new Error('Sign in to see and acknowledge notices.');
+      // The public space (Metatrash 0.118.1) answers every notice and form as not done yet and records nothing;
+      // anywhere else, signed out there is nobody to keep them for.
+      if (space !== 'public' && !(await siteSession()).signedIn) throw new Error('Sign in to see and acknowledge notices.');
       return (await call<{ notices: NoticeStatus[] }>('GET', spaceUrl(space, 'notices', { paths: rels.join(',') }))).notices;
     },
     notice: async (file, blob) => {
