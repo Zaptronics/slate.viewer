@@ -2,9 +2,16 @@
 export interface SearchMatch { path: string; line: number; text: string; inPrivate?: boolean }
 
 /** `find` highlights a search term once the note is open, starting at `line` (one-based). */
-export type OpenOptions = { newWindow: boolean; find?: string; line?: number };
+/** `external`: Ctrl+click (0.67.0), the file goes to the computer's own app. */
+export type OpenOptions = { newWindow: boolean; find?: string; line?: number; external?: boolean };
 
 export const isNewWindowClick = (event: MouseEvent) => event.ctrlKey || event.metaKey || event.shiftKey || event.button === 1;
+
+/** In Files, Ctrl+click (Cmd+click on a Mac) opens a file in the computer's own app (0.67.0); Shift+click
+ *  and the middle button still open a new window or tab. */
+export const fileClickOptions = (event: MouseEvent) => (event.ctrlKey || event.metaKey) && event.button === 0
+  ? { newWindow: false, external: true }
+  : { newWindow: event.shiftKey || event.button === 1 };
 
 
 const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);

@@ -33,6 +33,7 @@
   import ConflictsMenu, { type ConflictEntry } from './lib/ConflictsMenu.svelte';
   import FindBar from './lib/FindBar.svelte';
   import CsvGrid from './lib/CsvGrid.svelte';
+  import PdfView from './lib/PdfView.svelte';
   import OpenSpace from './lib/OpenSpace.svelte';
   import UpdateDialog, { type UpdateCheck } from './lib/UpdateDialog.svelte';
   import FolderProperties from './lib/FolderProperties.svelte';
@@ -274,6 +275,7 @@
   async function loadHere(target: string, { pushHistory = true, quiet = false } = {}) {
     if (!editor) return;
     picture = null;
+    pdf = null;
     try {
       const doc = await backend.files.read(target);
       rememberPlace();
@@ -630,6 +632,7 @@
     listFailures = 0;
     clearTimeout(listRetry);
     picture = null;
+    pdf = null;
     rememberPlace();
     root = null;
     folderFiles = [];
@@ -770,27 +773,60 @@
     }
   }
 
-  /** Opens a file from the sidebar or Go to File; `find` highlights a search term once loaded. */
-  async function openFromFolder(relative: string, { newWindow = false, find, line }: { newWindow?: boolean; find?: string; line?: number } = {}, base: string | null = root) {
+  /** Opens a file from the sidebar or Go to File; `find` highlights a search term once loaded.
+   *  `external` (Ctrl+click, 0.67.0) hands it to the computer's own app instead. */
+  async function openFromFolder(relative: string, { newWindow = false, find, line, external = false }: { newWindow?: boolean; find?: string; line?: number; external?: boolean } = {}, base: string | null = root) {
     if (!base) return;
     const target = joinPath(base, relative);
     // On the website a picture shows here (0.41.1); before, it opened as an empty note. Other
-    // files the space keeps outside Git (a PDF, a zip) open in a new tab, where they download.
+    // files the space keeps outside Git (a zip) open in a new tab, where they download. A PDF
+    // shows here too, read only (0.67.0), in the desktop app as well.
     // (The open space's only: a Private space file beside it opens as a file, 0.55.0.)
     const virtual = web && base === root ? virtualFiles[relative] : undefined;
-    if (virtual && !MARKDOWN_EXTENSIONS.includes(extname(target).toLowerCase())) {
+    if (external) { await openExternally(target, virtual).catch(showError); return; }
+    const markdown = MARKDOWN_EXTENSIONS.includes(extname(target).toLowerCase());
+    if (virtual && !markdown) {
       if (!newWindow && SHOWN_PICTURES.has(virtual.type)) showPicture(relative, virtual);
+      else if (!newWindow && isPdf(target, virtual.type)) showPdf(target, virtual.size);
       else await backend.opener.path(target).catch(showError);
       return;
     }
-    // A hidden file that isn't text (an image, a PDF) opens in its own app, as a link to it does.
-    if (!MARKDOWN_EXTENSIONS.includes(extname(target).toLowerCase()) && !(await backend.files.read(target).then(() => true, () => false))) {
+    // A hidden file that isn't text (an image, a zip) opens in its own app, as a link to it does.
+    if (!markdown && !(await backend.files.read(target).then(() => true, () => false))) {
+      if (!newWindow && isPdf(target)) { showPdf(target, null); return; }
       await backend.opener.path(target).catch(() => backend.opener.reveal(target).catch(showError));
       return;
     }
     if (newWindow) { await openWindow(target); return; }
     if (target !== path) await openDocument(target);
     if (find && target === path) await findBar?.open(find, line ? line - 1 : undefined);
+  }
+
+  /** Ctrl+click (0.67.0): the desktop app hands the file to the computer's own app for its type; the
+   *  website, which can't start an app, downloads it, so the browser offers to open it with one. */
+  async function openExternally(target: string, virtual?: VirtualFile) {
+    if (!web) { await backend.opener.path(target); return; }
+    if (virtual || !(await backend.files.read(target).then(() => true, () => false))) { await backend.opener.path(target); return; }
+    const doc = await backend.files.read(target);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([doc.text], { type: 'application/octet-stream' }));
+    link.download = basename(target);
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  }
+
+  // ---- PDFs (0.67.0) ----------------------------------------------------------------
+
+  const isPdf = (target: string, type?: string) => type === 'application/pdf' || extname(target) === 'pdf';
+
+  /** The PDF shown read only over the document, or null. */
+  let pdf = $state<{ target: string; url: string; size: number | null } | null>(null);
+
+  function showPdf(target: string, size: number | null) {
+    picture = null;
+    pdf = { target, url: backend.files.url(target), size };
   }
 
   // ---- Pictures (website) ----------------------------------------------------------
@@ -808,6 +844,7 @@
     const dot = relative.lastIndexOf('.');
     const stem = dot > relative.lastIndexOf('/') ? relative.slice(0, dot) : relative;
     const preview = [`${stem}.preview.jpg`, `${stem}.preview.png`].find(p => p !== relative && sidebarFiles.includes(p)) ?? null;
+    pdf = null;
     picture = { relative, url: backend.files.url(joinPath(root, relative)), type: v.type, size: v.size, preview };
     pictureCopied = false;
     void tick().then(() => pictureView?.focus());
@@ -5139,6 +5176,11 @@
           <img src={picture.url} alt={basename(picture.relative)} />
         </div>
       </div>
+    {/if}
+    {#if pdf}
+      <PdfView url={pdf.url} name={basename(pdf.target)} size={pdf.size} externalLabel={web ? 'Download' : 'Open in Your App'}
+        onExternal={() => { if (pdf) void openExternally(pdf.target, web && root && pdf.target.startsWith(root + '/') ? virtualFiles[pdf.target.slice(root.length + 1)] : undefined).catch(showError); }}
+        onClose={() => (pdf = null)} />
     {/if}
     <FindBar bind:this={findBar} getHost={() => host} getEditor={() => editor} inEditor={() => !!editor && (editor.getWorkspaceMode() !== 'preview' || editor.isPlainText())} />
   </div>

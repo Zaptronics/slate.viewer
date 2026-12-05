@@ -18,7 +18,7 @@
   import ContextMenu from './ContextMenu.svelte';
   import type { MenuEntry } from './menu';
   import type { RecentEntry } from './recent';
-  import { displayName, isHiddenFile, isNewWindowClick, type OpenOptions } from './types';
+  import { displayName, fileClickOptions, isHiddenFile, type OpenOptions } from './types';
   import { chipLabel, chipTitle, failedLabel, failedWhere, initials, isRunning, summary, tone, type ActivityItem } from './activity';
 
   interface Props {
@@ -289,7 +289,7 @@
     const lines = [node.path];
     if (about) lines.push(about);
     if (v) {
-      const opens = capabilities.kind === 'web' ? (v.type.startsWith('image/') ? 'Click to see it.' : 'It opens in a new tab.') : 'It opens in its own app.';
+      const opens = capabilities.kind === 'web' ? (v.type.startsWith('image/') || v.type === 'application/pdf' ? 'Click to see it; Ctrl+click downloads it.' : 'It opens in a new tab.') : 'It opens in its own app.';
       lines.push(`Virtual file (${v.type}, ${sizeLabel(v.size)}): the space keeps it outside Git. ${opens}`);
       if (v.source) lines.push(`From ${v.source}${v.refresh ? `, fetched again every ${v.refresh}` : ''}; changes made here are put back.`);
     }
@@ -636,6 +636,7 @@
       separate();
       items.push({ text: '&Open', action: () => onOpen(node.path, { newWindow: false }) });
       items.push({ text: capabilities.windows ? 'Open in New &Window' : 'Open in New &Tab', action: () => onOpen(node.path, { newWindow: true }) });
+      items.push({ text: capabilities.kind === 'web' ? 'Down&load (Ctrl+Click)' : 'Open in Your &App (Ctrl+Click)', action: () => onOpen(node.path, { newWindow: false, external: true }) });
       const v = virtualFiles[node.path];
       // Every virtual file has it (0.57.0): one Docling can't read says so when clicked.
       if (v && onConvert && editable) items.push({ text: 'Convert to &Markdown', action: () => onConvert(node.path) });
@@ -876,7 +877,7 @@
                   class:to-read={todoSet.has(node.path)}
                   title={todoSet.has(node.path) ? `${fileTitle(node)}\n${fileTodo(node.path)}` : fileTitle(node)}
                   draggable={(canChange(node) && !!onMove) || !!onDropAcross}
-                  onclick={event => onOpen(node.path, { newWindow: isNewWindowClick(event) })}
+                  onclick={event => onOpen(node.path, fileClickOptions(event))}
                   onauxclick={event => { if (event.button === 1) onOpen(node.path, { newWindow: true }); }}
                   oncontextmenu={event => showMenu(event, node)}
                   onkeydown={event => onRowKeydown(event, node)}
