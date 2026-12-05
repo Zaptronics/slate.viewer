@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isRunning, uploadItem, conversionFailure, doclingName, DOCLING_TYPES, type ActivityItem, type ConvertStatus, type UploadRow } from './lib/activity';
+  import { isRunning, uploadItem, conversionFailure, doclingName, DOCLING_TYPES, PICTURE_TYPES, type ActivityItem, type ConvertStatus, type UploadRow } from './lib/activity';
   import { onMount, tick, untrack } from 'svelte';
   import { backend, capabilities, type FolderListing, type LoadedDocument } from './lib/backend';
   import { rememberPlacesWhile, showAddress, siteLink, siteTitle } from './lib/site';
@@ -3578,6 +3578,9 @@
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'Word file',
     'text/html': 'web page',
     'application/xhtml+xml': 'web page',
+    'image/jpeg': 'picture',
+    'image/png': 'picture',
+    'image/tiff': 'picture',
   };
 
   /**
@@ -3591,7 +3594,10 @@
    * converting until it's done; a failure says why in a pop-up and writes nothing. When the copy in
    * assets/ is there already (the same file dropped again), the question names both files and
    * Replace takes the old copy away first, so the move no longer fails with "Destination exists".
-   * A file that can't be converted (a picture, a zip) says so.
+   * A file that can't be converted (a zip) says so.
+   *
+   * 0.64.0: a picture (JPEG, PNG, TIFF) is converted the same way when asked: its text goes in
+   * `<name>.md` and the picture moves into `assets/`. Pictures are never converted on upload.
    */
   async function convertToMarkdown(relative: string) {
     if (!root) return;
@@ -3599,10 +3605,15 @@
     const v = virtualFiles[relative];
     if (!v) return;
     const name = basename(relative);
-    const docling = DOCLING_TYPES.has(v.type);
+    const picture = PICTURE_TYPES.has(v.type);
+    const docling = DOCLING_TYPES.has(v.type) || picture;
     const fresh = docling && !!backend.sync.convertAgain && !!backend.sync.convertStatus;
     if (!docling && !canConvert(v)) {
-      await message(`${name} can't be converted to Markdown. Convert to Markdown reads PDF, Word, PowerPoint and Excel files, and web pages.`, { title: 'Slate Viewer', kind: 'info' });
+      await message(`${name} can't be converted to Markdown. Convert to Markdown reads PDF, Word, PowerPoint and Excel files, pictures, and web pages.`, { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    if (picture && !fresh && !v.text) {
+      await message(`${name} is a picture. Pictures are converted to Markdown on the website: open this space there and use Convert to Markdown.`, { title: 'Slate Viewer', kind: 'info' });
       return;
     }
     if (!fresh && !v.text) {

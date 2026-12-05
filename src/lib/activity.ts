@@ -180,6 +180,12 @@ export const DOCLING_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 ]);
 
+/**
+ * Pictures (Metatrash 0.114.0): never converted on upload, but Convert to Markdown asks for a fresh
+ * conversion of them where the server's converter reads pictures, then pairs them like a PDF.
+ */
+export const PICTURE_TYPES = new Set(['image/jpeg', 'image/png', 'image/tiff']);
+
 /** Whether a dropped file's name is one Docling converts, before the space has said its type. */
 export const doclingName = (name: string) => /\.(pdf|docx|pptx|xlsx)$/i.test(name);
 
