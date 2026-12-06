@@ -1249,14 +1249,16 @@
     const updateLinks = await askUpdateLinks(from, relative, isFolder);
     if (updateLinks === null) return null;
     const released = await releaseDocument(from);
+    // The new name shows while the server moves it (0.68.1), and goes back if the move fails.
+    showMoved(relative, target);
     try {
       await backend.files.rename(from, to, updateLinks);
     } catch (error) {
+      showMoved(target, relative);
       if (released && path) watch(path);
       await showError(error);
       return null;
     }
-    showMoved(relative, target);
     const moved = (file: string) => (within(file, from) ? to + file.slice(from.length) : file);
     history = history.map(moved);
     forward = forward.map(moved);

@@ -12,8 +12,8 @@ Viewer 0.68.0. Ships in the Company release after 0.96.108 with Core 0.119.2 and
   saves, Don't Save throws them away, Cancel puts autosave back on. The same for the X in the Unsaved files list
   ("Throw away the unsaved changes?"), also for a file that isn't open (`holdWorking`; Dave, testing 0.96.108).
 - `src/App.svelte`, rename and move (item 30): "Checking for links to ..." shows at once (after 0.2 s, with Cancel)
-  while the space is asked which files link there, and the Files list shows the new name as soon as the move is
-  done, before the listing behind it comes back.
+  while the space is asked which files link there, and the Files list shows the new name as soon as the question
+  is answered, while the server moves it (back to the old name if the move fails).
 - `src/lib/backend/web.ts` (item 31): files whose links a move rewrote are remembered, and their next move goes from
   the space as it is now (it was refused as stale). A move refused because the file changed says so in words, not
   "re-read it before retrying", and the next try works.
