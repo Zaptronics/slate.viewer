@@ -1836,7 +1836,7 @@
     if (leaving && keepsWorking() && (await flushWorking())) return true;
     // With autosave on, the server would commit the changes while the question is open (0.68.1):
     // hold them as a private draft until it is answered.
-    const held = autosave && keepsWorking() && (await sendWorking('draft'));
+    const resume = path ? await holdWorking(path) : null;
     const choice = await message(`Do you want to save the changes to ${name}?`, {
       title: 'Slate Viewer',
       kind: 'warning',
@@ -1845,7 +1845,7 @@
     if (choice === 'Save') return save();
     if (choice === "Don't Save" && keepsWorking() && path) await dropWorking(path);
     // Cancel: back to editing, and autosave carries on from where it was.
-    else if (held && choice !== "Don't Save" && dirty && keepsWorking()) void sendWorking();
+    else if (resume && choice !== "Don't Save") void resume();
     return choice === "Don't Save";
   }
 
@@ -2051,14 +2051,43 @@
     location.href = target.split('/').map(encodeURIComponent).join('/');
   }
 
+  /**
+   * Stops the server committing `target` while a question about it is open (0.68.1): its changes
+   * become a private draft for now. Returns how to put autosave back, or null when nothing was held.
+   */
+  async function holdWorking(target: string): Promise<(() => Promise<unknown>) | null> {
+    if (!workingApi) return null;
+    if (target === path && keepsWorking()) {
+      if (!autosave || !dirty || !(await sendWorking('draft'))) return null;
+      return async () => { if (dirty && keepsWorking()) await sendWorking(); };
+    }
+    const listed = workingFiles.find(f => f.path === target);
+    if (!listed || listed.mode !== 'autosave' || !listed.pending || listed.conflict || listed.unavailable) return null;
+    try {
+      const kept = await workingApi.get(target);
+      if (!kept || kept.text === undefined || kept.mode !== 'autosave') return null;
+      const text = kept.text;
+      await workingApi.put(target, text, 'draft', false);
+      return () => workingApi.put(target, text, 'autosave', false).catch(error => console.warn('Autosave not resumed:', error));
+    } catch {
+      return null;
+    }
+  }
+
   async function discardWorking(target: string) {
     const file = workingFiles.find(f => f.path === target);
-    const choice = await message(`Throw away the unsaved changes to ${basename(target)}?${file?.mode === 'draft' ? ' Only you have seen them.' : ''}`, {
+    const draft = file?.mode === 'draft';
+    // With autosave on, the server would save the changes while the question is open.
+    const resume = await holdWorking(target);
+    const choice = await message(`Throw away the unsaved changes to ${basename(target)}?${draft ? ' Only you have seen them.' : ''}`, {
       title: 'Slate Viewer',
       kind: 'warning',
       buttons: { ok: 'Discard Changes', cancel: 'Cancel' },
     });
-    if (choice !== 'Discard Changes') return;
+    if (choice !== 'Discard Changes') {
+      if (resume) await resume();
+      return;
+    }
     await dropWorking(target);
     if (target === path && editor) {
       // Back to the file as it is in the space.

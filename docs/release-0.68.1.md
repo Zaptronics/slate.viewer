@@ -9,7 +9,8 @@ Viewer 0.68.0. Ships in the Company release after 0.96.108 with Core 0.119.2 and
   checked, so the server's autosave commit is noticed without typing again.
 - `src/App.svelte`, the "save changes?" question (item 37): with autosave on, the open file's changes are held as a
   private draft while the question is up, so the server's 10-second timer can't save them in the meantime. Save
-  saves, Don't Save throws them away, Cancel puts autosave back on.
+  saves, Don't Save throws them away, Cancel puts autosave back on. The same for the X in the Unsaved files list
+  ("Throw away the unsaved changes?"), also for a file that isn't open (`holdWorking`; Dave, testing 0.96.108).
 - `src/App.svelte`, rename and move (item 30): "Checking for links to ..." shows at once (after 0.2 s, with Cancel)
   while the space is asked which files link there, and the Files list shows the new name as soon as the move is
   done, before the listing behind it comes back.
