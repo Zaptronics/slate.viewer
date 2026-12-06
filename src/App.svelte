@@ -1975,6 +1975,23 @@
     workingRefreshTimer = setTimeout(() => void refreshWorking(), 1500);
   }
 
+  /**
+   * The Unsaved files list looks again while an autosave is due (0.69.1): the server commits a file
+   * that isn't open on its own timer (10 s after the last change, 60 s at most), and nothing told
+   * the list, so it showed the file until it was opened again.
+   */
+  let workingDueTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    if (!workingOn) return;
+    const due = workingFiles.filter(f => f.mode === 'autosave' && f.pending && !f.conflict && !f.unavailable);
+    if (!due.length) return;
+    const soonest = Math.min(...due.map(f => Date.parse(f.updatedAt) || Date.now()));
+    // A little after the soonest is due; never more often than every 10 seconds.
+    const wait = Math.min(60_000, Math.max(10_000, soonest + 12_000 - Date.now()));
+    workingDueTimer = setTimeout(() => void refreshWorking(), wait);
+    return () => clearTimeout(workingDueTimer);
+  });
+
   /** The open document's changes go to the server: an editable file in a space, on the website. */
   function keepsWorking(): boolean {
     return workingOn && !!workingApi && !!path && !!openedSpace && spaceRelative(path) !== null && !lockReason && !missingOnDisk;
@@ -2163,6 +2180,8 @@
     });
     if (choice !== 'Discard Changes') {
       if (resume) await resume();
+      // Autosave is back on for it: the list shows that now, and drops it once it is saved.
+      scheduleWorkingRefresh();
       return;
     }
     await dropWorking(target);
@@ -5368,6 +5387,7 @@
   onAutosave={setAutosave}
   onOpenWorking={target => void once('nav', () => openWorking(target))}
   onDiscardWorking={target => void discardWorking(target)}
+  onWorkingMenu={() => void refreshWorking()}
   kept={keepsWorking() ? workingStatus : ''}
   newer={newer && draftMode() ? { by: newer.by, at: newer.at } : null}
 />

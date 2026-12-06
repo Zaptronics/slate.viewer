@@ -70,13 +70,15 @@
     kept?: '' | 'saving' | 'saved' | 'error';
     /** metatrash.com (0.69.0): a newer version saved under the open private draft, who and when. */
     newer?: { by: string; at: string } | null;
+    /** metatrash.com (0.69.1): the Unsaved files list was opened, so it can be brought up to date. */
+    onWorkingMenu?: () => void;
   }
 
   let {
     menu, title, detail, dirty, backTo, forwardTo, onBack, onForward, onFind, sync = null, onSync, syncOpen = false,
     editing = null, onEditing, changes = null, onChanges, theme = 'system', onTheme, onPrint, signedIn = true, account = '', space = null,
     onSubmissions, todo = 0, todoSpaces = [],
-    working = null, current = null, autosave = true, onAutosave, onOpenWorking, onDiscardWorking, kept = '', newer = null,
+    working = null, current = null, autosave = true, onAutosave, onOpenWorking, onDiscardWorking, onWorkingMenu, kept = '', newer = null,
   }: Props = $props();
 
   /** metatrash.com: the unsaved files menu (0.119.0). */
@@ -242,7 +244,7 @@
           aria-label="Unsaved files"
           aria-haspopup="menu"
           aria-expanded={workingOpen}
-          onclick={() => { picker = null; accountOpen = false; themeOpen = false; workingOpen = !workingOpen; }}
+          onclick={() => { picker = null; accountOpen = false; themeOpen = false; workingOpen = !workingOpen; if (workingOpen) onWorkingMenu?.(); }}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h4" /></svg>
           {#if working.length}<span class="count" class:warn={working.some(f => f.conflict)} aria-hidden="true">{working.length > 99 ? '99+' : working.length}</span>{/if}
