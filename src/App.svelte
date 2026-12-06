@@ -142,13 +142,20 @@
   // says whether that column is expanded or folded to a strip.
   let outlinePinned = $state(outlinePinnedPref());
   let pinnedOutlineWidth = $state(pinnedOutlineWidthPref());
+  // A document with one heading or none has nothing to navigate: Document Nav folds away on its
+  // own, pinned or not, and comes back on a document with headings (0.68.1). sections.outline
+  // stays the person's own choice; navAnyway is their asking for it on this document all the same.
+  const countHeadings = (list: SlateOutline['headings']): number => list.reduce((n, h) => n + 1 + countHeadings(h.children), 0);
+  const navUseful = $derived(countHeadings(outline?.headings ?? []) > 1);
+  let navAnyway = $state(false);
+  const navShown = $derived(navUseful || navAnyway);
   // On a phone-sized screen the website shows one section at a time, over the document, as a
   // drawer that closes when a file opens (like the site's Files drawer, 0.69.1).
   let narrow = $state(false);
   let drawer = $state<SectionId | null>(null);
   const openSections = $derived(narrow
     ? (drawer ? [drawer] : [])
-    : SECTION_IDS.filter(id => sections[id] && !(id === 'outline' && outlinePinned) && (id !== 'private' || !!privateSpace)));
+    : SECTION_IDS.filter(id => sections[id] && !(id === 'outline' && (outlinePinned || !navShown)) && (id !== 'private' || !!privateSpace)));
   const shownSections = $derived(narrow ? { ...Object.fromEntries(SECTION_IDS.map(id => [id, id === drawer])) } as typeof sections : sections);
   let theme = $state<ThemePref>(themePref());
   let showHidden = $state(showHiddenPref());
@@ -1179,19 +1186,38 @@
     return relocate(relative, isFolder, toFolder ? `${toFolder}/${name}` : name);
   }
 
+  /** While a rename or move looks for links to what it moves: what, and how to stop waiting. */
+  let linkCheck = $state<{ what: string; cancel: () => void } | null>(null);
+
+  /** The Files list shows a rename or move at once, before the listing behind it comes back (0.68.1). */
+  function showMoved(relative: string, target: string) {
+    const moved = (f: string) => (f === relative || f.startsWith(relative + '/') ? target + f.slice(relative.length) : f);
+    folderFiles = folderFiles.map(moved);
+    emptyFolders = emptyFolders.map(moved);
+  }
+
   /**
    * Before a rename or move on the website: when other pages link to it, asks whether to update their links
    * (small bugs item 17c, Metatrash 0.116.0). true = update (also when nothing else links there: the moved
    * file's own links are kept right), false = move only (or a server without the links index), null = cancelled.
    */
   async function askUpdateLinks(from: string, relative: string, isFolder: boolean): Promise<boolean | null> {
-    const linking = await backend.files.linkedFrom?.(from).catch(() => null);
+    const lookup = backend.files.linkedFrom?.(from).catch(() => null);
+    if (!lookup) return false;
+    const what = isFolder ? `files in ${relative}/` : relative;
+    // The first look in a big space can take a while: say so at once, with a way out (0.68.1).
+    let stop: (value: 'cancelled') => void = () => {};
+    const cancelled = new Promise<'cancelled'>(resolve => (stop = resolve));
+    const showing = setTimeout(() => (linkCheck = { what, cancel: () => stop('cancelled') }), 200);
+    const linking = await Promise.race([lookup, cancelled]);
+    clearTimeout(showing);
+    linkCheck = null;
+    if (linking === 'cancelled') return null;
     if (!linking) return false;
     // Nothing else links here: only the moved file's own links are kept right, without asking.
     if (!linking.length) return true;
     const shown = linking.slice(0, 5).join('\n');
     const more = linking.length > 5 ? `\nand ${linking.length - 5} more` : '';
-    const what = isFolder ? `files in ${relative}/` : relative;
     const choice = await message(
       `${linking.length === 1 ? '1 page links' : `${linking.length} pages link`} to ${what}:\n\n${shown}${more}\n\nUpdate those links so they keep working after the move? Links in the moved ${isFolder ? 'files' : 'file'} are updated too. Earlier versions stay in history.`,
       { title: 'Slate Viewer', kind: 'info', buttons: { yes: 'Update Links', no: 'Move Only', cancel: 'Cancel' } },
@@ -1230,6 +1256,7 @@
       await showError(error);
       return null;
     }
+    showMoved(relative, target);
     const moved = (file: string) => (within(file, from) ? to + file.slice(from.length) : file);
     history = history.map(moved);
     forward = forward.map(moved);
@@ -1476,11 +1503,11 @@
       return;
     }
     const target = joinPath(root, relative);
-    const notes = isFolder ? folderFiles.filter(f => f.toLowerCase().startsWith(relative.toLowerCase() + '/')).length : 0;
+    const count = isFolder ? folderFiles.filter(f => f.toLowerCase().startsWith(relative.toLowerCase() + '/')).length : 0;
     const openInside = path !== null && within(path, target);
     const lines = [
       isFolder
-        ? `Delete the folder ${basename(relative)} and everything in it${notes ? ` (${notes} note${notes === 1 ? '' : 's'})` : ''}?`
+        ? `Delete the folder ${basename(relative)} and everything in it${count ? ` (${count} file${count === 1 ? '' : 's'})` : ''}?`
         : `Delete ${basename(relative)}?`,
       // The website has no Recycle Bin (0.53.0): a delete there is a change to the space, and only
       // the space's history keeps the earlier versions.
@@ -1584,6 +1611,8 @@
 
   function toggleSection(id: SectionId) {
     if (narrow) drawer = drawer === id ? null : id;
+    // On but folded away (a document without headings): show it, rather than turn it off.
+    else if (id === 'outline' && sections.outline && !navShown) navAnyway = true;
     else setSection(id, !sections[id]);
     // Opening Search (its button or the View menu) puts the cursor in its box (0.65.0).
     if (id === 'search' && (narrow ? drawer === id : sections[id])) void tick().then(() => searchSection?.focus());
@@ -1593,6 +1622,7 @@
   $effect(() => {
     void path;
     if (untrack(() => narrow)) drawer = null;
+    navAnyway = false;
   });
 
   $effect(() => {
@@ -1804,6 +1834,9 @@
   async function confirmDiscard(leaving = false): Promise<boolean> {
     if (!dirty) return true;
     if (leaving && keepsWorking() && (await flushWorking())) return true;
+    // With autosave on, the server would commit the changes while the question is open (0.68.1):
+    // hold them as a private draft until it is answered.
+    const held = autosave && keepsWorking() && (await sendWorking('draft'));
     const choice = await message(`Do you want to save the changes to ${name}?`, {
       title: 'Slate Viewer',
       kind: 'warning',
@@ -1811,6 +1844,8 @@
     });
     if (choice === 'Save') return save();
     if (choice === "Don't Save" && keepsWorking() && path) await dropWorking(path);
+    // Cancel: back to editing, and autosave carries on from where it was.
+    else if (held && choice !== "Don't Save" && dirty && keepsWorking()) void sendWorking();
     return choice === "Don't Save";
   }
 
@@ -1880,14 +1915,17 @@
     }, Math.max(0, Math.min(1000, workingSince + 5000 - now)));
   }
 
-  /** Sends the document's text now (after any send under way). True when the server has it. */
-  function sendWorking(): Promise<boolean> {
+  /**
+   * Sends the document's text now (after any send under way). True when the server has it.
+   * `hold`: keep it as a private draft for now, so the server's autosave timer stops (0.68.1).
+   */
+  function sendWorking(hold?: 'draft'): Promise<boolean> {
     clearTimeout(workingTimer);
     workingTimer = undefined;
     if (!workingApi || !editor || !path || !keepsWorking()) return Promise.resolve(false);
     const target = path;
     const text = toFileText(editor.getMarkdown(), format);
-    const mode = autosave ? 'autosave' : 'draft';
+    const mode = hold ?? (autosave ? 'autosave' : 'draft');
     workingStatus = 'saving';
     workingQueue = workingQueue.then(async () => {
       try {
@@ -2036,6 +2074,17 @@
     // The tab is closing or going away: send what is waiting (a small text goes with keepalive).
     window.addEventListener('pagehide', () => {
       if (workingTimer) void sendWorking();
+    });
+    // A hidden tab's timers are slowed down or held back, so the change typed just before
+    // switching away reached the server late, and the server's commit wasn't noticed until the
+    // next change (0.68.1). Send it as the tab hides; on coming back, see what the server did.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        if (workingTimer) void sendWorking();
+      } else if (workingOn) {
+        void refreshWorking();
+        if (path && editor) onDiskChange();
+      }
     });
   }
 
@@ -5338,7 +5387,7 @@
     {/if}
   {/if}
   {#if outlinePinned && !narrow}
-    {#if sections.outline}
+    {#if sections.outline && navShown}
       <div class="pinned-nav" style:width="{pinnedOutlineWidth}px">
         <OutlineSection
           {outline}
@@ -5346,13 +5395,13 @@
           onReveal={revealHeading}
           pinned
           onTogglePin={toggleOutlinePinned}
-          onCollapse={() => setSection('outline', false)}
+          onCollapse={() => { if (navUseful) setSection('outline', false); else navAnyway = false; }}
         />
       </div>
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="resizer" onpointerdown={startPinnedResize}></div>
     {:else}
-      <button class="nav-strip" title="Show Document Nav (Ctrl+Shift+O)" aria-label="Show Document Nav" onclick={() => setSection('outline', true)}>
+      <button class="nav-strip" title="Show Document Nav (Ctrl+Shift+O)" aria-label="Show Document Nav" onclick={() => { navAnyway = true; setSection('outline', true); }}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 7l5 5-5 5" /></svg>
         <span>Document Nav</span>
       </button>
@@ -5452,6 +5501,14 @@
 </div>
 </div>
 
+{#if linkCheck}
+  <div class="web-dialog-backdrop">
+    <div class="web-dialog info" role="dialog" aria-modal="true" aria-live="polite">
+      <p>Checking for links to {linkCheck.what}…</p>
+      <div class="buttons"><button onclick={() => linkCheck?.cancel()}>Cancel</button></div>
+    </div>
+  </div>
+{/if}
 {#if spaceDialog}
   <OpenSpace onOpened={(folder, ref) => void onSpaceOpened(folder, ref)} onClose={() => (spaceDialog = false)} />
 {/if}

@@ -90,6 +90,8 @@ const spaceUrl = (space: string, resource: string, query: Record<string, string 
 // fails only when that file changed on the server meanwhile.
 const fileStates = new Map<string, string>();
 const fileIds = new Map<string, string>();
+/** Files whose links a move rewrote since they were read (0.68.1): their next move starts from the space as it is. */
+const relinked = new Set<string>();
 
 interface ReadResult { state: string; file: { id: string; path: string; text: string } }
 interface ListedVirtual { sha256: string; size: number; type: string; textSha256?: string; source?: string; refresh?: string }
@@ -111,6 +113,7 @@ async function readFile(path: string): Promise<ReadResult> {
   const out = await call<ReadResult>('GET', spaceUrl(space, 'file', { path: rel }));
   fileStates.set(path, out.state);
   fileIds.set(path, out.file.id);
+  relinked.delete(path);
   return out;
 }
 
@@ -553,17 +556,32 @@ export const backend: Backend = {
     // A folder moves as a whole (0.54.0, Metatrash 0.108.0): the same move, with its path.
     rename: async (from, to, updateLinks) => {
       const a = locate(from), b = locate(to);
-      let out: Mutation & { folder?: { path: string } };
+      let out: Mutation & { folder?: { path: string }; links?: { updated?: string[] } };
       try {
-        const body = { from: a.rel, to: b.rel, ifInState: await stateFor(from), strict: false, ...(updateLinks ? { updateLinks: true } : {}) };
-        out = await call<Mutation & { folder?: { path: string } }>('POST', spaceUrl(a.space, 'move'), body);
+        const state = relinked.has(from) ? (await call<ListResult>('GET', spaceUrl(a.space, 'files', { limit: 1 }))).state : await stateFor(from);
+        const body = { from: a.rel, to: b.rel, ifInState: state, strict: false, ...(updateLinks ? { updateLinks: true } : {}) };
+        out = await call<Mutation & { folder?: { path: string }; links?: { updated?: string[] } }>('POST', spaceUrl(a.space, 'move'), body);
       } catch (error) {
         if (error instanceof SiteError && error.status === 404 && await folderAt(from)) throw new Error('This server can\'t rename or move folders yet. Move the files in it instead.');
+        if (error instanceof SiteError && error.code === 'state_mismatch') {
+          // Changed in the space since this page read it (0.68.1): the server's "re-read it" means
+          // nothing to a person, so say what happened; the next try goes from the space as it is.
+          fileStates.delete(from);
+          relinked.delete(from);
+          const name = from.slice(from.lastIndexOf('/') + 1);
+          throw new Error(`${name} changed in the space while this page had it open, so it was not moved. Try again to move it as it is now.`);
+        }
         throw error;
       }
       fileStates.delete(from);
       for (const known of [...fileStates.keys()]) if (known.startsWith(from + '/')) fileStates.delete(known);
       if (!out.folder) fileStates.set(to, out.newState);
+      // The files whose links the move rewrote changed in it too, after the state they were read
+      // at, so moving one next was refused as stale (0.68.1). A move keeps their text, so the next
+      // move of one goes from the space as it is now; a save still asks, as their text changed.
+      relinked.delete(from);
+      const prefix = from.slice(0, from.length - a.rel.length);
+      for (const rel of out.links?.updated ?? []) if (prefix + rel !== to) relinked.add(prefix + rel);
     },
     // The links index (Metatrash 0.116.0): an older server answers 404, and the move just goes ahead.
     linkedFrom: async path => {
