@@ -21,6 +21,9 @@ Viewer 0.68.0. Ships in the Company release after 0.96.108 with Core 0.119.2 and
 - `src/App.svelte`, Document Nav (item 38): on a document with one heading or none it folds away by itself, pinned or
   in the sidebar, and comes back on a document with headings. The person's own open/closed choice is kept apart;
   the strip (or the sidebar button) shows it anyway on that document.
+- `src/lib/HistoryPanel.svelte`, `web.ts` (Dave, 2026-12-06): a file with no earlier versions (after a reset or a
+  wiped history) says so instead of an error; with Core 0.120.0 the server answers an empty history for it, and a
+  file ID gone since the page read it (a reset) is read again once.
 - `public/slate/`: Slate 0.31.1 (`slate.css`, `slate.js`).
 - Item 22 (search box focus) was already done in 0.65.0.
 

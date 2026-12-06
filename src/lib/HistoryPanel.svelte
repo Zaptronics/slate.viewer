@@ -71,6 +71,9 @@
         </span>
       </div>
     {/if}
+    {#if !loading && !entries.length}
+      <p class="note">No earlier versions of this file are kept yet. Each save from now on shows here.</p>
+    {/if}
     <ul>
       {#each entries as entry, i (entry.revision + i)}
         {@const unavailable = entry.operation === 'delete' || !entry.file}

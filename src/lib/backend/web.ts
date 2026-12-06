@@ -730,8 +730,17 @@ export const backend: Backend = {
     cancelLogin: async () => {},
     history: async (file, limit, offset): Promise<HistoryPage> => {
       const { space, root } = locate(file);
-      const id = fileIds.get(file) ?? (await readFile(file)).file.id;
-      const out = await call<{ space: string; entries: HistoryEntry[]; nextCursor: string | null }>('GET', spaceUrl(space, 'history', { id, limit, offset }));
+      type Page = { space: string; entries: HistoryEntry[]; nextCursor: string | null };
+      let id = fileIds.get(file) ?? (await readFile(file)).file.id;
+      let out: Page;
+      try {
+        out = await call<Page>('GET', spaceUrl(space, 'history', { id, limit, offset }));
+      } catch (error) {
+        // The file's ID this page knew can be gone (the space was reset since): read it again once (0.68.1).
+        if (!(error instanceof SiteError && error.status === 404) || offset) throw error;
+        id = (await readFile(file)).file.id;
+        out = await call<Page>('GET', spaceUrl(space, 'history', { id, limit, offset }));
+      }
       const entries = out.entries.map(e => ({ ...e, file: `${root}/${e.path}` }));
       return { space: out.space, folder: root, id, entries, nextOffset: out.nextCursor ? offset + entries.length : null };
     },
