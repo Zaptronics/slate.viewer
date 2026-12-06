@@ -59,6 +59,8 @@
   import { SETTINGS_FILE, effectiveSettings, folderChain, frozenKeys, pageFooter, parseObject, printImage, publishText, toSavedVersion } from './lib/folderSettings';
   import { renderFooter } from './lib/footer';
   import { fadeTheme } from './lib/themeFade';
+  import { merge3 } from './lib/merge';
+  import { describeAuthor } from './lib/history';
 
   /** The open folder is a Metatrash space that mtsync keeps in sync. */
   interface OpenedSpace { space: string; server: string; access: string; folder: string; state: string }
@@ -270,6 +272,7 @@
     // Read from the space: the next kept change starts the server's row again from this text.
     workingFresh = true;
     workingStatus = '';
+    newer = null;
     // A file that isn't Markdown (.txt, .csv, C…) shows as plain text, as in Source (0.44.1),
     // coloured by the language its name's extension names, in the editor even in Preview (0.46.0).
     void editor?.setPlainText(!isMarkdownName(doc.path), { fileName: doc.path });
@@ -339,7 +342,12 @@
     if (inSpace !== null && !(await spaceAllowsSave(target, inSpace, text))) return false;
     // Spaces store UTF-8 without a byte order mark.
     const hasBom = inSpace !== null ? false : format.hasBom;
-    if (target === path && !(await diskUnchangedOrConfirmed())) return false;
+    if (target === path) {
+      const go = await diskUnchangedOrConfirmed();
+      // A draft merged with a newer version: save the merged text instead.
+      if (go === 'again') return writeTo(target);
+      if (!go) return false;
+    }
     // Saving the same text gives mtsync nothing to upload, so there's no pass to wait for.
     const sameAsDisk = target === path && diskText === text;
     // Kept changes on their way to the server land first, so none arrives after this save.
@@ -365,6 +373,7 @@
     diskText = text;
     baseline = markdown;
     dirty = false;
+    newer = null;
     missingOnDisk = false;
     historyStamp += 1;
     recentFileList.remember(target);
@@ -377,7 +386,7 @@
    * At save time, makes sure nobody else changed the file since it was loaded (Metatrash, an agent,
    * another program). Resolves true to go ahead and overwrite.
    */
-  async function diskUnchangedOrConfirmed(): Promise<boolean> {
+  async function diskUnchangedOrConfirmed(): Promise<boolean | 'again'> {
     if (!path || diskText === null) return true;
     let current: LoadedDocument;
     try {
@@ -386,6 +395,7 @@
       return true; // deleted: saving recreates it, so the user's edit wins
     }
     if (current.text === diskText) return true;
+    if (draftMode()) return askNewer(current);
     const where = openedSpace && spaceRelative(path) !== null ? 'in Metatrash' : 'on disk';
     const choice = await message(`${name} changed ${where} while you were editing.\n\nCompare the two versions, or keep yours and replace theirs?`, {
       title: 'Slate Viewer',
@@ -1878,6 +1888,71 @@
   const sentTexts: string[] = [];
   /** '' nothing sent yet, 'saving', 'saved' (the server has every change), 'error'. */
   let workingStatus = $state<'' | 'saving' | 'saved' | 'error'>('');
+  /**
+   * Autosave off, so the changes are a private draft (0.69.0, autosave step 2): a newer version
+   * someone else saved meanwhile. It doesn't touch the draft; the title bar marks it, and Save
+   * asks whether to review it, merge it or save over it.
+   */
+  let newer = $state<{ text: string; by: string; at: string } | null>(null);
+
+  function draftMode(): boolean {
+    return web && !autosave && keepsWorking();
+  }
+
+  /** Marks a newer version under the draft, with who saved it and when for the tooltip. */
+  async function noteNewer(doc: LoadedDocument) {
+    const at = path;
+    newer = { text: doc.text, by: '', at: '' };
+    try {
+      const last = (await backend.sync.history(doc.path, 1, 0)).entries[0];
+      if (last && path === at && newer?.text === doc.text) newer = { text: doc.text, by: describeAuthor(last.by) ?? '', at: last.timestamp };
+    } catch {
+      // Who and when only go in the tooltip.
+    }
+  }
+
+  /** Saving a draft over a newer version (0.69.0): review it, merge with it, or save over it. */
+  async function askNewer(current: LoadedDocument): Promise<boolean | 'again'> {
+    if (!editor || diskText === null) return false;
+    const known = newer?.text === current.text ? newer : null;
+    newer = { text: current.text, by: known?.by ?? '', at: known?.at ?? '' };
+    const who = newer.by ? ` by ${newer.by}` : '';
+    const choice = await message(`${name} was changed${who} in Metatrash since you started this draft.\n\nReview the two versions side by side, merge their changes with yours and save, or save yours over theirs (theirs stays in History)?`, {
+      title: 'Slate Viewer',
+      kind: 'warning',
+      buttons: { yes: 'Review Changes', no: 'Merge and Save', other: 'Save Over It', cancel: 'Cancel' },
+    });
+    if (choice === 'Save Over It') {
+      diskText = current.text;
+      newer = null;
+      return true;
+    }
+    if (choice === 'Review Changes') {
+      newer = null;
+      await compareWithDisk(current);
+      return false;
+    }
+    if (choice !== 'Merge and Save') return false;
+    const merged = merge3(diskText, toFileText(editor.getMarkdown(), format), current.text);
+    if (!merged) {
+      await message(`${name} is too long to merge here, so Compare shows the two versions side by side instead.`, { title: 'Slate Viewer', kind: 'info' });
+      newer = null;
+      await compareWithDisk(current);
+      return false;
+    }
+    await editor.setMarkdown(merged.text);
+    dirty = true;
+    newer = null;
+    if (merged.clashes) {
+      const places = merged.clashes === 1 ? `One place (line ${merged.clashLines[0]}) was` : `${merged.clashes} places (lines ${merged.clashLines.join(', ')}) were`;
+      await message(`${places} changed on both sides. Everything else is merged, and your lines are kept there.\n\nCompare now shows their version beside yours: choose for those lines, then save.`, { title: 'Slate Viewer', kind: 'info' });
+      await compareWithDisk(current);
+      return false;
+    }
+    // Merged cleanly: save it, now on top of their version.
+    diskText = current.text;
+    return 'again';
+  }
   let workingRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function refreshWorking() {
@@ -2171,6 +2246,7 @@
       diskText = doc.text;
       baseline = current;
       dirty = false;
+      newer = null;
       if (workingOn) scheduleWorkingRefresh();
       return;
     }
@@ -2184,7 +2260,15 @@
     // The text this window last read or saved (0.47.2): nobody else changed the file. The site
     // reports this window's own save a moment later, and with more typed since, that looked like
     // someone else's change and asked about a conflict.
-    if (doc.text === diskText) return;
+    if (doc.text === diskText) {
+      newer = null;
+      return;
+    }
+    if (dirty && draftMode()) {
+      // A private draft (autosave off, 0.69.0): their version waits until Save asks.
+      if (newer?.text !== doc.text) void noteNewer(doc);
+      return;
+    }
 
     if (dirty) {
       diskPromptOpen = true;
@@ -5285,6 +5369,7 @@
   onOpenWorking={target => void once('nav', () => openWorking(target))}
   onDiscardWorking={target => void discardWorking(target)}
   kept={keepsWorking() ? workingStatus : ''}
+  newer={newer && draftMode() ? { by: newer.by, at: newer.at } : null}
 />
 <div class="layout" class:narrow>
   <ActivityBar sections={shownSections} expanded={activityLabels && !narrow} onToggle={toggleSection} onToggleExpanded={toggleActivityLabels}

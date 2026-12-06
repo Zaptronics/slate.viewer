@@ -1,7 +1,7 @@
 {
   "name": "slate-viewer",
   "private": true,
-  "version": "0.68.2",
+  "version": "0.69.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,6 +15,7 @@
     "test:csv": "node --experimental-strip-types --test tests/csv.test.mjs",
     "test:dropped": "node --experimental-strip-types --test tests/dropped.test.mjs",
     "test:spaces": "node --experimental-strip-types --test tests/spaces.test.mjs",
+    "test:merge": "node --experimental-strip-types --test tests/merge.test.mjs",
     "tauri": "tauri",
     "release": "tauri build"
   },

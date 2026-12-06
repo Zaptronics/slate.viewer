@@ -68,13 +68,15 @@
     onDiscardWorking?: (path: string) => void;
     /** How the open document's changes stand on the server, for the dot's tooltip. */
     kept?: '' | 'saving' | 'saved' | 'error';
+    /** metatrash.com (0.69.0): a newer version saved under the open private draft, who and when. */
+    newer?: { by: string; at: string } | null;
   }
 
   let {
     menu, title, detail, dirty, backTo, forwardTo, onBack, onForward, onFind, sync = null, onSync, syncOpen = false,
     editing = null, onEditing, changes = null, onChanges, theme = 'system', onTheme, onPrint, signedIn = true, account = '', space = null,
     onSubmissions, todo = 0, todoSpaces = [],
-    working = null, current = null, autosave = true, onAutosave, onOpenWorking, onDiscardWorking, kept = '',
+    working = null, current = null, autosave = true, onAutosave, onOpenWorking, onDiscardWorking, kept = '', newer = null,
   }: Props = $props();
 
   /** metatrash.com: the unsaved files menu (0.119.0). */
@@ -102,6 +104,10 @@
     : kept === 'saving' ? 'Unsaved changes: keeping them on the server…'
     : kept === 'error' ? 'Unsaved changes: they could not be kept on the server just now. Save them (Ctrl+S).'
     : 'Unsaved changes');
+
+  const newerTitle = $derived(newer
+    ? `A newer version was saved${newer.by ? ` by ${newer.by}` : ''}${newer.at ? `, ${workingAge(newer.at)}` : ''}. Your draft is unchanged: Save asks whether to review it, merge it or save over it.`
+    : '');
 
   /** metatrash.com: the space picker's anchor while it is open. */
   let picker = $state<DOMRect | null>(null);
@@ -188,6 +194,7 @@
   <div class="title" data-tauri-drag-region>
     <span class="name" data-tauri-drag-region>{title}</span>
     {#if dirty}<span class="dirty" class:kept={kept === 'saved'} class:failed={kept === 'error'} title={dirtyTitle} data-tauri-drag-region>●</span>{/if}
+    {#if newer}<span class="newer" title={newerTitle}>newer version</span>{/if}
     {#if detail}<span class="detail" data-tauri-drag-region>{detail}</span>{/if}
   </div>
 
@@ -262,7 +269,7 @@
                       </span>
                       <span class="dropdown-what">
                         <span class="working-name">{where.name}</span>
-                        <span class="dropdown-sub">{where.space}{where.folder ? ` / ${where.folder}` : ''} · {file.conflict ? 'needs you' : file.mode === 'draft' ? 'draft' : 'saving soon'} · {workingAge(file.updatedAt)}</span>
+                        <span class="dropdown-sub">{where.space}{where.folder ? ` / ${where.folder}` : ''} · {file.conflict ? 'needs you' : file.mode === 'draft' ? (newer && file.path === current ? 'draft · newer version saved' : 'draft') : 'saving soon'} · {workingAge(file.updatedAt)}</span>
                       </span>
                     </button>
                     <button class="working-discard" title="Discard these changes" aria-label={`Discard the changes to ${where.name}`} onclick={() => { workingOpen = false; onDiscardWorking?.(file.path); }}>
@@ -484,6 +491,7 @@
   .theme-menu { position: absolute; right: 0; top: 38px; z-index: 4000; width: 250px; }
   .dirty.kept { opacity: .55; }
   .dirty.failed { color: #d93025; }
+  .newer { font-size: 11px; padding: 0 6px; border-radius: 8px; background: #f2a93b; color: #222; cursor: help; }
   .working-wrap { position: relative; }
   .working { position: relative; }
   .working[aria-expanded="true"] { background: var(--side-hover); color: var(--side-fg); }

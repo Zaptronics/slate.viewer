@@ -337,7 +337,7 @@ function dialog(text: string, options: MessageOptions = {}, input?: string): Pro
     row.className = 'buttons';
     const b = options.buttons;
     const labels: [string, string | null][] = !b ? [['OK', 'OK']]
-      : 'yes' in b ? [[b.yes, b.yes], [b.no, b.no], ...(b.cancel ? [[b.cancel, b.cancel] as [string, string]] : [])]
+      : 'yes' in b ? [[b.yes, b.yes], [b.no, b.no], ...(b.other ? [[b.other, b.other] as [string, string]] : []), ...(b.cancel ? [[b.cancel, b.cancel] as [string, string]] : [])]
       : [[b.ok, b.ok], ...(b.cancel ? [[b.cancel, b.cancel] as [string, string]] : [])];
     if (input !== undefined && !b) labels.push(['Cancel', null]);
     const done = (value: string | null) => {

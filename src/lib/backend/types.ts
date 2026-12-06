@@ -40,7 +40,7 @@ export interface FileFilter { name: string; extensions: string[] }
 export interface MessageOptions {
   title?: string;
   kind?: 'info' | 'warning' | 'error';
-  buttons?: { ok: string; cancel?: string } | { yes: string; no: string; cancel?: string };
+  buttons?: { ok: string; cancel?: string } | { yes: string; no: string; other?: string; cancel?: string };
 }
 
 /** Events the other side sends: a watched file or folder changed, sync state, an update, a sign-in link. */
