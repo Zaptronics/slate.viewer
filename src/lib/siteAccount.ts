@@ -243,6 +243,33 @@ export const databases = {
     spacePost<{ table: DatabaseTable }>(space, 'table-lock', { database, table, locked }),
 };
 
+/** What sharing a space on the web shows (Metatrash 0.121.0, its owner only): its files, uploaded files and saved
+ * versions, and each table with what visitors may do with it. hidden (the default) means visitors can't see it exists;
+ * read lets them read it; write also lets signed-in visitors add and change its rows where the space lets visitors
+ * change files (the public space). history: visitors may open History and older versions. */
+export type TableLevel = 'hidden' | 'read' | 'write';
+export interface PublishingTable { database: string; name: string; rows: number; public: TableLevel }
+export interface Publishing {
+  space: string; state: string; files: number; virtualFiles: number; commits: number; since?: string
+  history: boolean; databases: string[]; tables: PublishingTable[]
+}
+
+export const publishing = {
+  get: async (space: string): Promise<Publishing> => {
+    const res = await fetch(`/api/v1/site/spaces/${space.split('/').map(encodeURIComponent).join('/')}/publishing`, { credentials: 'same-origin' });
+    let data: unknown = null;
+    try { data = await res.json(); } catch { /* not JSON */ }
+    if (!res.ok) {
+      const error = (data as { error?: { message?: string; code?: string } } | null)?.error;
+      throw new AccountError(error?.message ?? `The site answered ${res.status}.`, res.status, error?.code ?? '');
+    }
+    return data as Publishing;
+  },
+  /** tables: "table" for main's, "database.table" for the others. */
+  set: (space: string, ifInState: string, history: boolean, tables: Record<string, TableLevel>) =>
+    spacePost<Publishing>(space, 'publishing', { ifInState, history, tables }),
+};
+
 export const account = {
   get: () => call<Account>('GET', ''),
   sharing: (id: string) => call<Sharing>('GET', `/spaces/${encodeURIComponent(id)}/sharing`),

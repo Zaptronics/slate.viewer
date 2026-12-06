@@ -19,6 +19,7 @@
   import { brand, settingsAdditions, securityAdditions, spacePageAdditions } from '$edition';
   import ServicesPanel from './ServicesPanel.svelte';
   import DataSourcesPanel from './DataSourcesPanel.svelte';
+  import SharePanel from './SharePanel.svelte';
   import {
     account, AccountError, browserZone, downloadAddress, formatBytes, formatDay, measuredAgo, openAddress, timeZones,
     type Account, type AccountSpace, type Notice, type Security, type Services, type Sharing,
@@ -119,6 +120,7 @@
   let deleteEmail = $state('');
   let removing = $state('');
   let webWarning = $state(false);
+  let sharePanel = $state<SharePanel | null>(null);
   const zones = timeZones();
 
   /** The owned space the address names, by id or owner/slug, and which of its pages. */
@@ -394,6 +396,7 @@
             <!-- Nothing to choose: a Private space stays private. -->
           {:else if selected.web}
             <p><span class="pill web">public</span> Anyone with the link can read every file in it on the website, without signing in. AI apps still reach it only through connections you or your members approve.</p>
+            {#if selected.space}<SharePanel space={selected.space} />{/if}
             <button disabled={busy} onclick={() => void run(() => account.space(selected.id, 'visibility', { visibility: 'private' }))}>Make it private again</button>
           {:else if !webWarning}
             <p class="muted">Private: only you and its members can read it.</p>
@@ -401,9 +404,10 @@
           {:else}
             <div class="warning" role="note">
               <p><strong>Warning:</strong> anyone with the link to {selected.name}, signed in or not, will be able to read every file in it on the website, now and as it changes. Check it holds nothing private: secrets, keys, personal details, private notes. Search engines may list the files in its top folder; files in subfolders are marked not to be indexed.</p>
+              {#if selected.space}<SharePanel bind:this={sharePanel} space={selected.space} preview />{/if}
               <p class="muted">Read-only, website only: nobody can change files this way. You can make it private again at any time. You’ll be asked to confirm it’s you.</p>
               <div class="actions">
-                <button class="primary" disabled={busy} onclick={() => void run(() => account.space(selected.id, 'visibility', { visibility: 'web' }), () => { webWarning = false; })}>Yes, make it readable on the web</button>
+                <button class="primary" disabled={busy} onclick={() => void run(async () => { await sharePanel?.save(); return account.space(selected.id, 'visibility', { visibility: 'web' }); }, () => { webWarning = false; })}>Yes, make it readable on the web</button>
                 <button disabled={busy} onclick={() => (webWarning = false)}>Cancel</button>
               </div>
             </div>

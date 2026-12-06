@@ -22,6 +22,7 @@
   import type { OpenOptions, SearchMatch } from './lib/types';
   import { cardHost, hasCards } from './lib/cards';
   import ActivityBar from './lib/ActivityBar.svelte';
+  import { historyHidden } from './lib/publicView';
   import SidePanel from './lib/SidePanel.svelte';
   import FilesSection from './lib/FilesSection.svelte';
   import SearchSection from './lib/SearchSection.svelte';
@@ -157,7 +158,7 @@
   let drawer = $state<SectionId | null>(null);
   const openSections = $derived(narrow
     ? (drawer ? [drawer] : [])
-    : SECTION_IDS.filter(id => sections[id] && !(id === 'outline' && (outlinePinned || !navShown)) && (id !== 'private' || !!privateSpace)));
+    : SECTION_IDS.filter(id => sections[id] && !(id === 'outline' && (outlinePinned || !navShown)) && (id !== 'private' || !!privateSpace) && (id !== 'history' || !$historyHidden)));
   const shownSections = $derived(narrow ? { ...Object.fromEntries(SECTION_IDS.map(id => [id, id === drawer])) } as typeof sections : sections);
   let theme = $state<ThemePref>(themePref());
   let showHidden = $state(showHiddenPref());
@@ -2409,7 +2410,8 @@
   let historyStamp = $state(0);
   /** The revision Slate is comparing with, while it is. */
   let historyRevision = $state<string | null>(null);
-  const historyFile = $derived(path && openedSpace && spaceRelative(path) !== null ? path : null);
+  // A visitor of a space that keeps its History to its members has none to show (Metatrash 0.121.0).
+  const historyFile = $derived(path && openedSpace && !$historyHidden && spaceRelative(path) !== null ? path : null);
 
   async function compareWithRevision(entry: HistoryEntry) {
     if (!editor || !path) return;
@@ -4718,7 +4720,7 @@
           { text: 'Searc&h', checked: sections.search, action: () => toggleSection('search') },
           { text: 'Document &Navigation', keys: 'Ctrl+Shift+O', checked: sections.outline, action: toggleOutline },
           { text: 'Pin Document Navi&gation', checked: outlinePinned, action: toggleOutlinePinned },
-          { text: 'Version Histor&y', keys: 'Ctrl+Shift+H', checked: sections.history, action: () => toggleSection('history') },
+          ...($historyHidden ? [] : [{ text: 'Version Histor&y', keys: 'Ctrl+Shift+H', checked: sections.history, action: () => toggleSection('history') }]),
           { text: 'Sidebar &Labels', checked: activityLabels, action: toggleActivityLabels },
           { text: 'Show Hidden Fil&es', checked: showHidden, action: toggleShowHidden },
           separator,
@@ -5169,7 +5171,7 @@
     // Our own find bar searches the document only (the webview's built-in one searches the whole window).
     if (key === 'f' && !shift) { handle(() => findBar?.open()); return; }
     if (key === 'e' && shift) { handle(() => toggleSection('files')); return; }
-    if (key === 'h' && shift) { handle(() => toggleSection('history')); return; }
+    if (key === 'h' && shift && !$historyHidden) { handle(() => toggleSection('history')); return; }
     if (key === 'd' && shift) { handle(toggleChanges); return; }
     // Inside the editor Slate handles Ctrl+Shift+O itself and tells us with slate:outline-toggle.
     if (key === 'o' && shift && !event.defaultPrevented) { handle(toggleOutline); return; }
@@ -5392,7 +5394,7 @@
   newer={newer && draftMode() ? { by: newer.by, at: newer.at } : null}
 />
 <div class="layout" class:narrow>
-  <ActivityBar sections={shownSections} expanded={activityLabels && !narrow} onToggle={toggleSection} onToggleExpanded={toggleActivityLabels}
+  <ActivityBar hideHistory={$historyHidden} sections={shownSections} expanded={activityLabels && !narrow} onToggle={toggleSection} onToggleExpanded={toggleActivityLabels}
     privateSpace={privateSpace ? { name: privateSpace.name, dot: tasksUnread } : null}
   />
   {#if openSections.length}

@@ -12,9 +12,11 @@
      * `dot` says a workflow task there is new or changed. Null hides it.
      */
     privateSpace?: { name: string; dot?: boolean } | null;
+    /** A visitor of a space shared on the web that keeps its History to its members (Metatrash 0.121.0). */
+    hideHistory?: boolean;
   }
 
-  let { sections, expanded, onToggle, onToggleExpanded, privateSpace = null }: Props = $props();
+  let { sections, expanded, onToggle, onToggleExpanded, privateSpace = null, hideHistory = false }: Props = $props();
 
   const lockIcon = 'M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v9h-13zM12 14.5v2';
 
@@ -47,6 +49,7 @@
   ];
   const items = $derived(all
     .filter(item => item.id !== 'private' || privateSpace)
+    .filter(item => item.id !== 'history' || !hideHistory)
     .map(item => (item.id === 'private' && privateSpace ? { ...item, label: privateSpace.name } : item)));
 </script>
 

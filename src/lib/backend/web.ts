@@ -13,6 +13,7 @@ import type { ActivityResult, ConvertStatus } from '../activity';
 import { isMarkdownName, withOwnExtension, type SearchMatch } from '../types';
 import type { CardQueryResult, NoticeStatus } from '../cards';
 import { keptListing, type Listed, type ListQuery } from './listing';
+import { historyHidden } from '../publicView';
 import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten, WorkingFile, WorkingFiles } from './types';
 import { createPoller, retryAfterMilliseconds } from './polling';
 import { brand } from '$edition';
@@ -95,7 +96,9 @@ const relinked = new Set<string>();
 
 interface ReadResult { state: string; file: { id: string; path: string; text: string } }
 interface ListedVirtual { sha256: string; size: number; type: string; textSha256?: string; source?: string; refresh?: string }
-interface ListResult { state: string; files: { path: string; virtual?: ListedVirtual; sort?: string }[]; nextCursor: string | null; removed?: string[] }
+interface ListResult { state: string; files: { path: string; virtual?: ListedVirtual; sort?: string }[]; nextCursor: string | null; removed?: string[];
+  /** false: a visitor of a space shared on the web, which keeps its History to its members (Metatrash 0.121.0). */
+  history?: boolean }
 
 /** Folders that chose their order (sort on their .metatrash.json, Metatrash 0.101.0), from the last full listing of each root. */
 const listedSorts = new Map<string, FolderDescription[]>();
@@ -422,7 +425,12 @@ async function listOnly(root: string, hidden: boolean, only: ListOnly): Promise<
 // ---- The open space's file list, kept between refreshes (0.52.0; see listing.ts) ----
 
 const listed = new Map<string, Listed>();
-const askList = (space: string) => (query: ListQuery) => call<ListResult>('GET', spaceUrl(space, 'files', query));
+const askList = (space: string) => async (query: ListQuery) => {
+  const out = await call<ListResult>('GET', spaceUrl(space, 'files', query));
+  // The open space says whether its History is offered; the Private space listed beside it never hides it.
+  if (!space.endsWith('/private')) historyHidden.set(out.history === false);
+  return out;
+};
 const listTooLong = (error: unknown) => error instanceof SiteError && error.status === 400 && /limit/i.test(error.message);
 const listPages = { size: 1000 };
 
