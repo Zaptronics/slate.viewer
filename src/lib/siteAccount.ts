@@ -93,7 +93,24 @@ export interface Notice {
 }
 
 // Services (Metatrash 0.80.0).
-export interface App { id: string; name: string; host: string; kind: string; created: string; lastUsed?: string; spaces: { name: string; access: string }[] }
+/** What a connected app may do in one space (Metatrash 0.122.0). The first seven are ordinary; spaceSettings
+ * (locks, sharing, what visitors see, time zone) and appPermissions (changing other apps' permissions) are privileged. */
+export type AppPermission =
+  'readFiles' | 'writeFiles' | 'deleteFiles' | 'readTables' | 'changeRows' | 'manageTables' | 'folderSettings' |
+  'spaceSettings' | 'appPermissions';
+export const APP_PERMISSIONS: { value: AppPermission; label: string; hint: string; privileged?: boolean }[] = [
+  { value: 'readFiles', label: 'Read files', hint: 'Read, list, search, History, download' },
+  { value: 'writeFiles', label: 'Write files', hint: 'Create and change files, upload, convert, GitHub pull and push' },
+  { value: 'deleteFiles', label: 'Delete and move files', hint: 'Delete files and folders, move and rename' },
+  { value: 'readTables', label: 'Read tables', hint: 'Read databases and data sources' },
+  { value: 'changeRows', label: 'Change rows', hint: 'Add, change and delete rows in tables' },
+  { value: 'manageTables', label: 'Manage tables', hint: 'Create, change and drop tables, add and remove databases' },
+  { value: 'folderSettings', label: 'Folder settings', hint: 'Change folder settings and folder actions (not locks)' },
+  { value: 'spaceSettings', label: 'Space settings', hint: 'Change locks, what web visitors see, and for your own spaces sharing on the web and the time zone', privileged: true },
+  { value: 'appPermissions', label: 'App permissions', hint: 'Change what your other apps may do here (never its own, never these two)', privileged: true },
+];
+export interface AppSpace { id: string; name: string; access: string; permissions?: AppPermission[]; allowed?: AppPermission[] }
+export interface App { id: string; name: string; host: string; kind: string; created: string; lastUsed?: string; spaces: AppSpace[] }
 export interface Agent {
   id: string; name: string; provider: string; providerName: string; model: string; keyHint: string;
   endpoint?: string; default?: boolean; dailyCap: number; usedToday: number; created: string;
@@ -107,6 +124,8 @@ export interface Services {
   github?: { list: GitHubInstallation[] };
   fresh?: boolean;
   unavailable?: string[];
+  /** The server can change apps' permissions (Metatrash 0.122.0 with its database step). */
+  appPermissions?: boolean;
 }
 export interface AppSpaces {
   id: string; name: string; host: string; kind: string; created: string; canWrite?: boolean;

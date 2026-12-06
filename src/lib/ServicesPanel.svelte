@@ -6,8 +6,8 @@
   // email. Giving an app more and adding an agent ask the person to confirm it's them.
   import { untrack } from 'svelte';
   import {
-    account, AccountError,
-    type ActionOffer, type Agent, type AppSpaces, type Notice, type Services,
+    account, AccountError, APP_PERMISSIONS,
+    type ActionOffer, type Agent, type App, type AppPermission, type AppSpaces, type Notice, type Services,
   } from './siteAccount';
 
   interface Props {
@@ -25,6 +25,8 @@
 
   const parts = $derived(sub.split('/'));
   const appId = $derived(parts[0] === 'apps' && parts[1] ? parts[1] : '');
+  /** …/apps/<id>/permissions: what the app may do in each of its spaces (Metatrash 0.122.0). */
+  const permsView = $derived(!!appId && parts[2] === 'permissions');
   const jobId = $derived(parts[0] === 'actions' && parts[1] ? parts[1] : '');
   /** Services' pages, in the order the Settings sidebar lists them. */
   const PAGES = { apps: 'Connected apps', agents: 'Agents', actions: 'Actions you pay for', github: 'GitHub' } as const;
@@ -32,6 +34,9 @@
 
   let services = $state<Services | null>(null);
   let app = $state<AppSpaces | null>(null);
+  let permsApp = $state<App | null>(null);
+  /** The switches as edited, by space ID. */
+  let perms = $state<Record<string, AppPermission[]>>({});
   let offer = $state<ActionOffer | null>(null);
   let loadError = $state('');
   let busy = $state(false);
@@ -51,7 +56,14 @@
   async function load() {
     loadError = '';
     try {
-      if (appId) {
+      if (permsView) {
+        const s = await account.services();
+        services = s;
+        const found = s.apps?.list.find(x => x.id === appId);
+        if (!found) throw new AccountError('That connection no longer exists. It may have been revoked or expired.', 404, '');
+        permsApp = found;
+        perms = Object.fromEntries(found.spaces.map(x => [x.id, [...(x.permissions ?? [])]]));
+      } else if (appId) {
         const a = await account.appSpaces(appId);
         app = a;
         choices = Object.fromEntries(a.spaces.map(s => [s.id, s.choice]));
@@ -79,6 +91,7 @@
     void sub;
     untrack(() => {
       app = null;
+      permsApp = null;
       offer = null;
       revoking = removing = changing = disconnecting = optingOut = '';
       void load();
@@ -143,7 +156,48 @@
 </script>
 
 
-{#if appId}
+{#if permsView}
+  <!-- What one connection may do in each of its spaces. -->
+  <button class="crumb" onclick={() => onNavigate('settings/services/apps')}>‹ Connected apps</button>
+  {#if loadError}
+    <p class="error" role="alert">{loadError}</p>
+  {:else if !permsApp}
+    <p class="muted">Loading…</p>
+  {:else}
+    {@const a = permsApp}
+    <h2>What {a.name} may do</h2>
+    <p class="muted">{a.host} · {a.kind} · connected {when(a.created)}</p>
+    {#if !services?.appPermissions}
+      <p class="hint">This server can’t change app permissions yet: each app may do everything its read only or read and write access allows.</p>
+    {/if}
+    <p class="hint">Each space has its own switches. Turning one on asks you to confirm it’s you. Space settings and App permissions are powerful: only turn them on for an app you trust with your space’s locks and sharing, and you’ll get an email when you do.</p>
+    {#each a.spaces as sp (sp.id)}
+      <fieldset class="perms">
+        <legend><strong>{sp.name}</strong> <span class="sub">{sp.access}</span></legend>
+        {#each APP_PERMISSIONS as p (p.value)}
+          {@const allowed = sp.allowed?.includes(p.value) ?? false}
+          <label class="perm" class:privileged={p.privileged} title={allowed ? p.hint : 'Not available: this app or your access to the space is read only'}>
+            <input type="checkbox" disabled={busy || !allowed || !services?.appPermissions}
+              checked={perms[sp.id]?.includes(p.value)}
+              onchange={event => {
+                const on = (event.currentTarget as HTMLInputElement).checked;
+                const list = perms[sp.id] ?? [];
+                perms[sp.id] = on ? [...list, p.value] : list.filter(x => x !== p.value);
+              }} />
+            <span><strong>{p.label}</strong><span class="sub">{p.hint}</span></span>
+          </label>
+        {/each}
+        <div class="actions">
+          <button class="primary" disabled={busy || !services?.appPermissions || !(perms[sp.id]?.length)}
+            onclick={() => void run(() => account.service(`apps/${a.id}/permissions`, { space: sp.id, permissions: perms[sp.id] ?? [] }))}>Save for {sp.name}</button>
+        </div>
+      </fieldset>
+    {:else}
+      <p class="muted">This app only has the public space.</p>
+    {/each}
+  {/if}
+
+{:else if appId}
   <!-- One connection's spaces. -->
   <button class="crumb" onclick={() => onNavigate('settings/services/apps')}>‹ Connected apps</button>
   {#if loadError}
@@ -247,6 +301,7 @@
                 <button disabled={busy} onclick={() => (revoking = '')}>Keep</button>
               {:else}
                 <button onclick={() => onNavigate(`settings/services/apps/${a.id}`)}>Change spaces</button>
+                {#if a.spaces.length}<button onclick={() => onNavigate(`settings/services/apps/${a.id}/permissions`)}>Permissions</button>{/if}
                 <button title="Signs the app out at once and forgets its choices" onclick={() => (revoking = a.id)}>Revoke…</button>
               {/if}
             </li>
@@ -423,6 +478,11 @@
   .rows li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 10px; border-top: 1px solid var(--side-border); }
   .rows li:first-child { border-top: 0; }
   .rows li.empty { color: var(--side-muted); }
+  .perms { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--side-border); border-radius: 8px; }
+  .perms legend { padding: 0 4px; }
+  .perm { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; }
+  .perm > span { display: flex; flex-direction: column; }
+  .perm.privileged strong { color: var(--danger, #b42318); }
   .main { flex: 1; min-width: 160px; display: flex; flex-direction: column; color: inherit; }
   .main strong, .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sub { color: var(--side-muted); font-size: 12px; }
