@@ -74,6 +74,49 @@ export interface WorkingFile {
   text?: string;
 }
 
+/** Live editing (Metatrash 0.123.0): one change in CodeMirror's collab form. */
+export interface LiveUpdate { version?: number; clientID: string; changes: unknown }
+/** Someone editing the file live, and where their cursor is (offsets at `version`). */
+export interface LivePerson { clientID: string; name: string; version: number; anchor: number; head: number }
+/** A live document as the server sees it. */
+export interface LiveState {
+  version: number;
+  text?: string;
+  updates?: LiveUpdate[];
+  people: LivePerson[];
+  /** Changes when people come, go or move, or the status changes: the next fetch waits for something newer. */
+  seen: string;
+  baseState: string;
+  /** Changes not yet committed. */
+  pending: boolean;
+  /** Commits stopped: the file changed outside where it was changed here (`note`). */
+  conflict?: boolean;
+  note?: string;
+  /** The document ended: 'moved:<path>', 'deleted', 'idle'. */
+  closed?: string;
+}
+
+/**
+ * Live editing (the website only, Metatrash 0.123.0): people with autosave on share one copy of a
+ * file. Every call throws `LiveUnavailable` when the server has none.
+ */
+export interface LiveFiles {
+  /** Joins the file's live document: its text and version. `NotLive` for a file that can't be. */
+  join(path: string): Promise<LiveState>;
+  /** The changes after `version`, waiting up to 25 s for some (or for `seen` to change). `Resync` when too far behind. */
+  pull(path: string, client: string, version: number, seen: string, signal?: AbortSignal): Promise<LiveState>;
+  /** Sends changes made on `version`; `VersionMismatch` when others came first. */
+  push(path: string, client: string, version: number, changes: unknown[], cursor?: { version: number; anchor: number; head: number }): Promise<LiveState>;
+  /** Where this editor's cursor is. */
+  cursor(path: string, client: string, cursor: { version: number; anchor: number; head: number }): Promise<void>;
+  /** Commits now (Ctrl+S). */
+  commit(path: string): Promise<LiveState>;
+  /** Ends a clash: 'ours' keeps the live text over the file, 'theirs' takes the file's. */
+  resolve(path: string, choice: 'ours' | 'theirs'): Promise<LiveState>;
+  /** Stops editing it here. */
+  leave(path: string, client: string): Promise<void>;
+}
+
 /** Working files (the website only). Every call throws `WorkingUnavailable` when the server has none. */
 export interface WorkingFiles {
   /** The person's unsaved files in all their spaces, newest first. */
@@ -260,4 +303,7 @@ export interface Backend {
 
   /** The website only: unsaved changes kept on the server (autosave and drafts). */
   working?: WorkingFiles;
+
+  /** The website only: live editing with others (Metatrash 0.123.0). */
+  live?: LiveFiles;
 }

@@ -61,6 +61,7 @@
   import { renderFooter } from './lib/footer';
   import { fadeTheme } from './lib/themeFade';
   import { merge3 } from './lib/merge';
+  import { LiveLink, type LiveStatus } from './lib/live';
   import { describeAuthor } from './lib/history';
 
   /** The open folder is a Metatrash space that mtsync keeps in sync. */
@@ -268,6 +269,7 @@
     // reloaded keeps the answers on screen.
     if (editor?.isFilling() && doc.path !== path) editor.endFill();
     if (doc.path !== path) sentForm = null;
+    if (liveLink && liveLink.path !== doc.path) void stopLive();
     publishedView = null;
     path = doc.path;
     // Read from the space: the next kept change starts the server's row again from this text.
@@ -288,6 +290,8 @@
   /** Loads a file into this window, replacing the current (clean) document. `quiet` skips the error message. */
   async function loadHere(target: string, { pushHistory = true, quiet = false } = {}) {
     if (!editor) return;
+    // Leave the live copy of the file shown now (its changes are on the server).
+    await stopLive();
     picture = null;
     pdf = null;
     try {
@@ -301,6 +305,8 @@
       dirty = false;
       // Changes kept on the server from before (another visit, a closed tab) come back.
       await restoreWorking(doc.path);
+      // With autosave on, edit it live with anyone else who has it open (0.72.0).
+      await startLive(doc.path);
       // A saved folder place (opening a folder, a new launch) puts its own view back after this.
       if (!restoring) await showDocumentPlace();
       checkForm();
@@ -409,6 +415,7 @@
   }
 
   async function save(): Promise<boolean> {
+    if (liveLink?.running && liveLink.path === path) return commitLive(liveLink);
     if (path && dirty && autosave && keepsWorking()) return commitWorking(path);
     return path ? writeTo(path) : saveAs();
   }
@@ -1956,6 +1963,149 @@
   }
   let workingRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
+  // ---- Live editing (the website, Metatrash 0.123.0 with Slate 0.32.0) ------------------
+  //
+  // With autosave on, a file opened on the website is edited live: everyone who has it open with
+  // autosave on shares one copy on the server, sees the others' changes and cursors as they type,
+  // and the server commits it on the autosave timer, naming them all. lib/live.ts carries the
+  // changes; here the document is joined when it opens and left when another opens. With autosave
+  // off the file is a private draft, as before (working files).
+
+  const liveApi = backend.live;
+  let liveLink: LiveLink | null = null;
+  /** False once the server says it has no live editing (an older server, tables not there yet). */
+  let liveOn = true;
+  let liveStatus = $state<LiveStatus | null>(null);
+  /** The clash note last asked about, so a clash asks once. */
+  let liveAsked = '';
+  const liveClient = Math.random().toString(36).slice(2, 10);
+  let liveSerial = 0;
+
+  function liveEligible(): boolean {
+    return web && autosave && !!liveApi && liveOn && !!editor && keepsWorking() && !workingKept && !publishedView;
+  }
+
+  /** Joins the open document's live copy: its text replaces the one loaded (it may hold others' changes). */
+  async function startLive(target: string) {
+    await stopLive();
+    if (!liveApi || !liveEligible() || target !== path || !editor || dirty) return;
+    let first;
+    try {
+      first = await liveApi.join(target);
+    } catch (error) {
+      const why = (error as Error).name;
+      if (why === 'LiveUnavailable') liveOn = false;
+      else if (why !== 'NotLive') console.warn('Live editing not started:', error);
+      return;
+    }
+    // Typed meanwhile, or moved on: those changes go the usual way.
+    if (target !== path || !editor || dirty || liveLink) return;
+    const clientID = `${liveClient}-${++liveSerial}`;
+    await editor.startCollab({ text: first.text ?? editor.getMarkdown(), version: first.version, clientID });
+    baseline = editor.getMarkdown();
+    dirty = missingOnDisk;
+    const link: LiveLink = new LiveLink(liveApi, editor, target, clientID, first, {
+      status: status => { if (liveLink === link) onLiveStatus(status); },
+      closed: reason => { if (liveLink === link) void onLiveClosed(link, reason); },
+      resync: () => { if (liveLink === link) void onLiveResync(link); },
+    });
+    liveLink = link;
+    link.start();
+  }
+
+  /** Leaves the live copy (sending what is left first, unless `send` is false). */
+  async function stopLive(send = true) {
+    const link = liveLink;
+    liveLink = null;
+    liveStatus = null;
+    liveAsked = '';
+    if (!link) return;
+    await link.stop(send);
+    if (editor && path === link.path) baseline = editor.getMarkdown();
+  }
+
+  function onLiveStatus(status: LiveStatus) {
+    liveStatus = status;
+    if (!status.conflict) {
+      liveAsked = '';
+      return;
+    }
+    if (liveAsked === status.note) return;
+    liveAsked = status.note;
+    void (async () => {
+      const choice = await message(`${name}: ${status.note}\n\nKeep the text here (saving it over the file's), or take the file's text here?`, {
+        title: 'Slate Viewer',
+        kind: 'warning',
+        buttons: { yes: 'Keep Mine', no: 'Take Theirs', cancel: 'Decide Later' },
+      });
+      if (!liveLink || (choice !== 'Keep Mine' && choice !== 'Take Theirs')) return;
+      try {
+        await liveLink.resolve(choice === 'Keep Mine' ? 'ours' : 'theirs');
+        historyStamp += 1;
+      } catch (error) {
+        await showError(error);
+      }
+    })();
+  }
+
+  /** The live copy ended on the server: the file moved, was deleted, or the copy was let go. */
+  async function onLiveClosed(link: LiveLink, reason: string) {
+    liveLink = null;
+    liveStatus = null;
+    if (editor && path === link.path) baseline = editor.getMarkdown();
+    if (reason.startsWith('moved:')) {
+      const rel = spaceRelative(link.path);
+      const moved = rel === null ? null : link.path.slice(0, link.path.length - rel.length) + reason.slice('moved:'.length);
+      // A rename made here moves the open document itself a moment later.
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      if (moved && path === moved) await startLive(moved);
+      else if (moved && path === link.path && !dirty) await loadHere(moved, { quiet: true });
+      return;
+    }
+    if (reason === 'deleted') {
+      if (path === link.path) {
+        missingOnDisk = true;
+        dirty = true;
+      }
+      return;
+    }
+    if (path === link.path) await startLive(link.path);
+  }
+
+  /** Too far behind (or the server lost this editor): join again, and offer changes that didn't go. */
+  async function onLiveResync(link: LiveLink) {
+    if (!editor) return;
+    const local = editor.getMarkdown();
+    const unsent = editor.getSendableUpdates().updates.length > 0;
+    liveLink = null;
+    liveStatus = null;
+    await link.stop(false);
+    if (path !== link.path) return;
+    baseline = editor.getMarkdown();
+    dirty = false;
+    await startLive(link.path);
+    if (unsent && liveLink && editor.getMarkdown() !== local) {
+      await message(`${name}: some of your latest changes didn't reach the server. Compare shows them beside the live text: use what you want to keep.`, { title: 'Slate Viewer', kind: 'info' });
+      await editor.compare(local, { label: 'your unsent changes' });
+    }
+  }
+
+  /** Ctrl+S while live: the server commits now. */
+  async function commitLive(link: LiveLink): Promise<boolean> {
+    try {
+      if (!(await link.commit())) {
+        await message(`${name}: the server can't be reached just now. Your changes are sent and saved when it can be.`, { title: 'Slate Viewer', kind: 'info' });
+        return false;
+      }
+    } catch (error) {
+      await showError(error);
+      return false;
+    }
+    historyStamp += 1;
+    syncPendingSince = Date.now();
+    return true;
+  }
+
   async function refreshWorking() {
     if (!workingApi) return;
     try {
@@ -2129,6 +2279,15 @@
   function setAutosave(on: boolean) {
     autosave = on;
     setAutosavePref(on);
+    // Off: the live changes are committed and the file becomes a private draft from here.
+    // On: an unchanged document joins the live copy.
+    if (!on && liveLink) {
+      const link = liveLink;
+      void (async () => {
+        try { await link.commit(); } catch (error) { console.warn('Live changes not committed:', error); }
+        await stopLive();
+      })();
+    } else if (on && path && !dirty) void startLive(path);
     // The open document's kept changes follow the new choice.
     if (dirty && keepsWorking()) void sendWorking();
   }
@@ -2257,6 +2416,13 @@
       // The published text stays on screen; the change may be a new version, so ask Metatrash.
       diskText = doc.text;
       schedulePolicies(1000);
+      return;
+    }
+    if (liveLink?.running && liveLink.path === watched) {
+      // Edited live: the server merges changes made elsewhere into the live text and commits it,
+      // so a new version on the server is news for History only.
+      diskText = doc.text;
+      historyStamp += 1;
       return;
     }
 
@@ -2445,7 +2611,7 @@
     historyRevision = null;
     // Merged back to exactly what is on disk: nothing left to save.
     if (diskText !== null && toFileText(editor.getMarkdown(), format) === diskText) baseline = editor.getMarkdown();
-    dirty = missingOnDisk || editor.getMarkdown() !== baseline;
+    dirty = missingOnDisk || (!liveLink?.running && editor.getMarkdown() !== baseline);
     const job = resolving;
     resolving = null;
     if (!job || detail.reason !== 'done' || path !== job.original) return;
@@ -5225,8 +5391,14 @@
     cleanups.push(() => window.removeEventListener('beforeprint', beforePrint));
     cleanups.push(() => window.removeEventListener('afterprint', afterPrint));
     host.addEventListener('slate:change', () => {
-      if (editor) dirty = missingOnDisk || editor.getMarkdown() !== baseline;
-      scheduleWorking();
+      if (liveLink?.running) {
+        // Live: every change goes to the server at once; nothing waits here to be saved.
+        dirty = missingOnDisk;
+        liveLink.changed();
+      } else {
+        if (editor) dirty = missingOnDisk || editor.getMarkdown() !== baseline;
+        scheduleWorking();
+      }
       scheduleFormCheck();
       if (editor && openedSpace) docBytes = new TextEncoder().encode(editor.getMarkdown()).length;
       scheduleFindRefresh();
@@ -5361,7 +5533,7 @@
   {menu}
   title={name}
   detail={root ? basename(root) : path ? basename(dirname(path)) : undefined}
-  {dirty}
+  dirty={dirty || !!(liveStatus && (liveStatus.pending || liveStatus.state !== 'saved'))}
   backTo={history.length ? basename(history[history.length - 1]) : null}
   forwardTo={forward.length ? basename(forward[forward.length - 1]) : null}
   onBack={() => void once('nav', goBack)}
@@ -5390,7 +5562,8 @@
   onOpenWorking={target => void once('nav', () => openWorking(target))}
   onDiscardWorking={target => void discardWorking(target)}
   onWorkingMenu={() => void refreshWorking()}
-  kept={keepsWorking() ? workingStatus : ''}
+  kept={liveStatus ? liveStatus.state : keepsWorking() ? workingStatus : ''}
+  live={liveStatus ? [...new Set(liveStatus.people.map(person => person.name))] : null}
   newer={newer && draftMode() ? { by: newer.by, at: newer.at } : null}
 />
 <div class="layout" class:narrow>

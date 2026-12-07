@@ -72,13 +72,15 @@
     newer?: { by: string; at: string } | null;
     /** metatrash.com (0.69.1): the Unsaved files list was opened, so it can be brought up to date. */
     onWorkingMenu?: () => void;
+    /** metatrash.com (0.72.0): the file is edited live; the names of the others editing it now. */
+    live?: string[] | null;
   }
 
   let {
     menu, title, detail, dirty, backTo, forwardTo, onBack, onForward, onFind, sync = null, onSync, syncOpen = false,
     editing = null, onEditing, changes = null, onChanges, theme = 'system', onTheme, onPrint, signedIn = true, account = '', space = null,
     onSubmissions, todo = 0, todoSpaces = [],
-    working = null, current = null, autosave = true, onAutosave, onOpenWorking, onDiscardWorking, onWorkingMenu, kept = '', newer = null,
+    working = null, current = null, autosave = true, onAutosave, onOpenWorking, onDiscardWorking, onWorkingMenu, kept = '', newer = null, live = null,
   }: Props = $props();
 
   /** metatrash.com: the unsaved files menu (0.119.0). */
@@ -102,7 +104,8 @@
   }
 
   const dirtyTitle = $derived(
-    kept === 'saved' ? (autosave ? 'Unsaved changes, kept safe on the server: they are saved on their own in a few seconds (Ctrl+S saves now)' : 'Draft: your changes are kept on the server, where only you see them, until you save (Ctrl+S)')
+    live ? (kept === 'saving' ? 'Live: sending your changes…' : kept === 'error' ? 'Live: the server can\'t be reached just now; your changes go when it can' : 'Live: everyone editing sees your changes now; they are saved on their own in a few seconds (Ctrl+S saves now)')
+    : kept === 'saved' ? (autosave ? 'Unsaved changes, kept safe on the server: they are saved on their own in a few seconds (Ctrl+S saves now)' : 'Draft: your changes are kept on the server, where only you see them, until you save (Ctrl+S)')
     : kept === 'saving' ? 'Unsaved changes: keeping them on the server…'
     : kept === 'error' ? 'Unsaved changes: they could not be kept on the server just now. Save them (Ctrl+S).'
     : 'Unsaved changes');
@@ -197,6 +200,7 @@
     <span class="name" data-tauri-drag-region>{title}</span>
     {#if dirty}<span class="dirty" class:kept={kept === 'saved'} class:failed={kept === 'error'} title={dirtyTitle} data-tauri-drag-region>●</span>{/if}
     {#if newer}<span class="newer" title={newerTitle}>newer version</span>{/if}
+    {#if live}<span class="live" title={live.length ? `Editing live with ${live.join(', ')}` : 'Editing live: anyone who opens this file with autosave on edits it with you'}>live{live.length ? ` · ${live.length === 1 ? live[0] : `${live.length} others`}` : ''}</span>{/if}
     {#if detail}<span class="detail" data-tauri-drag-region>{detail}</span>{/if}
   </div>
 
@@ -493,6 +497,7 @@
   .theme-menu { position: absolute; right: 0; top: 38px; z-index: 4000; width: 250px; }
   .dirty.kept { opacity: .55; }
   .dirty.failed { color: #d93025; }
+  .live { font-size: 11px; padding: 0 6px; border-radius: 8px; background: #2f9e44; color: #fff; cursor: help; white-space: nowrap; }
   .newer { font-size: 11px; padding: 0 6px; border-radius: 8px; background: #f2a93b; color: #222; cursor: help; }
   .working-wrap { position: relative; }
   .working { position: relative; }

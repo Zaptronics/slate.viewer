@@ -14,7 +14,7 @@ import { isMarkdownName, withOwnExtension, type SearchMatch } from '../types';
 import type { CardQueryResult, NoticeStatus } from '../cards';
 import { keptListing, type Listed, type ListQuery } from './listing';
 import { historyHidden } from '../publicView';
-import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten, WorkingFile, WorkingFiles } from './types';
+import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten, WorkingFile, WorkingFiles, LiveFiles, LiveState } from './types';
 import { createPoller, retryAfterMilliseconds } from './polling';
 import { brand } from '$edition';
 
@@ -236,6 +236,58 @@ const working: WorkingFiles = {
     const { space, rel } = locate(path);
     await workingCall('DELETE', `${API}/working?${new URLSearchParams({ space, path: rel })}`);
   },
+};
+
+// ---- Live editing: one shared copy per file (Metatrash 0.123.0) ------------------------
+
+function namedError(name: string, message: string): Error {
+  const error = new Error(message);
+  error.name = name;
+  return error;
+}
+
+async function liveCall<T>(method: string, url: string, body?: unknown, signal?: AbortSignal, keepalive = false): Promise<T> {
+  try {
+    if (keepalive) {
+      const { csrf } = await siteSession();
+      await fetch(url, { method, keepalive: true, credentials: 'same-origin', headers: csrf ? { 'X-Metatrash-CSRF': csrf } : {} });
+      return null as T;
+    }
+    return await call<T>(method, url, body, signal);
+  } catch (error) {
+    if (error instanceof SiteError) {
+      // A server older than 0.123.0 has no route; live_unavailable: the tables aren't there yet.
+      if (error.status === 404 && (error.code === 'live_unavailable' || error.code === 'not_found' && !url.includes('version='))) throw namedError('LiveUnavailable', 'Live editing is not on for this server.');
+      if (error.code === 'not_live') throw namedError('NotLive', error.message);
+      if (error.code === 'version_mismatch') throw namedError('VersionMismatch', error.message);
+      if (error.status === 410) throw namedError('Resync', error.message);
+    }
+    throw error;
+  }
+}
+
+const liveUrl = (path: string, query: Record<string, string | number> = {}) => {
+  const { space, rel } = locate(path);
+  return spaceUrl(space, 'live', { path: rel, ...query });
+};
+
+const live: LiveFiles = {
+  join: async path => {
+    const out = await liveCall<LiveState>('GET', liveUrl(path));
+    // A save after live editing compares with what the live text is based on.
+    if (out.baseState) fileStates.set(path, out.baseState);
+    return out;
+  },
+  pull: (path, client, version, seen, signal) => liveCall<LiveState>('GET', liveUrl(path, { client, version, seen }), undefined, signal),
+  push: (path, client, version, changes, cursor) => liveCall<LiveState>('POST', liveUrl(path), { clientID: client, version, changes, ...(cursor ? { cursor } : {}) }),
+  cursor: async (path, client, cursor) => { await liveCall('POST', liveUrl(path), { clientID: client, cursor }); },
+  commit: async path => {
+    const out = await liveCall<LiveState>('POST', liveUrl(path), { commit: true });
+    if (out.baseState) fileStates.set(path, out.baseState);
+    return out;
+  },
+  resolve: (path, choice) => liveCall<LiveState>('POST', liveUrl(path), { resolve: choice }),
+  leave: async (path, client) => { await liveCall('DELETE', liveUrl(path, { client }), undefined, undefined, true); },
 };
 
 /** True once the page is being left (pagehide), so a last save uses fetch keepalive. */
@@ -895,6 +947,8 @@ export const backend: Backend = {
   },
 
   working,
+
+  live,
 
   on: async (event, handler): Promise<Unlisten> => {
     const set = listeners.get(event) ?? new Set();
