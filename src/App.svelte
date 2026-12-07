@@ -50,7 +50,7 @@
   import FormBanner from './lib/FormBanner.svelte';
   import SubmissionsDialog from './lib/SubmissionsDialog.svelte';
   import RecordBar from './lib/RecordBar.svelte';
-  import { fetchRecord, fetchTasks, publishWorkflow, startWorkflow, stepRecord, type RecordView } from './lib/workflows';
+  import { copyCheck, copyRefused, fetchRecord, fetchTasks, publishWorkflow, startWorkflow, stepRecord, type RecordView } from './lib/workflows';
   import type { AccountError } from './lib/siteAccount';
   import {
     answerKeyName, answerKeyText, clearDraft, fetchAccountTodo, fetchReceipt, fetchReceipts, loadDraft, parseFiledCopy, reusableAnswers, reviewCopy,
@@ -423,7 +423,15 @@
     return path ? writeTo(path) : saveAs();
   }
 
+  /** A "view in Collumii only" workflow record is open (slice 6): no printing or saving a copy. */
+  async function viewOnlyRefused(what: string): Promise<boolean> {
+    if (!currentRecord || !recordView?.viewOnly) return false;
+    await message(`This record can be read in Collumii only, so it can't be ${what}.`, { title: 'Slate Viewer', kind: 'info' });
+    return true;
+  }
+
   async function saveAs(): Promise<boolean> {
+    if (await viewOnlyRefused('saved as a copy')) return false;
     const target = await backend.dialogs.saveFile({ defaultPath: path ?? 'Untitled.md', filters: MARKDOWN_FILTERS });
     return target ? writeTo(target) : false;
   }
@@ -1768,8 +1776,40 @@
   }
 
   /** The address's # changed (a link pasted or typed into the address bar): Settings, or a heading. */
+  // ---- Task links (#task/<record>, from workflow emails, slice 6) -------------
+  let pendingTask = $state<string | null>(null);
+  function readTaskHash() {
+    const hash = decodeURIComponent(location.hash.slice(1));
+    if (!web || !hash.startsWith('task/')) return;
+    pendingTask = hash.slice('task/'.length);
+    window.history.replaceState(window.history.state, '', location.pathname + location.search);
+  }
+  $effect(() => {
+    const id = pendingTask;
+    if (!id || !privateRoot) return;
+    untrack(() => void openTask(id));
+  });
+  /** Opens a workflow record's task file from the Private space, beside the open space. */
+  async function openTask(id: string) {
+    pendingTask = null;
+    const at = privateRoot;
+    if (!at) return;
+    try {
+      const task = (await fetchTasks()).find(t => t.record === id);
+      if (!task) {
+        await message("That task isn't in your Private space: it may have finished, or be for another account.", { title: 'Slate Viewer', kind: 'info' });
+        return;
+      }
+      setSection('private', true);
+      await openFromFolder(task.path, {}, at);
+    } catch (error) {
+      await showError(error);
+    }
+  }
+
   function onPageHash() {
     readSettingsHash();
+    readTaskHash();
     void revealPageAnchor();
   }
 
@@ -3646,6 +3686,26 @@
       await message(`${name} holds ${files.length} files (${sizeLabel(bytes)}): more than this can ${move ? 'move' : 'copy'} at once (${MAX_ACROSS_FILES} files, ${sizeLabel(MAX_ACROSS_BYTES)}). Do it a folder at a time.`, { title: 'Slate Viewer', kind: 'info' });
       return;
     }
+    // An organisation can stop copies from its spaces into Private spaces (the copy guard, slice 6):
+    // an accident guard the server answers and logs. A site without workflows has no such route.
+    if (toRoot === privateRoot && from.root !== privateRoot) {
+      const space = spaceOfPath(from.root);
+      if (space) {
+        try {
+          const check = await copyCheck(space);
+          if (check.blocked) {
+            void copyRefused(space, fromRel).catch(() => {});
+            await message(check.message ?? "Your organisation doesn't let people copy files from its spaces into their Private spaces.", { title: 'Slate Viewer', kind: 'info' });
+            return;
+          }
+        } catch (error) {
+          if ((error as AccountError).status !== 404) {
+            await message(`Couldn't check whether this may go into your Private space: ${(error as Error).message}`, { title: 'Slate Viewer', kind: 'warning' });
+            return;
+          }
+        }
+      }
+    }
     // A move takes the original away: refused where deleting it would be.
     if (move) {
       const lockedFolder = deleteLockOf(await deleteLocksHere(fromRel, from.folder, from.root, sourceFiles, []), fromRel, from.folder);
@@ -3855,7 +3915,7 @@
     }
   }
 
-  async function recordAction(action: string, extra: { answers?: SlateFormAnswers; note?: string; to?: number; at?: number } = {}) {
+  async function recordAction(action: string, extra: { answers?: SlateFormAnswers; note?: string; to?: number; at?: number; person?: string } = {}) {
     const view = recordView;
     if (!view || recordBusy) return;
     // Someone with two steps running at once acts on the one shown (Company 0.96.93).
@@ -4664,7 +4724,7 @@
   }
 
   async function print() {
-    if (!editor) return;
+    if (!editor || await viewOnlyRefused('printed')) return;
     const previous = editor.getWorkspaceMode();
     if (previous !== 'preview') {
       await editor.setWorkspaceMode('preview');
@@ -5418,6 +5478,12 @@
 
     if (web) {
       readSettingsHash();
+      readTaskHash();
+      // A "view in Collumii only" record isn't copied to the clipboard (slice 6).
+      const noCopy = (event: ClipboardEvent) => { if (currentRecord && recordView?.viewOnly) event.preventDefault(); };
+      document.addEventListener('copy', noCopy, true);
+      document.addEventListener('cut', noCopy, true);
+      cleanups.push(() => { document.removeEventListener('copy', noCopy, true); document.removeEventListener('cut', noCopy, true); });
       addEventListener('hashchange', onPageHash);
       cleanups.push(() => removeEventListener('hashchange', onPageHash));
       void backend.sync.whoami(null).then(text => {
@@ -5821,6 +5887,9 @@
         onReturn={(to, note) => void recordAction('return', { to, note })}
         onDecline={note => void recordAction('decline', { note })}
         onCancel={() => void recordAction('cancel')}
+        onClaim={() => void recordAction('claim')}
+        onRelease={() => void recordAction('release')}
+        onGive={(action, person, note) => void recordAction(action, { person, note })}
       />
     {:else if shownCopy && canReview}
       <ReviewBanner

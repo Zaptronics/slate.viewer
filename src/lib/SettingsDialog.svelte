@@ -19,6 +19,7 @@
   import { brand, settingsAdditions, securityAdditions, spacePageAdditions } from '$edition';
   import ServicesPanel from './ServicesPanel.svelte';
   import DataSourcesPanel from './DataSourcesPanel.svelte';
+  import WorkflowSettings from './WorkflowSettings.svelte';
   import SharePanel from './SharePanel.svelte';
   import {
     account, AccountError, browserZone, downloadAddress, formatBytes, formatDay, measuredAgo, openAddress, timeZones,
@@ -777,6 +778,7 @@
             <button disabled={!onForgetPositions} onclick={() => onForgetPositions?.()}>Forget document positions</button>
           </div>
           <p class="hint">Documents then open at the top until you move in them again.</p>
+          <WorkflowSettings {busy} {run} />
           {/if}
 
         {:else if settingsAdditions.some(addition => addition.id === tab)}

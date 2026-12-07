@@ -7,6 +7,10 @@
   // Viewer 0.61.0: steps running at once show joined with "&", an acknowledgement step has an
   // Acknowledge button instead of Fill In, Send Back offers the steps the site allows, and the
   // history says when a connected app acted for someone or an approval still stands.
+  // Viewer 0.73.0 (slice 6): a group's step has Take It (and Give Back once taken), a person can
+  // Hand Over their step to another member and a member of the record's space can Reassign a
+  // waiting step (both by username, with an optional note); steps show their group, who a stand-in
+  // acts for, how many have acknowledged and who it was escalated to; a view-only record says so.
   import { formatWhen } from './history';
   import { actionText, statusText, stepState, viaText, type RecordView } from './workflows';
 
@@ -23,34 +27,50 @@
     onReturn: (to: number, note: string) => void;
     onDecline: (note: string) => void;
     onCancel: () => void;
+    onClaim: () => void;
+    onRelease: () => void;
+    /** Hand over the reader's own step, or (a space member) reassign the waiting step, to username person. */
+    onGive: (action: 'handover' | 'reassign', person: string, note: string) => void;
   }
 
-  let { view, problem, busy, filling, onFill, onSave, onAcknowledge, onReturn, onDecline, onCancel }: Props = $props();
+  let { view, problem, busy, filling, onFill, onSave, onAcknowledge, onReturn, onDecline, onCancel, onClaim, onRelease, onGive }: Props = $props();
 
   let showHistory = $state(false);
   /** Send Back or Decline, while its note is being written. */
-  let asking = $state<'return' | 'decline' | null>(null);
+  let asking = $state<'return' | 'decline' | 'handover' | 'reassign' | null>(null);
   let note = $state('');
+  let person = $state('');
+  const giving = $derived(asking === 'handover' || asking === 'reassign');
   let to = $state(1);
 
   const can = (a: string) => !!view?.actions.includes(a as RecordView['actions'][number]);
   const closed = $derived(view !== null && view.status !== 'open');
   /** The reader's step now, if it is their turn. */
   const mine = $derived(view?.yourStep ? view.steps[view.yourStep - 1] : undefined);
-  const turnText = $derived(!view || !mine ? '' : view.kind === 'acknowledge'
+  /** A group's step the reader may take. */
+  const claimable = $derived(view?.actions.includes('claim') ? view.steps.find(s => s.state === 'current' && s.group && !s.person) : undefined);
+  const turnText = $derived(claimable ? `For someone in ${claimable.group}: Take It to do ${claimable.title}.` : !view || !mine ? '' : view.kind === 'acknowledge'
     ? `Your turn: read it through, then Acknowledge (${mine.title}).`
     : `Your turn: ${mine.title}${view.approval ? ' (an approval)' : ''}.`);
   /** Where Send Back may go: what the site says, else every earlier step. */
   const backTo = $derived(view?.returnTo?.length ? view.returnTo : Array.from({ length: Math.max(0, (view?.step ?? 1) - 1) }, (_, i) => i + 1));
 
-  function ask(kind: 'return' | 'decline') {
+  function ask(kind: 'return' | 'decline' | 'handover' | 'reassign') {
     asking = kind;
     note = '';
+    person = '';
     to = backTo.length ? backTo[backTo.length - 1] : 1;
   }
 
   function send() {
     const text = note.trim();
+    if (asking === 'handover' || asking === 'reassign') {
+      const who = person.trim().replace(/^@/, '');
+      if (!who) return;
+      onGive(asking, who, text);
+      asking = null;
+      return;
+    }
     if (!text) return;
     if (asking === 'return') onReturn(to, text);
     else if (asking === 'decline') onDecline(text);
@@ -68,11 +88,12 @@
       </span>
       <ol class="steps">
         {#each view.steps as s, i}
-          <li class="step {s.state}" class:parallel={s.parallel} title={(s.parallel ? 'At the same time as the step before. ' : '') + (s.person ?? '')}>
-            {#if s.parallel}<span class="with" aria-label="at the same time as">&amp;</span>{/if}<span class="n">{i + 1}</span> {s.title}{#if s.person}<span class="who"> {s.person}</span>{/if}<span class="state"> · {stepState(s)}</span>
+          <li class="step {s.state}" class:parallel={s.parallel} title={(s.parallel ? 'At the same time as the step before. ' : '') + (s.person ?? s.group ?? '') + (s.escalated ? `, escalated to ${s.escalated}` : '')}>
+            {#if s.parallel}<span class="with" aria-label="at the same time as">&amp;</span>{/if}<span class="n">{i + 1}</span> {s.title}{#if s.person}<span class="who"> {s.person}{#if s.for} for {s.for}{/if}</span>{:else if s.group}<span class="who"> {s.group}</span>{/if}{#if s.escalated}<span class="who"> (escalated to {s.escalated})</span>{/if}<span class="state"> · {stepState(s)}</span>
           </li>
         {/each}
       </ol>
+      {#if view.viewOnly}<div class="only">This record can be read in Collumii only: it can't be copied, printed or read by apps.</div>{/if}
       {#if showHistory}
         <ul class="history">
           {#each view.history as e}
@@ -82,6 +103,11 @@
       {/if}
       {#if asking}
         <div class="ask-note">
+          {#if giving}
+            <label>{asking === 'handover' ? 'Hand over to' : 'Give the step to'}
+              <input type="text" bind:value={person} placeholder="their username" maxlength="64" autocomplete="off" />
+            </label>
+          {/if}
           {#if asking === 'return'}
             <label>Send back to
               <select bind:value={to}>
@@ -89,9 +115,9 @@
               </select>
             </label>
           {/if}
-          <textarea rows="2" bind:value={note} placeholder={asking === 'return' ? 'What should they change?' : 'Why is it declined?'}></textarea>
+          <textarea rows="2" bind:value={note} placeholder={giving ? 'A note for them (optional)' : asking === 'return' ? 'What should they change?' : 'Why is it declined?'}></textarea>
           <div class="row">
-            <button class="primary" disabled={busy || !note.trim()} onclick={send}>{asking === 'return' ? 'Send Back' : 'Decline'}</button>
+            <button class="primary" disabled={busy || (giving ? !person.trim() : !note.trim())} onclick={send}>{asking === 'return' ? 'Send Back' : asking === 'decline' ? 'Decline' : asking === 'handover' ? 'Hand Over' : 'Reassign'}</button>
             <button onclick={() => (asking = null)}>Keep It</button>
           </div>
         </div>
@@ -105,6 +131,9 @@
   </div>
   {#if view}
     <div class="buttons">
+      {#if can('claim')}
+        <button class="primary" disabled={busy} onclick={onClaim} title="Take this step for yourself: the rest of the group then leave it to you">Take It</button>
+      {/if}
       {#if view.yours && !filling}
         <button class="primary" disabled={busy} onclick={onFill} title="Fill in your section of this record">Fill In</button>
       {/if}
@@ -119,6 +148,15 @@
       {/if}
       {#if can('decline') && !asking}
         <button disabled={busy} onclick={() => ask('decline')} title="End the record as declined, with a note">Decline</button>
+      {/if}
+      {#if can('handover') && !asking && mine && !mine.agent}
+        <button disabled={busy} onclick={() => ask('handover')} title="Give your step to another person of the organisation">Hand Over</button>
+      {/if}
+      {#if can('release') && !asking}
+        <button disabled={busy} onclick={onRelease} title="Give this step back to the group, for someone else to take">Give Back</button>
+      {/if}
+      {#if can('reassign') && !asking}
+        <button disabled={busy} onclick={() => ask('reassign')} title="Give the waiting step to someone else">Reassign</button>
       {/if}
       {#if can('cancel')}
         <button disabled={busy} onclick={onCancel} title="Withdraw your request: nobody needs to do anything more">Cancel Request</button>
@@ -149,6 +187,8 @@
   .step.current .n { border-color: var(--side-accent); color: var(--side-accent); }
   .step.parallel { margin-left: -8px; }
   .step .with { margin-right: 5px; color: var(--side-muted); font-weight: 400; }
+  .only { margin-top: 4px; color: var(--side-muted); font-style: italic; }
+  .ask-note input { font: inherit; color: inherit; background: var(--side-input); border: 1px solid var(--side-border); border-radius: 6px; padding: 4px 6px; margin-left: 6px; }
   .history { margin: 6px 0 0; padding-left: 18px; color: var(--side-muted); }
   .history .when { color: var(--side-fg); }
   .ask-note { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
