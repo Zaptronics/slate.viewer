@@ -10,7 +10,7 @@ import type { AccountReceipt, AccountTodo, Receipt, SubmitRefusal, SubmitResult 
 import type { Policies, ReaderReport } from '../policies';
 import type { FolderDescription, SpaceRow, VirtualFile } from '../space';
 import type { ActivityResult, ConvertStatus } from '../activity';
-import { isMarkdownName, withOwnExtension, type SearchMatch } from '../types';
+import { isMarkdownName, isSettingsFile, settingsFolder, withOwnExtension, type SearchMatch } from '../types';
 import type { CardQueryResult, NoticeStatus } from '../cards';
 import { keptListing, type Listed, type ListQuery } from './listing';
 import { historyHidden } from '../publicView';
@@ -539,8 +539,8 @@ export const backend: Backend = {
       for (const f of listing.files.values()) {
         files.push(f.path);
         if (f.record?.record) records[f.path] = f.record.record;
-        if (f.sort && (f.path === '.metatrash.json' || f.path.endsWith('/.metatrash.json'))) {
-          sorts.push({ folder: f.path.slice(0, -'.metatrash.json'.length), purpose: null, children: {}, github: false, readOnly: {}, sort: f.sort });
+        if (f.sort && isSettingsFile(f.path)) {
+          sorts.push({ folder: settingsFolder(f.path), purpose: null, children: {}, github: false, readOnly: {}, sort: f.sort });
         }
         if (!f.virtual) continue;
         const v = f.virtual;

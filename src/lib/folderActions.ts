@@ -4,6 +4,8 @@
 // parseEvery, runner_tools.go checkActionTools, agent_config.go actionModel), so the Automation page
 // can say what Metatrash would refuse before Metatrash Sync sends the file.
 
+import { isSettingsFile } from './types';
+
 /** JSON with object keys sorted (as folderSettings' stableJson; kept here so the two files don't import each other). */
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
@@ -301,7 +303,7 @@ export function matchingFiles(patterns: string[], folder: string, files: string[
     if (!f.startsWith(folder)) return false;
     const rel = f.slice(folder.length);
     const base = rel.slice(rel.lastIndexOf('/') + 1).toLowerCase();
-    if (rel === RUNNER_LOG || base === 'agents.md' || base === '.metatrash.json') return false;
+    if (rel === RUNNER_LOG || base === 'agents.md' || isSettingsFile(base)) return false;
     const have = rel.split('/');
     return compiled.some(({ prefix, segments }) => {
       if (prefix ? have.length <= segments.length : have.length !== segments.length) return false;

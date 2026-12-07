@@ -18,7 +18,7 @@
     SECTION_IDS, type ThemePref, type SectionId, rememberPositionsPref, setRememberPositionsPref, autosavePref, setAutosavePref,
   } from './lib/prefs';
   import { resolveWikiLink, noteFileName } from './lib/wiki';
-  import { firstNote, homeNote, isGridName, isHiddenFile, hasOwnExtension, isMarkdownName, isSpaceFolderFile, withOwnExtension } from './lib/types';
+  import { firstNote, homeNote, isGridName, isHiddenFile, hasOwnExtension, isMarkdownName, isAssetsFolderName, isSettingsFile, isSpaceFolderFile, settingsFolder, withOwnExtension } from './lib/types';
   import type { OpenOptions, SearchMatch } from './lib/types';
   import { cardHost, hasCards } from './lib/cards';
   import ActivityBar from './lib/ActivityBar.svelte';
@@ -71,6 +71,8 @@
   interface OpenedSpace { space: string; server: string; access: string; folder: string; state: string }
   const MARKDOWN_EXTENSIONS = ['md', 'markdown', 'mdown', 'mkd'];
   const MARKDOWN_FILTERS = [{ name: 'Markdown', extensions: MARKDOWN_EXTENSIONS }, { name: 'All files', extensions: ['*'] }];
+  /** Where pictures and files added to a document go, beside it (Metatrash is renaming assets/ to
+   *  the hidden .mt.assets/; both are read as one, isAssetsFolderName). */
   const ATTACHMENT_FOLDER = 'assets';
 
   const appWindow = backend.window;
@@ -1090,8 +1092,8 @@
    */
   const lockedForEveryone = (relative: string) => openedSpace !== null && fileLock(descriptions, relative) === 'everyone';
   const lockedFiles = $derived(openedSpace ? folderFiles.filter(f => isSpaceFolderFile(f) || lockedForEveryone(f)) : []);
-  const folderFileReason = 'every folder in a Metatrash space keeps its AGENTS.md and .metatrash.json (they can be rewritten, and go when the folder is deleted)';
-  const everyoneReason = 'is read-only for everyone in this space: a readOnly entry in its folder\'s .metatrash.json locks it. Lift the lock there to change it';
+  const folderFileReason = `every folder in a Metatrash space keeps its AGENTS.md and ${SETTINGS_FILE} (they can be rewritten, and go when the folder is deleted)`;
+  const everyoneReason = `is read-only for everyone in this space: a readOnly entry in its folder's ${SETTINGS_FILE} locks it. Lift the lock there to change it`;
   /** Why `relative` (a file, or a folder and everything in it) can't be renamed, moved or deleted, or null. */
   function lockedWhy(relative: string, isFolder: boolean): string | null {
     if (!openedSpace) return null;
@@ -1526,7 +1528,7 @@
     }
     const found = await Promise.all([...folders].map(async folder => {
       try {
-        const doc = await backend.files.read(joinPath(base, folder + '.metatrash.json'));
+        const doc = await backend.files.read(joinPath(base, folder + SETTINGS_FILE));
         const lock = (JSON.parse(doc.text) as { deleteLock?: unknown }).deleteLock;
         return lock === 'folder' || lock === 'all' ? ({ folder, deleteLock: lock } as unknown as FolderDescription) : null;
       } catch {
@@ -3767,7 +3769,7 @@
     await listPrivate();
   }
 
-  const isFolderConfigName = (f: string) => f === '.metatrash.json' || f.endsWith('/.metatrash.json');
+  const isFolderConfigName = isSettingsFile;
 
   /** A name in `taken` (lower case) that isn't used yet: name, name (2), name (3)… */
   function freeName(wanted: string, taken: Set<string>): string {
@@ -3938,7 +3940,7 @@
             // A folder's settings the other space won't take (a GitHub folder, say): the folder
             // keeps the new space's own settings, and the copy goes on.
             if (!isFolderConfigName(f)) throw error;
-            settingsKept.push(f.slice(0, -'.metatrash.json'.length) || 'the top folder');
+            settingsKept.push(settingsFolder(f) || 'the top folder');
           }
         }
         done++;
@@ -4586,9 +4588,9 @@
     }
     const parentOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
     const folder = parentOf(relative);
-    const inAssets = folder === 'assets' || folder.endsWith('/assets');
+    const inAssets = isAssetsFolderName(basename(folder));
     const docFolder = inAssets ? parentOf(folder) : folder;
-    const assetFolder = inAssets ? folder : (folder ? `${folder}/assets` : 'assets');
+    const assetFolder = inAssets ? folder : (folder ? `${folder}/${ATTACHMENT_FOLDER}` : ATTACHMENT_FOLDER);
     const markdown = (docFolder ? `${docFolder}/` : '') + name.replace(/\.[^./]+$/, '') + '.md';
     const assetCopy = `${assetFolder}/${name}`;
     const target = joinPath(space, markdown);
@@ -4620,7 +4622,7 @@
         // The earlier original goes first, so the move has somewhere to go (it stays in the history).
         if (oldCopy) await backend.files.trash(joinPath(space, assetCopy));
         // On the website the move makes the folder (and its AGENTS.md) by itself.
-        if (!web) await backend.files.createFolder(joinPath(space, folder), 'assets').catch(() => undefined); // there already
+        if (!web) await backend.files.createFolder(joinPath(space, folder), ATTACHMENT_FOLDER).catch(() => undefined); // there already
         await backend.files.rename(joinPath(space, relative), joinPath(space, assetCopy));
       } catch (error) {
         await showError(error);
@@ -4628,7 +4630,7 @@
         return;
       }
     }
-    const link = 'assets/' + name.replace(/[ ()<>%]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'));
+    const link = basename(assetFolder) + '/' + name.replace(/[ ()<>%]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'));
     const kind = ORIGINAL_KIND[v.type] ?? 'file';
     try {
       await backend.files.write(target, `> [Open original ${kind}](${link})\n\n${text}`, false);

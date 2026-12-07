@@ -13,6 +13,7 @@
     MAX_EMAILS, footerFrom, frozenKeys, isLockLevel, lockedBy, newEmail, parentFolder, parseObject, stableJson, toObject, toSavedVersion, toSettings, toText,
     type EmailService, type FolderSettings, type LockKey, type LockLevel, type Problem, type PushMode, type SpaceContext,
   } from './folderSettings';
+  import { isSettingsFile } from './types';
   import { fetchReaders, type ReaderReport } from './policies';
   import { formatWhen } from './history';
   import { footerMarks } from './footer';
@@ -217,7 +218,7 @@
       const rest = f.slice(folder.length);
       const slash = rest.indexOf('/');
       const name = slash < 0 ? rest : rest.slice(0, slash + 1);
-      if (name !== SETTINGS_FILE && name.toLowerCase() !== 'agents.md') names.add(name);
+      if (!isSettingsFile(name) && name.toLowerCase() !== 'agents.md') names.add(name);
     }
     return [...names].sort((a, b) => a.localeCompare(b));
   });

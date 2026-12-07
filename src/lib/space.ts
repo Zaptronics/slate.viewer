@@ -2,6 +2,7 @@
 // See "Integrating a desktop editor with Metatrash spaces through mtsync" (sections 5 and 7).
 
 import { backend } from './backend';
+import { isSettingsFile } from './types';
 
 export const DEFAULT_SERVER = 'https://collumii.com';
 
@@ -178,7 +179,7 @@ export function fileLock(descriptions: FolderDescription[], relative: string): '
       else if ((l === 'agents' || l === 'folderAgents' || l === 'connectedAgents') && level === null) level = 'agents';
     }
   }
-  if (level === 'everyone' && relative.split('/').pop() === '.metatrash.json') level = 'agents';
+  if (level === 'everyone' && isSettingsFile(relative)) level = 'agents';
   return level;
 }
 

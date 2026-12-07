@@ -386,9 +386,9 @@
 
   async function makeEntry() {
     if (createKind === 'file') {
-      // Every folder of a space already has its .metatrash.json: naming a new file that opens the
-      // folder's settings instead of making ".metatrash.json.md" (0.33.0).
-      if (onProperties && /^\.?metatrash\.json$/i.test(newName.trim())) {
+      // Every folder of a space already has its settings file: naming a new file that opens the
+      // folder's settings instead of making ".metatrash.json.md" (0.33.0) or ".mt.json.md" (0.76.0).
+      if (onProperties && /^\.?(metatrash|mt)\.json$/i.test(newName.trim())) {
         creating = false;
         onProperties(createIn);
         return;

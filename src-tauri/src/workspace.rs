@@ -87,13 +87,25 @@ const LISTED_DATA: &[&str] = &["csv", "tsv", "txt", "json", "jsonc", "jsonl", "n
 
 /// A file the listing hides unless hidden files are shown: not Markdown or one of the
 /// text and data files above, a folder's AGENTS.md, or a name starting with a dot
-/// (.metatrash.json, .gitignore).
+/// (.mt.json, .metatrash.json, .gitignore).
 pub fn is_hidden_file(path: &Path) -> bool {
     let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
     !(is_markdown(path) || LISTED_DATA.contains(&extension_of(path).as_str())) || name.eq_ignore_ascii_case("AGENTS.md") || name.starts_with('.')
 }
 
 /// True when `root` is a folder Metatrash Sync keeps in step with a space.
+/// The folder settings file names, the one read first where a folder has both coming first:
+/// Metatrash is renaming .metatrash.json to .mt.json (Core 0.123.0 reads both).
+pub(crate) const SETTINGS_NAMES: [&str; 2] = [".mt.json", ".metatrash.json"];
+
+/// The hidden folder beside a document for its pictures and attachments (was assets/).
+pub(crate) const ASSETS_FOLDER_NEW: &str = ".mt.assets";
+
+/// The settings file of `dir`: the one it has (.mt.json first), or None.
+pub(crate) fn settings_file_in(dir: &Path) -> Option<PathBuf> {
+    SETTINGS_NAMES.iter().map(|n| dir.join(n)).find(|p| p.is_file())
+}
+
 fn is_space_folder(root: &Path) -> bool {
     root.join(".mtsync").is_dir()
 }
@@ -160,7 +172,11 @@ fn markdown_files(root: &Path, hidden: bool) -> Walk {
             let Ok(kind) = entry.file_type() else { continue };
             let path = entry.path();
             if kind.is_dir() {
-                if depth < MAX_DEPTH && !skip_folder(&entry.file_name().to_string_lossy(), in_space) {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                // A space's hidden .mt.assets folders (pictures added to a document, email
+                // attachments, converted originals) list with Show Hidden Files (0.76.0).
+                let shown_assets = hidden && in_space && name == ASSETS_FOLDER_NEW;
+                if depth < MAX_DEPTH && (!skip_folder(&name, in_space) || shown_assets) {
                     subfolders.push((path, depth + 1));
                 }
             } else if kind.is_file() && (hidden || !is_hidden_file(&path)) {
@@ -335,7 +351,8 @@ pub struct FolderDescription {
     delete_lock: Option<String>,
 }
 
-/// The `.metatrash.json` descriptions in a Metatrash space folder (any folder may have one).
+/// The settings file (`.mt.json` or `.metatrash.json`) descriptions in a Metatrash space folder
+/// (any folder may have one).
 #[tauri::command]
 pub async fn folder_descriptions(root: String) -> Result<Vec<FolderDescription>, String> {
     crate::guard::check_read(&PathBuf::from(&root))?;
@@ -345,7 +362,7 @@ pub async fn folder_descriptions(root: String) -> Result<Vec<FolderDescription>,
         let in_space = is_space_folder(&root);
         let mut stack = vec![(root.clone(), 0usize)];
         while let Some((dir, depth)) = stack.pop() {
-            if let Ok(text) = fs::read_to_string(dir.join(".metatrash.json")) {
+            if let Some(Ok(text)) = settings_file_in(&dir).map(fs::read_to_string) {
                 if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
                     let mut folder = relative(&root, &dir);
                     if !folder.is_empty() {

@@ -16,10 +16,30 @@ export const fileClickOptions = (event: MouseEvent) => (event.ctrlKey || event.m
 
 const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
-/** A folder's AGENTS.md or .metatrash.json: in a Metatrash space every folder keeps them. */
+/**
+ * The names a folder's settings file may have, the one read first where a folder has both coming
+ * first: Metatrash is renaming .metatrash.json to .mt.json (Core 0.123.0 reads both; the space
+ * and Slate Viewer reach the one file a folder has under either name).
+ */
+export const SETTINGS_NAMES = ['.mt.json', '.metatrash.json'];
+
+/** A folder settings file, under either name. */
+export const isSettingsFile = (path: string) => SETTINGS_NAMES.includes(fileName(path));
+
+/** The folder a settings file belongs to: "" for the top, else "notes/" style. */
+export const settingsFolder = (path: string) => path.slice(0, path.length - fileName(path).length);
+
+/**
+ * The folder beside a document for its pictures and attachments, email attachments and converted
+ * originals: assets/ until Metatrash renames it to the hidden .mt.assets/. Both count as one.
+ */
+export const ASSETS_FOLDER_NAMES = ['.mt.assets', 'assets'];
+export const isAssetsFolderName = (name: string) => ASSETS_FOLDER_NAMES.includes(name);
+
+/** A folder's AGENTS.md or settings file: in a Metatrash space every folder keeps them. */
 export const isSpaceFolderFile = (path: string) => {
   const name = fileName(path);
-  return name === '.metatrash.json' || name.toLowerCase() === 'agents.md';
+  return isSettingsFile(name) || name.toLowerCase() === 'agents.md';
 };
 
 /**
@@ -50,7 +70,7 @@ const LISTED_NAME = new RegExp(`\\.(md|markdown|mdown|mkd|${LISTED_DATA_EXTENSIO
 
 /**
  * Listed only with View > Show Hidden Files (and dimmed when shown): not Markdown or one of the
- * text and data files above, a folder's AGENTS.md, or a dot name (.metatrash.json).
+ * text and data files above, a folder's AGENTS.md, or a dot name (.mt.json).
  */
 export const isHiddenFile = (path: string) => {
   const name = fileName(path);

@@ -104,7 +104,7 @@ export function reusableAnswers(answers: SlateFormAnswers | undefined): SlateFor
   const out: SlateFormAnswers = {};
   for (const [name, value] of Object.entries(answers ?? {})) {
     const photos = Array.isArray(value) && value.length > 0
-      && value.every(v => typeof v === 'string' && (/^data:image\//.test(v) || /(^|\/)assets\/[^/]+\.(jpe?g|png)$/i.test(v)));
+      && value.every(v => typeof v === 'string' && (/^data:image\//.test(v) || /(^|\/)(\.mt\.)?assets\/[^/]+\.(jpe?g|png)$/i.test(v)));
     if (!photos) out[name] = value;
   }
   return out;

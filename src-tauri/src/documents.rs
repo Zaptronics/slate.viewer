@@ -24,12 +24,17 @@ pub(crate) fn allow_document_folder(app: &AppHandle, path: &Path) {
     }
     if let Some(folder) = path.parent() {
         let _ = app.asset_protocol_scope().allow_directory(folder, true);
+        // A folder pattern doesn't reach hidden folders on macOS and Linux (the scope wants a
+        // literal leading dot), so the document's own .mt.assets folder, where its pictures go
+        // (0.76.0), is named on its own. Other hidden folders stay out of reach.
+        let _ = app.asset_protocol_scope().allow_directory(folder.join(crate::workspace::ASSETS_FOLDER_NEW), true);
     }
 }
 
 #[tauri::command(async)]
 pub fn read_document(app: AppHandle, path: String) -> Result<LoadedDocument, String> {
-    let path = PathBuf::from(path);
+    let asked = path.clone();
+    let path = settings_alias(PathBuf::from(path));
     crate::guard::check_read(&path)?;
     let bytes = fs::read(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
     let text = String::from_utf8(bytes)
@@ -39,14 +44,29 @@ pub fn read_document(app: AppHandle, path: String) -> Result<LoadedDocument, Str
         None => (text, false),
     };
     allow_document_folder(&app, &path);
-    Ok(LoadedDocument { path: path.to_string_lossy().into_owned(), text, has_bom })
+    // The path asked for, so a settings file read under either name saves under it too.
+    Ok(LoadedDocument { path: asked, text, has_bom })
+}
+
+/// A folder settings file asked for under either name (.mt.json or .metatrash.json) is the one the
+/// folder has, .mt.json first, as the space does it (Metatrash 0.123.0): Metatrash is renaming the
+/// file, and a folder never holds two. Other paths come back unchanged.
+fn settings_alias(path: PathBuf) -> PathBuf {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if !crate::workspace::SETTINGS_NAMES.contains(&name.as_str()) {
+        return path;
+    }
+    match path.parent().and_then(crate::workspace::settings_file_in) {
+        Some(found) => found,
+        None => path,
+    }
 }
 
 /// Writes via a temporary file in the same folder, then renames it into place,
 /// so a failed save never leaves a half-written document.
 #[tauri::command(async)]
 pub fn write_document(app: AppHandle, path: String, text: String, has_bom: bool) -> Result<(), String> {
-    let path = PathBuf::from(path);
+    let path = settings_alias(PathBuf::from(path));
     crate::guard::check_write(&path)?;
     let mut bytes = Vec::with_capacity(text.len() + 3);
     if has_bom {
