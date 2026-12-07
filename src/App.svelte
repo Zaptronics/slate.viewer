@@ -198,10 +198,13 @@
   function closeSettings() {
     settings = null;
     // Opened in this visit (0.75.0): its pages are entries of the browser's history, so going back
-    // past them closes it and leaves no Settings entry for Forward to reopen.
+    // past them closes it. They stay as Forward entries: Forward onto one goes back again (0.77.0).
     const depth = settingsDepth;
     settingsDepth = 0;
-    if (depth > 0) window.history.go(-depth);
+    if (depth > 0) {
+      settingsClosed = true;
+      window.history.go(-depth);
+    }
     else window.history.replaceState(window.history.state, '', location.pathname + location.search);
   }
 
@@ -1708,6 +1711,8 @@
   let closingOverlay = false;
   /** Settings pages opened in this visit, each an entry: Close goes back this many. */
   let settingsDepth = 0;
+  /** Close went back past Settings' entries: Forward onto one of them doesn't reopen it (0.77.0). */
+  let settingsClosed = false;
 
   function navState(): NavState {
     const state = window.history.state;
@@ -1719,6 +1724,7 @@
     const address = addressOf(target);
     if (!address) return;
     navIndex += 1;
+    settingsClosed = false;
     const state: NavState = { mtIndex: navIndex, mtDoc: target };
     if (replacePanel) window.history.replaceState(state, '', address);
     else window.history.pushState(state, '', address);
@@ -1815,6 +1821,7 @@
     if (settings === null) { settingsDepth = 0; return; }
     const state = navState();
     if (typeof state.mtSettings === 'number') { settingsDepth = state.mtSettings; return; }
+    settingsClosed = false;
     settingsDepth = (wasOpen ? settingsDepth : 0) + 1;
     window.history.replaceState({ mtIndex: navIndex, mtDoc: path ?? undefined, mtSettings: settingsDepth }, '');
   }
@@ -1965,6 +1972,12 @@
   }
 
   function onPageHash() {
+    // Forward onto a Settings page that Close left behind: back to the document instead (0.77.0).
+    const entry = navState();
+    if (web && settingsClosed && settings === null && typeof entry.mtSettings === 'number' && location.hash.startsWith('#settings')) {
+      window.history.go(-entry.mtSettings);
+      return;
+    }
     const wasOpen = settings !== null;
     readSettingsHash();
     readTaskHash();
@@ -2494,16 +2507,22 @@
     autosave = on;
     setAutosavePref(on);
     // Off: the live changes are committed and the file becomes a private draft from here.
-    // On: an unchanged document joins the live copy.
+    // On: the document joins the live copy; a private draft is saved first (0.77.0: it used to stay
+    // out of the live copy until a reload), asking as Save does when a newer version came meanwhile.
     if (!on && liveLink) {
       const link = liveLink;
       void (async () => {
         try { await link.commit(); } catch (error) { console.warn('Live changes not committed:', error); }
         await stopLive();
       })();
-    } else if (on && path && !dirty) void startLive(path);
-    // The open document's kept changes follow the new choice.
-    if (dirty && keepsWorking()) void sendWorking();
+      if (dirty && keepsWorking()) void sendWorking();
+    } else if (on && path) {
+      const target = path;
+      void (async () => {
+        if (dirty && keepsWorking() && !(await commitWorking(target))) return;
+        if (path === target && !dirty && autosave) await startLive(target);
+      })();
+    } else if (dirty && keepsWorking()) void sendWorking();
   }
 
   /** Opens a file from the drop-down: here when it is in the open space, otherwise at its address. */
