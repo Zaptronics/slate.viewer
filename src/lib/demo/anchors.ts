@@ -1,4 +1,4 @@
-// What a tour step can point at (Viewer 0.72.0). Tours name parts of the app by these names, not
+// What a tour step can point at (Viewer 0.73.0). Tours name parts of the app by these names, not
 // by CSS, so the Viewer can move things without breaking every tour: keep them working.
 //   doc                  the open page
 //   properties           the page's front matter (Properties) line

@@ -1,4 +1,4 @@
-// A small reader for the YAML a tour's front matter is written in (Viewer 0.72.0): nested
+// A small reader for the YAML a tour's front matter is written in (Viewer 0.73.0): nested
 // mappings and lists by indentation, "- " items (an item may start a mapping), flow lists
 // [a, b] and maps { a: b }, and plain, 'single' and "double" quoted scalars. Values are
 // strings, except true and false. It is not a full YAML reader and doesn't try to be.

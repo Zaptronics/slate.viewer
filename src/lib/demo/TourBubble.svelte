@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The guided tour's bubble (Viewer 0.72.0): who speaks and what they say, pointing at the part of
+  // The guided tour's bubble (Viewer 0.73.0): who speaks and what they say, pointing at the part of
   // the app the step is about, with Back, Next or the step's own button, and Exit. It never covers
   // the part it points at; on a phone it is a sheet along the bottom. An edition may draw guide
   // characters beside it (tourGuide in $edition); without one the bubble stands alone.

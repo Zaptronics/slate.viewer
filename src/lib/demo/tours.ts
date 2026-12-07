@@ -1,4 +1,4 @@
-// Guided tours (Viewer 0.72.0). A tour is a Markdown file in a space's tours/ folder whose front
+// Guided tours (Viewer 0.73.0). A tour is a Markdown file in a space's tours/ folder whose front
 // matter lists steps: who speaks, what they say, which page opens, what the bubble points at,
 // what the visitor does (send a form, press a button in the bubble) and what that changes for
 // them (stage). The format is described for people in the space's tours/README.md; this is the

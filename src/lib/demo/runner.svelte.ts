@@ -1,4 +1,4 @@
-// Plays a guided tour (Viewer 0.72.0): one step at a time, in a bubble over the app
+// Plays a guided tour (Viewer 0.73.0): one step at a time, in a bubble over the app
 // (TourBubble.svelte). The app gives it a TourHost to open pages and panels; the app tells it what
 // the visitor did (a form sent, a panel opened) with event(). Steps that wait for the visitor
 // move on when the matching event arrives; others have a Next button.

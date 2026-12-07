@@ -5,7 +5,7 @@
 // Viewer 0.61.0 (Company 0.96.93): steps can run alongside the one before (a stage), a step can be
 // an acknowledgement (read and confirm, no section) or an agent's (a folder action works it, with a
 // person to hand over to), and an approval whose person saw nothing change stays kept.
-// Viewer 0.73.0 (forms slice 6): a step can go to an Entra group (one person claims it, or a number
+// Viewer 0.74.0 (forms slice 6): a step can go to an Entra group (one person claims it, or a number
 // of them acknowledge it), a person can hand their step to another member and a space member can
 // reassign a waiting step, people can be away with a stand-in, steps escalate, and a record can be
 // "view in Collumii only". Settings has workflow email and Away; organisations can stop copies

@@ -7,7 +7,7 @@
   // Viewer 0.61.0: steps running at once show joined with "&", an acknowledgement step has an
   // Acknowledge button instead of Fill In, Send Back offers the steps the site allows, and the
   // history says when a connected app acted for someone or an approval still stands.
-  // Viewer 0.73.0 (slice 6): a group's step has Take It (and Give Back once taken), a person can
+  // Viewer 0.74.0 (slice 6): a group's step has Take It (and Give Back once taken), a person can
   // Hand Over their step to another member and a member of the record's space can Reassign a
   // waiting step (both by username, with an optional note); steps show their group, who a stand-in
   // acts for, how many have acknowledged and who it was escalated to; a view-only record says so.

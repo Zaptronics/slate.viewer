@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings → General → Settings: workflow tasks (Viewer 0.73.0, forms slice 6, Collumii Enterprise). Whether
+  // Settings → General → Settings: workflow tasks (Viewer 0.74.0, forms slice 6, Collumii Enterprise). Whether
   // workflow emails come (a new task, reminders, escalations; never the answers), and Away: until a day, new tasks
   // of an organisation go to someone else, who does them "for" this person. Shown only where the site runs
   // workflows and the person belongs to an organisation that does.

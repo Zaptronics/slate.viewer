@@ -1,4 +1,4 @@
-// Dashboard card queries answered in the browser (Viewer 0.72.0), for a guided tour's staged
+// Dashboard card queries answered in the browser (Viewer 0.73.0), for a guided tour's staged
 // changes: while a tour has changed a card's source for this visitor only, the server can't see
 // those changes, so the card is answered here from the same files, read through the overlay.
 // A port of Metatrash's internal/service/dashboard_query.go (Core 0.99.0 to 0.122.0): where,

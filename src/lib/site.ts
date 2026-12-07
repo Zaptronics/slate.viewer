@@ -50,13 +50,34 @@ export function applySiteConfig() {
  * the page was opened at when that isn't the file's own (metatrash.com/ for the home page).
  */
 export function showAddress(path: string | null) {
-  const config = readSiteConfig();
-  if (!config || !path || !path.startsWith(config.root + '/')) return;
-  const base = config.addressRoot ?? config.root;
-  // Not location.pathname for the page's own file: after moving to other files it is theirs.
-  const address = path === config.file && config.address ? config.address : base + encodePath(path.slice(config.root.length));
+  const address = addressOf(path);
+  if (!address) return;
   if (address !== location.pathname) history.replaceState(history.state, '', address);
   rememberPlace(address);
+}
+
+/**
+ * The address the page shows for a file (see showAddress), or null when it isn't a file of the
+ * page's space. The page's own file keeps the address the page was opened at (/ for the home page).
+ */
+export function addressOf(path: string | null): string | null {
+  const config = readSiteConfig();
+  if (!config || !path || !path.startsWith(config.root + '/')) return null;
+  const base = config.addressRoot ?? config.root;
+  // Not location.pathname for the page's own file: after moving to other files it is theirs.
+  return path === config.file && config.address ? config.address : base + encodePath(path.slice(config.root.length));
+}
+
+/**
+ * The file the address bar names now (a full path under the page's root), or null: for the
+ * browser's Back and Forward (0.75.0) to entries that don't say which file they are.
+ */
+export function pathAtAddress(): string | null {
+  const config = readSiteConfig();
+  if (!config) return null;
+  if (config.address && location.pathname === config.address) return config.file;
+  const link = siteLink(location.pathname);
+  return link && 'path' in link && !link.path.endsWith('/') ? link.path : null;
 }
 
 // ---- Coming back to where you were --------------------------------------------------------------

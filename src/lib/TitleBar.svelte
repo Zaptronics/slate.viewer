@@ -552,6 +552,11 @@
     .web .wide { display: none; }
     .web .phone { display: inline; }
   }
+  /* Installed as an app on a phone (0.75.0): no browser bar, and iPhones have no Back gesture there,
+     so Back and Forward show. */
+  @media (max-width: 800px) and (display-mode: standalone) {
+    .web .nav { display: flex; margin-left: 0; }
+  }
   /* Wrap website tools on small screens rather than squeeze out an edition action. */
   @media (max-width: 600px) {
     .web { height: auto; min-height: 44px; flex-wrap: wrap; padding-block: 5px; }

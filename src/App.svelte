@@ -3,7 +3,7 @@
   import { isRunning, uploadItem, conversionFailure, doclingName, DOCLING_TYPES, PICTURE_TYPES, type ActivityItem, type ConvertStatus, type UploadRow } from './lib/activity';
   import { onMount, tick, untrack } from 'svelte';
   import { backend, capabilities, type FolderListing, type LoadedDocument, type WorkingFile } from './lib/backend';
-  import { rememberPlacesWhile, showAddress, siteLink, siteTitle } from './lib/site';
+  import { addressOf, pathAtAddress, rememberPlacesWhile, showAddress, siteLink, siteTitle } from './lib/site';
   import { lastOtherSpace, pickerSession, privateSpaceOf, rememberSpace, spaceAddress, spaceOfPath, type PickerSession } from './lib/siteSpaces';
   import SettingsDialog from './lib/SettingsDialog.svelte';
   import type { SlateChangesEndDetail, SlateCompareEndDetail, SlateEditorApi, SlateFillEndDetail, SlateForm, SlateFormAnswers, SlateFormSubmitDetail, SlateModeChangeDetail, SlateOutline, SlateOutlineHeading, SlateUploadedAttachment, SlateWorkspaceMode } from '../public/slate/slate-editor';
@@ -195,7 +195,12 @@
   }
   function closeSettings() {
     settings = null;
-    window.history.replaceState(window.history.state, '', location.pathname + location.search);
+    // Opened in this visit (0.75.0): its pages are entries of the browser's history, so going back
+    // past them closes it and leaves no Settings entry for Forward to reopen.
+    const depth = settingsDepth;
+    settingsDepth = 0;
+    if (depth > 0) window.history.go(-depth);
+    else window.history.replaceState(window.history.state, '', location.pathname + location.search);
   }
 
   function setEditing(on: boolean) {
@@ -293,6 +298,9 @@
   /** Loads a file into this window, replacing the current (clean) document. `quiet` skips the error message. */
   async function loadHere(target: string, { pushHistory = true, quiet = false } = {}) {
     if (!editor) return;
+    // On the site, a panel open over the document (the drawer it was picked in) gives its entry in
+    // the browser's history to the document (0.75.0).
+    let panelEntry = takeOverlayEntry();
     // Leave the live copy of the file shown now (its changes are on the server).
     await stopLive();
     picture = null;
@@ -300,7 +308,13 @@
     try {
       const doc = await backend.files.read(target);
       rememberPlace();
-      if (pushHistory && path) { history = [...history, path]; forward = []; }
+      if (pushHistory && path && doc.path !== path) {
+        history = [...history, path];
+        forward = [];
+        // Before setDocument: the address follows the new path as soon as it is set.
+        if (web) pushDocumentEntry(doc.path, panelEntry);
+        panelEntry = false;
+      }
       setDocument(doc);
       await editor.setMarkdown(doc.text);
       cardsOpened(doc.text);
@@ -322,6 +336,13 @@
       recentFileList.forget(target);
       recent = recentFileList.list();
       if (!quiet) await showError(error);
+    } finally {
+      // No new entry was needed (the same document, or it didn't open): a panel still open keeps
+      // its entry, and one this closed (a picture) goes, as closing it does.
+      if (panelEntry) {
+        if (overlay) overlayEntry = overlay;
+        else dropOverlayEntry();
+      }
     }
   }
 
@@ -1659,8 +1680,142 @@
   });
 
   $effect(() => {
-    if (web) showAddress(path);
+    if (!web) return;
+    showAddress(path);
+    // The entry names its document (a rename or a new file changes it in place).
+    const state = untrack(navState);
+    if (path && state.mtDoc !== path) window.history.replaceState({ ...state, mtDoc: path }, '');
   });
+
+  // ---- The browser's Back and Forward (the website, 0.75.0) ------------------------
+  //
+  // Each document opened is an entry in the browser's history, so the browser's Back and Forward,
+  // a phone's back gesture and the app's own Back and Forward buttons all step through them. A
+  // panel over the document (Folder Properties, a picture, a PDF, the phone's Files drawer) is an
+  // entry too, so Back closes it rather than leaving the page; Settings' pages are #settings/…
+  // entries, which Close goes back past. Entries carry mtIndex (the document's place in the
+  // sequence), mtDoc (its path), mtOverlay (the panel) and mtSettings (how deep into Settings).
+
+  interface NavState { mtIndex?: number; mtDoc?: string; mtOverlay?: string; mtSettings?: number; [key: string]: unknown }
+
+  /** The current entry's place among the documents this page opened. */
+  let navIndex = 0;
+  /** The panel whose entry is on top of the browser's history (not state: the effects below must not re-run on it). */
+  let overlayEntry: string | null = null;
+  /** The app took a panel's entry off itself: the popstate that follows changes nothing. */
+  let closingOverlay = false;
+  /** Settings pages opened in this visit, each an entry: Close goes back this many. */
+  let settingsDepth = 0;
+
+  function navState(): NavState {
+    const state = window.history.state;
+    return state && typeof state === 'object' ? state as NavState : {};
+  }
+
+  /** A new entry for a document opened here (replacing the entry of a panel it was picked in). */
+  function pushDocumentEntry(target: string, replacePanel: boolean) {
+    const address = addressOf(target);
+    if (!address) return;
+    navIndex += 1;
+    const state: NavState = { mtIndex: navIndex, mtDoc: target };
+    if (replacePanel) window.history.replaceState(state, '', address);
+    else window.history.pushState(state, '', address);
+  }
+
+  /** The panel open over the document, which has an entry of its own, or null. */
+  const overlay = $derived(!web ? null
+    : propertiesFor !== null ? 'properties'
+    : picture ? 'picture'
+    : pdf ? 'pdf'
+    : narrow && drawer ? 'drawer'
+    : null);
+
+  $effect(() => {
+    const open = overlay;
+    untrack(() => {
+      if (open && !overlayEntry) {
+        overlayEntry = open;
+        window.history.pushState({ ...navState(), mtOverlay: open }, '', location.href);
+      } else if (open && overlayEntry !== open) {
+        overlayEntry = open;
+        window.history.replaceState({ ...navState(), mtOverlay: open }, '', location.href);
+      } else if (!open && overlayEntry) {
+        dropOverlayEntry();
+      }
+    });
+  });
+
+  /** Takes the panel's entry for a document about to open (true when there was one). */
+  function takeOverlayEntry(): boolean {
+    if (!web || !overlayEntry) return false;
+    overlayEntry = null;
+    return true;
+  }
+
+  /** Goes back past the panel's entry, which the app closed itself. */
+  function dropOverlayEntry() {
+    overlayEntry = null;
+    if (!navState().mtOverlay) return;
+    closingOverlay = true;
+    window.history.back();
+  }
+
+  /** Back or Forward in the browser (or the app's buttons, which use it). */
+  async function onPopState(event: PopStateEvent) {
+    if (closingOverlay) { closingOverlay = false; return; }
+    if (overlayEntry) {
+      // Back with a panel open closes it.
+      overlayEntry = null;
+      propertiesFor = null;
+      picture = null;
+      pdf = null;
+      drawer = null;
+    }
+    const state: NavState = event.state && typeof event.state === 'object' ? event.state : {};
+    // An entry the page didn't make: a #heading or #settings link (hashchange sees to those).
+    if (typeof state.mtIndex !== 'number') return;
+    const steps = state.mtIndex - navIndex;
+    navIndex = state.mtIndex;
+    settingsDepth = typeof state.mtSettings === 'number' ? state.mtSettings : 0;
+    const target = typeof state.mtDoc === 'string' ? state.mtDoc : pathAtAddress();
+    if (!target || target === path) return;
+    if (!(await confirmDiscard(true))) {
+      // Staying on this document: its entry goes back on top.
+      navIndex += 1;
+      window.history.pushState({ mtIndex: navIndex, mtDoc: path }, '', (path && addressOf(path)) || location.href);
+      return;
+    }
+    stepHistory(steps);
+    await loadHere(target, { pushHistory: false });
+  }
+
+  /** Keeps the Back and Forward buttons' lists in step with the browser's move of `steps` documents. */
+  function stepHistory(steps: number) {
+    const leaving = path ? [path] : [];
+    if (steps < 0 && history.length >= -steps) {
+      const skipped = history.slice(history.length + steps + 1).reverse();
+      history = history.slice(0, history.length + steps);
+      forward = [...forward, ...leaving, ...skipped];
+    } else if (steps > 0 && forward.length >= steps) {
+      const skipped = forward.slice(forward.length - steps + 1).reverse();
+      forward = forward.slice(0, forward.length - steps);
+      history = [...history, ...leaving, ...skipped];
+    } else {
+      // History made before a reload: the lists start again from here.
+      history = [...history, ...leaving];
+      forward = [];
+    }
+  }
+
+  /** The address's # changed: a Settings page opened in this visit is an entry Close goes back past. */
+  function noteSettingsEntry(wasOpen: boolean) {
+    if (!web) return;
+    if (settings === null) { settingsDepth = 0; return; }
+    const state = navState();
+    if (typeof state.mtSettings === 'number') { settingsDepth = state.mtSettings; return; }
+    settingsDepth = (wasOpen ? settingsDepth : 0) + 1;
+    window.history.replaceState({ mtIndex: navIndex, mtDoc: path ?? undefined, mtSettings: settingsDepth }, '');
+  }
 
   function toggleActivityLabels() {
     activityLabels = !activityLabels;
@@ -1808,8 +1963,10 @@
   }
 
   function onPageHash() {
+    const wasOpen = settings !== null;
     readSettingsHash();
     readTaskHash();
+    noteSettingsEntry(wasOpen);
     void revealPageAnchor();
   }
 
@@ -1881,6 +2038,8 @@
 
   /** Back and Forward step through the documents opened in this window (links, sidebar, Open). */
   async function goBack() {
+    // On the site the browser's own history leads (0.75.0): its popstate opens the document.
+    if (web) { if (history.length) window.history.back(); return; }
     const previous = history.at(-1);
     if (!previous || !(await confirmDiscard(true))) return;
     const leaving = path;
@@ -1890,6 +2049,7 @@
   }
 
   async function goForward() {
+    if (web) { if (forward.length) window.history.forward(); return; }
     const next = forward.at(-1);
     if (!next || !(await confirmDiscard(true))) return;
     const leaving = path;
@@ -3301,7 +3461,7 @@
       sentForm = { path: file, receipt: result.receipt };
       if (sentBack?.path === file) sentBack = null;
       editor.endFill();
-      // A guided tour waiting for this form carries on (0.72.0).
+      // A guided tour waiting for this form carries on (0.73.0).
       tourRunner.event(`form-submitted ${result.receipt.form}`);
       // Sending it counted as reading it, a quiz was marked or a form sent back was sent again:
       // the dots and the bars catch up.
@@ -5042,7 +5202,7 @@
     return results;
   }
 
-  // ---- Guided tours (0.72.0) -------------------------------------------------------
+  // ---- Guided tours (0.73.0) -------------------------------------------------------
   // lib/demo plays a space's tours/*.md. What a tour changes is staged for this tab only
   // (lib/demo/overlay.ts); the app reads through it, so pages, lists and cards show it.
 
@@ -5103,7 +5263,7 @@
   async function followAppLink(anchor: string): Promise<boolean> {
     const [kind, ...parts] = anchor.split('/');
     if (kind === 'tour' && parts[0]) {
-      // A guided tour (0.72.0): #tour/<id>[/<step>]. What it changes stays in this tab.
+      // A guided tour (0.73.0): #tour/<id>[/<step>]. What it changes stays in this tab.
       if (!openedSpace || !root) { linkProblem('A guided tour plays in a space. Open the space first.'); return true; }
       await tourRunner.start(tourHost, parts[0], parts[1]);
       return true;
@@ -5391,7 +5551,8 @@
 
   /** The mouse's own back and forward buttons. */
   function onMouseUp(event: MouseEvent) {
-    if (event.button !== 3 && event.button !== 4) return;
+    // On the site the browser's own Back and Forward (0.75.0), which come back as popstate.
+    if (web || (event.button !== 3 && event.button !== 4)) return;
     event.preventDefault();
     void once('nav', event.button === 3 ? goBack : goForward);
   }
@@ -5411,6 +5572,8 @@
 
   function onKeydown(event: KeyboardEvent) {
     if (event.altKey && !event.ctrlKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      // On the site the browser goes back itself (0.75.0); its popstate opens the document.
+      if (web) return;
       event.preventDefault();
       void once('nav', event.key === 'ArrowLeft' ? goBack : goForward);
       return;
@@ -5486,6 +5649,14 @@
       cleanups.push(() => { document.removeEventListener('copy', noCopy, true); document.removeEventListener('cut', noCopy, true); });
       addEventListener('hashchange', onPageHash);
       cleanups.push(() => removeEventListener('hashchange', onPageHash));
+      // This entry's place (kept across a reload); a panel's or Settings' from before doesn't hold.
+      const state = navState();
+      navIndex = typeof state.mtIndex === 'number' ? state.mtIndex : 0;
+      settingsDepth = settings !== null && typeof state.mtSettings === 'number' ? state.mtSettings : 0;
+      window.history.replaceState({ mtIndex: navIndex, mtDoc: state.mtDoc, ...(settingsDepth ? { mtSettings: settingsDepth } : {}) }, '');
+      const onPop = (event: PopStateEvent) => void onPopState(event);
+      addEventListener('popstate', onPop);
+      cleanups.push(() => removeEventListener('popstate', onPop));
       void backend.sync.whoami(null).then(text => {
         const who = text ? JSON.parse(text) : null;
         signedIn = who?.signedIn === true;

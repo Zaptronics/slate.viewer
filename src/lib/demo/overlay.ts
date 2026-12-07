@@ -1,4 +1,4 @@
-// A guided tour's staged changes (Viewer 0.72.0). While a tour runs, what the visitor does (a
+// A guided tour's staged changes (Viewer 0.73.0). While a tour runs, what the visitor does (a
 // form they send, a button in a tour's bubble) and what the tour stages for them changes the space
 // for this browser tab only: nothing is saved to the space. The Viewer reads through this overlay,
 // so pages, the Files list and dashboard cards all show the staged state; a card whose source the

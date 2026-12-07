@@ -6,7 +6,7 @@ import { backend as chosen } from '$backend';
 import type { Backend } from './types';
 import { installDemoOverlay } from '../demo/overlay';
 
-// A guided tour's staged changes are read through this backend (Viewer 0.72.0); outside a tour
+// A guided tour's staged changes are read through this backend (Viewer 0.73.0); outside a tour
 // every call goes straight through.
 installDemoOverlay(chosen);
 export const backend: Backend = chosen;
