@@ -44,3 +44,10 @@ export interface SpaceOffer { heading: string; text: string; button: string; hre
  * footer is never part of the document. `label` names it in Folder Properties' footer hint.
  */
 export interface FooterMark { label: string; render: () => Node }
+/**
+ * Guide characters beside a guided tour's bubble (Viewer 0.72.0). The public edition shows the
+ * bubble alone; an edition may draw its own characters: `who` speaks this step (a name from the
+ * tour's cast, or 'agent'), `cameo` says a line too, `finished` on the closing card.
+ */
+export interface TourGuideProps { who: string; cameo?: string; finished: boolean; cast: string[] }
+export interface TourGuide { component: Component<TourGuideProps> }

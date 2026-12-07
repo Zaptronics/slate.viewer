@@ -440,6 +440,19 @@ The app only runs `mtsync` commands; it never reads mtsync's settings, sign-in o
 - **Accounts.** mtsync signs a computer in as one Metatrash account, and every space syncs as it. Open Space names the
   account (`mtsync whoami`, mtsync and Metatrash 0.49.1) and offers **Switch Account…**, which runs `mtsync login` again
   for the browser to sign in as someone else.
+- **Guided tours** (0.72.0). A space can hold guided tours: Markdown files in its `tours/` folder whose front matter
+  lists the steps (who speaks, what they say, the page to open, what the bubble points at, a form to fill in, a button
+  to press). A link `#tour/<id>[/<step>]` in a page, or at the end of a page's address on the website, starts one. A
+  bubble plays the steps over the app with Back, Next (or the step's own button), Explore and Exit; on a phone it is a
+  sheet along the bottom. Everything the visitor does in a tour, and everything a step stages for them (`stage`:
+  write, set, set-row, append, remove, remove-rows), is kept in the browser tab only and saved to nobody: forms sent
+  in a tour are filed in the tab, pages, the Files list and dashboard cards read through those changes (a card whose
+  source changed is answered in the browser by a port of Metatrash's query), and Exit or closing the tab forgets them.
+  Tours point at parts of the app by name (`doc`, `properties`, `form-submit`, `card:<title>`, `heading:<text>`,
+  `panel-<id>`, or any `data-tour` name), never by CSS. An edition may draw guide characters beside the bubble
+  (`tourGuide`). The format is written up for people in a tour space's `tours/README.md` (the Grandiose Bridges demo
+  space has one). Logic: `src/lib/demo/` (`runner.svelte.ts`, `tours.ts`, `overlay.ts`, `query.ts`, `yaml.ts`,
+  `anchors.ts`, `TourBubble.svelte`). Keep `query.ts` in step with Metatrash's `dashboard_query.go`.
 
 ### Documents
 

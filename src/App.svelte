@@ -63,6 +63,9 @@
   import { merge3 } from './lib/merge';
   import { LiveLink, type LiveStatus } from './lib/live';
   import { describeAuthor } from './lib/history';
+  import TourBubble from './lib/demo/TourBubble.svelte';
+  import { tourRunner, type TourHost } from './lib/demo/runner.svelte';
+  import { onDemoChange } from './lib/demo/overlay';
 
   /** The open folder is a Metatrash space that mtsync keeps in sync. */
   interface OpenedSpace { space: string; server: string; access: string; folder: string; state: string }
@@ -1621,6 +1624,7 @@
   // ---- Sidebar sections --------------------------------------------------------
 
   function setSection(id: SectionId, on: boolean) {
+    if (on) tourRunner.event(`panel-opened ${id}`);
     if (sections[id] === on) return;
     sections = { ...sections, [id]: on };
     // Only this section's change is saved, so another window's changes to the others are kept.
@@ -1630,6 +1634,7 @@
   }
 
   function toggleSection(id: SectionId) {
+    if (narrow && drawer !== id) tourRunner.event(`panel-opened ${id}`);
     if (narrow) drawer = drawer === id ? null : id;
     // On but folded away (a document without headings): show it, rather than turn it off.
     else if (id === 'outline' && sections.outline && !navShown) navAnyway = true;
@@ -1694,7 +1699,7 @@
   }
 
   /** App links (#settings/…, #properties/…, #panel/…, #command/…), which aren't places in the document. */
-  const isAppAnchor = (anchor: string) => /^(settings|properties|panel|command)(\/|$)/.test(anchor);
+  const isAppAnchor = (anchor: string) => /^(settings|properties|panel|command|tour)(\/|$)/.test(anchor);
 
   /**
    * On the site: puts the #anchor shown in the address bar (without a new history entry or a
@@ -1748,6 +1753,13 @@
    * instead of where the reader last left it (0.34.3). Waits a frame so the document is drawn.
    */
   async function revealPageAnchor() {
+    // An address ending in #tour/<id> (Try It Live on the home page) starts that guided tour.
+    const raw = web ? decodeURIComponent(location.hash.slice(1)) : '';
+    if (raw.startsWith('tour/') && openedSpace && root) {
+      window.history.replaceState(window.history.state, '', location.pathname + location.search);
+      await followAppLink(raw);
+      return;
+    }
     const anchor = web ? pageAnchor() : '';
     if (!anchor) return;
     await tick();
@@ -3249,6 +3261,8 @@
       sentForm = { path: file, receipt: result.receipt };
       if (sentBack?.path === file) sentBack = null;
       editor.endFill();
+      // A guided tour waiting for this form carries on (0.72.0).
+      tourRunner.event(`form-submitted ${result.receipt.form}`);
       // Sending it counted as reading it, a quiz was marked or a form sent back was sent again:
       // the dots and the bars catch up.
       void loadPolicies();
@@ -4968,6 +4982,41 @@
     return results;
   }
 
+  // ---- Guided tours (0.72.0) -------------------------------------------------------
+  // lib/demo plays a space's tours/*.md. What a tour changes is staged for this tab only
+  // (lib/demo/overlay.ts); the app reads through it, so pages, lists and cards show it.
+
+  const tourHost: TourHost = {
+    root: () => (openedSpace ? root : null),
+    files: () => folderFiles,
+    read: async rel => (await backend.files.read(joinPath(root!, rel))).text,
+    open: async rel => {
+      if (!root) return;
+      const target = joinPath(root, rel);
+      if (path && sameFolder(path, target)) await loadHere(target, { pushHistory: false, quiet: true });
+      else await openDocument(target);
+    },
+    panel: id => {
+      if (!SECTION_IDS.includes(id as SectionId)) return;
+      if (narrow) drawer = id as SectionId;
+      else setSection(id as SectionId, true);
+    },
+    reload: async () => {
+      await refreshFolder();
+      if (path && !dirty) await loadHere(path, { pushHistory: false, quiet: true });
+    },
+    prefill: (rel, answers, note) => {
+      if (root) saveDraft(joinPath(root, rel), answers, note);
+    },
+  };
+
+  // Staged changes (a tour's step, Exit): read the page and the list again.
+  $effect(() => onDemoChange(() => { void tourHost.reload(); }));
+  // A tour this tab was playing carries on after a reload, once the space's files are listed.
+  $effect(() => {
+    if (openedSpace && root && folderFiles.length) untrack(() => void tourRunner.resume(tourHost));
+  });
+
   // ---- Links that work the app ------------------------------------------------------
   //
   // A document can link to a part of the app (0.34.1): #panel/<files|search|outline|history>[/open|/close],
@@ -4993,6 +5042,12 @@
   /** Follows #panel/…, #properties/… and #command/…; false for any other anchor. */
   async function followAppLink(anchor: string): Promise<boolean> {
     const [kind, ...parts] = anchor.split('/');
+    if (kind === 'tour' && parts[0]) {
+      // A guided tour (0.72.0): #tour/<id>[/<step>]. What it changes stays in this tab.
+      if (!openedSpace || !root) { linkProblem('A guided tour plays in a space. Open the space first.'); return true; }
+      await tourRunner.start(tourHost, parts[0], parts[1]);
+      return true;
+    }
     if (kind === 'panel' && parts.length) {
       const id = parts[0] as SectionId;
       if (!SECTION_IDS.includes(id)) { linkProblem(`There is no ${parts[0]} panel. The panels are ${SECTION_IDS.join(', ')}.`); return true; }
@@ -5778,7 +5833,7 @@
       />
     {/if}
     <div class="host-area">
-      <div class="host" bind:this={host}></div>
+      <div class="host" data-tour="doc" bind:this={host}></div>
       {#if gridShown && path}
         <CsvGrid text={gridText} fileName={path} editable={gridEditable} onChange={text => void onGridChange(text)} />
       {/if}
@@ -5871,6 +5926,10 @@
     onRememberPositions={toggleRememberPositions}
     onForgetPositions={() => void forgetPositions()}
   />
+{/if}
+
+{#if openedSpace}
+  <TourBubble {narrow} />
 {/if}
 
 {#if updateDialog}

@@ -1,0 +1,37 @@
+// What a tour step can point at (Viewer 0.72.0). Tours name parts of the app by these names, not
+// by CSS, so the Viewer can move things without breaking every tour: keep them working.
+//   doc                  the open page
+//   properties           the page's front matter (Properties) line
+//   form-submit          the Send button of the form being filled in
+//   card:<title>         the dashboard card with that title
+//   heading:<text>       the heading with that text
+//   panel-<id>           the side panel's button: files, search, outline, history
+//   any other name       the element with data-tour="<name>"
+
+const norm = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+export function findAnchor(point: string | undefined): HTMLElement | null {
+  if (!point) return null;
+  const doc = document.querySelector<HTMLElement>('[data-tour="doc"]');
+  const within = doc ?? document.body;
+  if (point === 'doc') return doc;
+  if (point === 'properties') return within.querySelector<HTMLElement>('.cm-slate-front-matter') ?? doc;
+  if (point === 'form-submit') {
+    const send = document.querySelector<HTMLElement>('#fillSubmit');
+    return send && !send.hidden && send.offsetParent ? send : null;
+  }
+  if (point.startsWith('card:')) {
+    const want = norm(point.slice(5));
+    for (const title of within.querySelectorAll<HTMLElement>('.slate-card-title')) {
+      if (norm(title.textContent) === want) return title.closest<HTMLElement>('.slate-card') ?? title;
+    }
+    return null;
+  }
+  if (point.startsWith('heading:')) {
+    const want = norm(point.slice(8));
+    for (const h of within.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')) if (norm(h.textContent) === want) return h;
+    return null;
+  }
+  if (point.startsWith('panel-')) return document.querySelector<HTMLElement>(`[data-section="${CSS.escape(point.slice(6))}"]`);
+  return document.querySelector<HTMLElement>(`[data-tour="${CSS.escape(point)}"]`);
+}

@@ -1,0 +1,215 @@
+<script lang="ts">
+  // The guided tour's bubble (Viewer 0.72.0): who speaks and what they say, pointing at the part of
+  // the app the step is about, with Back, Next or the step's own button, and Exit. It never covers
+  // the part it points at; on a phone it is a sheet along the bottom. An edition may draw guide
+  // characters beside it (tourGuide in $edition); without one the bubble stands alone.
+  import { onDestroy } from 'svelte';
+  import { tourGuide } from '$edition';
+  import { tourRunner as runner } from './runner.svelte';
+  import { findAnchor } from './anchors';
+
+  interface Props { narrow: boolean }
+  let { narrow }: Props = $props();
+
+  let bubble = $state<HTMLElement | null>(null);
+  let target = $state<DOMRect | null>(null);
+  let place = $state<{ top: number; left: number } | null>(null);
+  let scrolledFor = -1;
+
+  const step = $derived(runner.step);
+  const names: Record<string, string> = { agent: 'Agent' };
+  const speaker = (who: string) => names[who] ?? (who ? who[0].toUpperCase() + who.slice(1) : '');
+
+  /** Finds the step's anchor and places the bubble beside it, out of its way. */
+  function measure() {
+    const current = runner.step;
+    if (!runner.tour || !current || runner.folded) { target = null; place = null; return; }
+    const element = runner.finished ? null : findAnchor(current.point);
+    if (element && scrolledFor !== runner.generation) {
+      scrolledFor = runner.generation;
+      element.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    }
+    target = element ? element.getBoundingClientRect() : null;
+    if (narrow || !bubble) { place = null; return; }
+    const w = bubble.offsetWidth || 360;
+    const h = bubble.offsetHeight || 180;
+    const gap = 14;
+    const vw = innerWidth;
+    const vh = innerHeight;
+    if (!target || (target.width > vw * 0.6 && target.height > vh * 0.5)) {
+      // Nothing to point at, or the whole page: the lower right corner.
+      place = { top: vh - h - 24, left: vw - w - 24 };
+      return;
+    }
+    const clampX = (x: number) => Math.max(12, Math.min(vw - w - 12, x));
+    const clampY = (y: number) => Math.max(12, Math.min(vh - h - 12, y));
+    if (target.bottom + gap + h < vh) place = { top: target.bottom + gap, left: clampX(target.left) };
+    else if (target.top - gap - h > 0) place = { top: target.top - gap - h, left: clampX(target.left) };
+    else if (target.right + gap + w < vw) place = { top: clampY(target.top), left: target.right + gap };
+    else place = { top: clampY(target.top), left: clampX(target.left - gap - w) };
+  }
+
+  // The page draws after the step opens it, and cards come in later: look again for a while.
+  const timer = setInterval(measure, 400);
+  onDestroy(() => clearInterval(timer));
+  $effect(() => {
+    void [runner.generation, runner.index, runner.folded, runner.finished, narrow, bubble];
+    requestAnimationFrame(measure);
+  });
+  $effect(() => {
+    const onMove = () => measure();
+    addEventListener('resize', onMove);
+    addEventListener('scroll', onMove, true);
+    return () => { removeEventListener('resize', onMove); removeEventListener('scroll', onMove, true); };
+  });
+
+  function onKey(event: KeyboardEvent) {
+    if (event.key === 'Escape' && runner.tour && !runner.folded) { event.stopPropagation(); runner.fold(true); }
+  }
+
+  const waitHint = (wait: string | undefined) => {
+    if (!wait) return '';
+    if (wait.startsWith('form-submitted')) return 'Choose Send on the form to carry on.';
+    if (wait.startsWith('panel-opened')) return `Open ${wait.split(' ')[1] ?? 'the panel'} on the left to carry on.`;
+    return '';
+  };
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+{#if runner.tour && runner.folded}
+  <button class="tour-pill" type="button" onclick={() => runner.fold(false)}>Guided demo: {runner.tour.title} · Resume</button>
+{:else if runner.tour && step}
+  {#if target && !runner.finished}
+    <div class="tour-ring" aria-hidden="true" style:top="{target.top - 6}px" style:left="{target.left - 6}px" style:width="{target.width + 12}px" style:height="{target.height + 12}px"></div>
+  {/if}
+  <div
+    class="tour-bubble"
+    class:sheet={narrow}
+    bind:this={bubble}
+    role="dialog"
+    aria-label="Guided demo: {runner.tour.title}"
+    style:top={place ? `${place.top}px` : null}
+    style:left={place ? `${place.left}px` : null}
+  >
+    {#if tourGuide}
+      {@const Guide = tourGuide.component}
+      <div class="tour-guide"><Guide who={runner.finished ? step.who : step.who} cameo={runner.finished ? undefined : step.cameo?.who} finished={runner.finished} cast={runner.tour.cast} /></div>
+    {/if}
+    <div class="tour-head">
+      <span class="tour-title">{runner.tour.title}</span>
+      <span class="tour-count">{runner.finished ? 'Done' : `${runner.index + 1} of ${runner.count}`}</span>
+    </div>
+    {#if runner.finished}
+      <p class="tour-line"><strong>{speaker(step.who)}:</strong> {step.say}</p>
+      {#if step.links.length}
+        <ul class="tour-links">
+          {#each step.links as link (link.path)}
+            <li><button type="button" class="link" onclick={() => runner.openLink(link.path)}>{link.label}</button></li>
+          {/each}
+        </ul>
+      {/if}
+      <div class="tour-buttons">
+        <button type="button" onclick={() => runner.restart()}>Start Again</button>
+        <button type="button" onclick={() => runner.fold(true)}>Explore Freely</button>
+        <button type="button" class="primary" onclick={() => runner.exit()}>Finish</button>
+      </div>
+    {:else}
+      <p class="tour-line"><strong>{speaker(step.who)}:</strong> {step.say}</p>
+      {#if step.cameo}
+        <p class="tour-line cameo"><strong>{speaker(step.cameo.who)}:</strong> {step.cameo.say}</p>
+      {/if}
+      {#if runner.problem}<p class="tour-problem" role="alert">{runner.problem}</p>{/if}
+      {#if waitHint(step.wait)}<p class="tour-hint">{waitHint(step.wait)}</p>{/if}
+      <div class="tour-buttons">
+        <button type="button" disabled={runner.index === 0 || runner.busy} onclick={() => runner.back()}>Back</button>
+        {#if step.action}
+          <button type="button" class="primary" disabled={runner.busy} onclick={() => runner.act()}>{step.action}</button>
+        {:else if step.wait}
+          <button type="button" disabled={runner.busy} onclick={() => runner.next()} title="Do this step for me and carry on">Skip</button>
+        {:else}
+          <button type="button" class="primary" disabled={runner.busy} onclick={() => runner.next()}>{step.done || runner.index === runner.count - 1 ? 'Finish' : 'Next'}</button>
+        {/if}
+        <span class="spacer"></span>
+        <button type="button" class="quiet" onclick={() => runner.fold(true)} title="Hide the guide and look around; your place is kept">Explore</button>
+        <button type="button" class="quiet" onclick={() => runner.exit()} title="End the demo and forget its changes">Exit</button>
+      </div>
+    {/if}
+    <p class="tour-note">Demo: what you do here is kept in this tab only and saved for nobody.</p>
+  </div>
+{:else if runner.problem}
+  <div class="tour-bubble error" role="alert">
+    <p class="tour-line">{runner.problem}</p>
+    <div class="tour-buttons"><button type="button" onclick={() => (runner.problem = '')}>Close</button></div>
+  </div>
+{/if}
+
+<style>
+  .tour-bubble {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    z-index: 900;
+    width: min(380px, calc(100vw - 24px));
+    box-sizing: border-box;
+    padding: 14px 16px 10px;
+    border-radius: 12px;
+    background: var(--bg, #fff);
+    color: var(--fg, #1f2328);
+    border: 1px solid var(--border, #d0d7de);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .tour-bubble[style*='top'] { right: auto; bottom: auto; }
+  .tour-bubble.sheet {
+    left: 0 !important;
+    right: 0;
+    top: auto !important;
+    bottom: 0;
+    width: 100%;
+    border-radius: 14px 14px 0 0;
+  }
+  .tour-guide { margin: -4px 0 6px; }
+  .tour-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; opacity: 0.75; margin-bottom: 6px; }
+  .tour-title { font-weight: 600; }
+  .tour-line { margin: 0 0 8px; }
+  .tour-line.cameo { padding-left: 10px; border-left: 3px solid var(--accent, #0969da); }
+  .tour-hint { margin: 0 0 8px; font-size: 13px; opacity: 0.8; }
+  .tour-problem { margin: 0 0 8px; color: #cf222e; font-size: 13px; }
+  .tour-links { margin: 0 0 8px; padding-left: 18px; }
+  .tour-buttons { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .tour-buttons .spacer { flex: 1; }
+  .tour-buttons button { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border, #d0d7de); background: transparent; color: inherit; cursor: pointer; }
+  .tour-buttons button.primary { background: var(--accent, #0969da); border-color: var(--accent, #0969da); color: #fff; }
+  .tour-buttons button.quiet { border-color: transparent; opacity: 0.8; }
+  .tour-buttons button:disabled { opacity: 0.45; cursor: default; }
+  button.link { border: 0; padding: 0; background: none; color: var(--accent, #0969da); text-decoration: underline; cursor: pointer; font: inherit; }
+  .tour-note { margin: 8px 0 0; font-size: 11px; opacity: 0.6; }
+  .tour-ring {
+    position: fixed;
+    z-index: 899;
+    pointer-events: none;
+    border-radius: 8px;
+    box-shadow: 0 0 0 3px var(--accent, #0969da), 0 0 0 9999px rgba(0, 0, 0, 0.08);
+    transition: top 0.25s, left 0.25s, width 0.25s, height 0.25s;
+  }
+  .tour-pill {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 900;
+    font: inherit;
+    font-size: 13px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--accent, #0969da);
+    background: var(--bg, #fff);
+    color: var(--accent, #0969da);
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tour-ring { transition: none; }
+  }
+</style>
