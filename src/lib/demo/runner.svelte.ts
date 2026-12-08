@@ -3,7 +3,7 @@
 // the visitor did (a form sent, a panel opened) with event(). Steps that wait for the visitor
 // move on when the matching event arrives; others have a Next button.
 
-import { demoSession, endDemo, setDemoStep, startDemo } from './overlay';
+import { demoSession, endDemo, setDemoFolded, setDemoStep, startDemo } from './overlay';
 import { fill, parseTour, runStage, tourFiles, type Tour, type TourStep } from './tours';
 
 export interface TourHost {
@@ -12,8 +12,14 @@ export interface TourHost {
   /** The open space's files, relative to root. */
   files(): string[];
   read(rel: string): Promise<string>;
-  /** Opens a file of the space (relative to root). */
+  /** Opens a file of the space (relative to root), at its top: a tour never picks up an old scroll place. */
   open(rel: string): Promise<void>;
+  /** The open file, relative to root, or null. */
+  current(): string | null;
+  /** Shows the page for reading (Preview); answers the mode it was in when that was another (0.78.0). */
+  reading(): Promise<string | null>;
+  /** Puts the mode the visitor had before the tour back. */
+  restoreMode(mode: string): Promise<void>;
   /** Opens a side panel: files, search, outline or history. */
   panel(id: string): void;
   /** Reads the open page and the file list again after staged changes. */
@@ -34,6 +40,8 @@ class TourRunner {
   /** Bumped on every step change, so the bubble finds its anchor again. */
   generation = $state(0);
   private host: TourHost | null = null;
+  /** The mode (Edit, Source) the visitor was in when the tour started: back at Exit. */
+  private returnMode: string | null = null;
 
   get step(): TourStep | null { return this.tour?.steps[this.index] ?? null; }
   get count(): number { return this.tour?.steps.length ?? 0; }
@@ -57,6 +65,7 @@ class TourRunner {
       return;
     }
     startDemo(root, tour.file);
+    this.returnMode = (await host.reading()) ?? this.returnMode;
     this.busy = true;
     try { await runStage(tour.setup); } catch (error) { this.problem = `The tour couldn't set up: ${(error as Error).message}`; }
     finally { this.busy = false; }
@@ -78,7 +87,23 @@ class TourRunner {
       return;
     }
     this.index = Math.min(running.step, this.tour.steps.length - 1);
-    this.generation++;
+    this.folded = !!running.folded;
+    // Back on the step's own page (0.78.0): a reload after Back, or a page left meanwhile, would
+    // otherwise show this step's bubble over some other page.
+    if (this.folded) this.generation++;
+    else await this.enter(this.index, false);
+  }
+
+  /** The page step `i` happens on: its own, else the last one an earlier step opened, else the start. */
+  private pageFor(i: number): string | null {
+    const tour = this.tour;
+    if (!tour) return null;
+    for (let j = i; j >= 0; j--) {
+      const step = tour.steps[j];
+      if (step.open) return fill(step.open);
+      if (j < i && step.thenOpen) return fill(step.thenOpen);
+    }
+    return tour.start ? fill(tour.start) : null;
   }
 
   private async find(id: string): Promise<Tour> {
@@ -108,11 +133,17 @@ class TourRunner {
     this.busy = true;
     try {
       if (fresh && !step.wait && step.stage.length) await runStage(step.stage);
-      if (step.prefill && step.open) {
+      await host.reading();
+      const page = this.pageFor(this.index);
+      const here = host.current()?.toLowerCase() ?? null;
+      // Coming back to a step (Back, Resume, a reload) leaves its page alone when it is already open,
+      // so a form being filled in keeps what the visitor typed.
+      const move = !!page && (fresh && !!step.open || here !== page.toLowerCase());
+      if (move && step.prefill && step.open) {
         const answers = Object.fromEntries(Object.entries(step.prefill).map(([k, v]) => [k, Array.isArray(v) ? v.map(x => fill(x)) : fill(v)]));
         host.prefill(fill(step.open), answers, 'Filled in for the tour. Change anything you like, then choose Send.');
       }
-      if (step.open) await host.open(fill(step.open));
+      if (move) await host.open(page!);
       else if (fresh && !step.wait && step.stage.length) await host.reload();
       if (step.panel) host.panel(step.panel);
     } catch (error) {
@@ -164,9 +195,17 @@ class TourRunner {
   /** The action button in the bubble. */
   act() { this.event('action'); }
 
-  fold(folded: boolean) {
+  /** Explore Freely folds the bubble away; Resume takes the visitor back to the step's page (0.78.0). */
+  async fold(folded: boolean) {
     this.folded = folded;
-    this.generation++;
+    setDemoFolded(folded);
+    if (folded) this.generation++;
+    else await this.enter(this.index, false);
+  }
+
+  /** The browser's Back or Forward while a tour shows (0.78.0): the visitor left it, so it folds away. */
+  navigatedAway() {
+    if (this.tour && !this.folded && !this.busy) void this.fold(true);
   }
 
   /** Ends the tour; `clear` forgets the staged changes too (the default when leaving). */
@@ -176,6 +215,27 @@ class TourRunner {
     this.folded = false;
     endDemo();
     await this.host?.reload();
+    const mode = this.returnMode;
+    this.returnMode = null;
+    if (mode) await this.host?.restoreMode(mode);
+  }
+
+  /** Finish: ends the tour and opens its `finish` page, when it names one (0.78.0). */
+  async finish() {
+    const page = this.tour?.finish;
+    const host = this.host;
+    await this.exit();
+    if (page && host) await host.open(fill(page));
+  }
+
+  /** The closing card's next tour (0.78.0): this one's changes go, the next one starts fresh. */
+  async startNext() {
+    const next = this.tour?.next;
+    const host = this.host;
+    if (!next || !host) return;
+    endDemo();
+    this.tour = null;
+    await this.start(host, next.tour);
   }
 
   async restart() {

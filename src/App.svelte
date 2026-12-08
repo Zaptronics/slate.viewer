@@ -301,7 +301,7 @@
   }
 
   /** Loads a file into this window, replacing the current (clean) document. `quiet` skips the error message. */
-  async function loadHere(target: string, { pushHistory = true, quiet = false } = {}) {
+  async function loadHere(target: string, { pushHistory = true, quiet = false, atTop = false } = {}) {
     if (!editor) return;
     // On the site, a panel open over the document (the drawer it was picked in) gives its entry in
     // the browser's history to the document (0.75.0).
@@ -330,7 +330,8 @@
       // With autosave on, edit it live with anyone else who has it open (0.72.0).
       await startLive(doc.path);
       // A saved folder place (opening a folder, a new launch) puts its own view back after this.
-      if (!restoring) await showDocumentPlace();
+      // A guided tour's page opens at its top (0.78.0), never at the place last left.
+      if (!restoring) await showDocumentPlace(atTop);
       checkForm();
       recentFileList.remember(doc.path);
       recent = recentFileList.list();
@@ -499,9 +500,9 @@
    * Shows a document just loaded where it was left, or at its top the first time (0.34.1).
    * Before, the view kept the last document's scroll, the same for every document.
    */
-  async function showDocumentPlace() {
+  async function showDocumentPlace(atTop = false) {
     if (!editor || !path) return;
-    const view = rememberPositions ? documentView(path) : null;
+    const view = rememberPositions && !atTop ? documentView(path) : null;
     const length = editor.getMarkdown().length;
     const lines = editor.getMarkdown().split('\n').length;
     const selection = view?.selection && view.selection[1] <= length ? view.selection : ([0, 0] as [number, number]);
@@ -1782,6 +1783,8 @@
     const state: NavState = event.state && typeof event.state === 'object' ? event.state : {};
     // An entry the page didn't make: a #heading or #settings link (hashchange sees to those).
     if (typeof state.mtIndex !== 'number') return;
+    // Back or Forward to another document leaves a guided tour: its bubble folds away (0.78.0).
+    tourRunner.navigatedAway();
     const steps = state.mtIndex - navIndex;
     navIndex = state.mtIndex;
     settingsDepth = typeof state.mtSettings === 'number' ? state.mtSettings : 0;
@@ -5234,8 +5237,22 @@
     open: async rel => {
       if (!root) return;
       const target = joinPath(root, rel);
-      if (path && sameFolder(path, target)) await loadHere(target, { pushHistory: false, quiet: true });
+      if (path && target.toLowerCase() === path.toLowerCase()) await loadHere(target, { pushHistory: false, quiet: true, atTop: true });
+      else if (!dirty) await loadHere(target, { atTop: true });
       else await openDocument(target);
+      await tourHost.reading();
+    },
+    current: () => (root && path ? relativeIn(root, path) : null),
+    reading: async () => {
+      // Edit and Source get in a tour's way (0.78.0): it reads the page in Preview.
+      if (!editor) return null;
+      const mode = editor.getWorkspaceMode();
+      if (mode === 'preview') return null;
+      await setMode('preview');
+      return mode;
+    },
+    restoreMode: async mode => {
+      if (mode === 'edit' || mode === 'source') await setMode(mode);
     },
     panel: id => {
       if (!SECTION_IDS.includes(id as SectionId)) return;

@@ -24,6 +24,10 @@ export interface DemoSession {
   files: Record<string, StagedFile>;
   /** The answers of the last form sent during the tour, for {{form.…}}. */
   form: Record<string, unknown>;
+  /** Every form's answers by form id, for {{form.<id>.…}} (0.78.0): a later form doesn't hide an earlier one's. */
+  forms?: Record<string, Record<string, unknown>>;
+  /** The bubble is folded away (Explore Freely, or the browser's Back): kept across a reload (0.78.0). */
+  folded?: boolean;
   startedAt: number;
 }
 
@@ -68,9 +72,16 @@ export function setDemoStep(step: number) {
   save();
 }
 
-export function setDemoForm(answers: Record<string, unknown>) {
+export function setDemoForm(answers: Record<string, unknown>, formId = '') {
   if (!session) return;
   session.form = answers;
+  if (formId) session.forms = { ...(session.forms ?? {}), [formId]: answers };
+  save();
+}
+
+export function setDemoFolded(folded: boolean) {
+  if (!session) return;
+  session.folded = folded;
   save();
 }
 
@@ -242,7 +253,7 @@ async function fileStagedCopy(rel: string, answers: Record<string, unknown>): Pr
   for (const [k, v] of Object.entries(answers)) lines.push('', `${k}: **${Array.isArray(v) ? v.join(', ') : String(v ?? '')}**`);
   const text = lines.join('\n') + '\n';
   stageText(path, text);
-  setDemoForm(answers);
+  setDemoForm(answers, formId);
   return { id, form: formId, title: keys.title || formId, template: rel, revision: '', target: path, submittedAt: now.toISOString(), status: 'submitted', text, answers: answers as Receipt['answers'] };
 }
 

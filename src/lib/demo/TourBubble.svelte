@@ -15,6 +15,8 @@
   let target = $state<DOMRect | null>(null);
   let place = $state<{ top: number; left: number } | null>(null);
   let scrolledFor = -1;
+  let scrolledAt = 0;
+  let settled = false;
 
   const step = $derived(runner.step);
   const names: Record<string, string> = { agent: 'Agent' };
@@ -25,9 +27,16 @@
     const current = runner.step;
     if (!runner.tour || !current || runner.folded) { target = null; place = null; return; }
     const element = runner.finished ? null : findAnchor(current.point);
-    if (element && scrolledFor !== runner.generation) {
-      scrolledFor = runner.generation;
-      element.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    if (scrolledFor !== runner.generation) { scrolledFor = runner.generation; scrolledAt = Date.now(); settled = false; }
+    if (element && !settled && Date.now() - scrolledAt < 3000) {
+      // Brought into view, and again for a few seconds while the page settles (0.78.0): a page that
+      // opens at its top, or cards drawn late, can move it out of sight after the first look. Once
+      // it has been in view the visitor's own scrolling is left alone.
+      const box = element.getBoundingClientRect();
+      const tall = box.height > innerHeight * 0.6;
+      const inView = tall ? box.top >= 0 && box.top < innerHeight * 0.5 : box.top >= 0 && box.bottom <= innerHeight;
+      if (inView) settled = true;
+      else element.scrollIntoView({ block: tall ? 'start' : 'center', behavior: 'auto' });
     }
     target = element ? element.getBoundingClientRect() : null;
     if (narrow || !bubble) { place = null; return; }
@@ -109,10 +118,15 @@
           {/each}
         </ul>
       {/if}
+      {#if runner.tour.next}
+        <div class="tour-buttons">
+          <button type="button" class="primary" onclick={() => runner.startNext()}>Next: {runner.tour.next.title} →</button>
+        </div>
+      {/if}
       <div class="tour-buttons">
         <button type="button" onclick={() => runner.restart()}>Start Again</button>
         <button type="button" onclick={() => runner.fold(true)}>Explore Freely</button>
-        <button type="button" class="primary" onclick={() => runner.exit()}>Finish</button>
+        <button type="button" class:primary={!runner.tour.next} onclick={() => runner.finish()}>Finish</button>
       </div>
     {:else}
       <p class="tour-line"><strong>{speaker(step.who)}:</strong> {step.say}</p>

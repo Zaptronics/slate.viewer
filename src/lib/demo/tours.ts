@@ -41,6 +41,10 @@ export interface Tour {
   summary: string;
   cast: string[];
   start?: string;
+  /** The tour offered when this one ends (0.78.0): `next: { tour: <id>, title: <shown> }`. */
+  next?: { tour: string; title: string };
+  /** The page Finish opens (0.78.0); without it Finish leaves the visitor where they are. */
+  finish?: string;
   setup: TourOp[];
   steps: TourStep[];
 }
@@ -99,6 +103,8 @@ export function parseTour(file: string, text: string): Tour {
     summary: str(front.summary),
     cast: arr(front.cast).map(str).filter(Boolean),
     ...(str(front.start) ? { start: str(front.start) } : {}),
+    ...(str(obj(front.next).tour) ? { next: { tour: str(obj(front.next).tour), title: str(obj(front.next).title) || str(obj(front.next).tour) } } : {}),
+    ...(str(front.finish) ? { finish: str(front.finish) } : {}),
     setup: ops(front.setup),
     steps,
   };
@@ -115,9 +121,13 @@ export function tourFiles(files: string[]): string[] {
 const pad = (n: number) => String(n).padStart(2, '0');
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-/** Fills {{today}}, {{today+N}}, {{friday}}, {{month}} and {{form.field|fallback}}. */
+/**
+ * Fills {{today}}, {{today+N}}, {{friday}}, {{month}}, {{form.field|fallback}} (the last form sent) and
+ * {{form.<form id>.field|fallback}} (that form's answers, 0.78.0).
+ */
 export function fill(text: string, now = new Date()): string {
   const form = demoSession()?.form ?? {};
+  const forms = demoSession()?.forms ?? {};
   return text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (whole, expr: string) => {
     const [name, fallback] = expr.split('|');
     const key = name.trim();
@@ -135,7 +145,10 @@ export function fill(text: string, now = new Date()): string {
     }
     if (key === 'month') return ymd(now).slice(0, 7);
     if (key.startsWith('form.')) {
-      const v = form[key.slice(5)];
+      const rest = key.slice(5);
+      const dot = rest.lastIndexOf('.');
+      const named = dot > 0 ? forms[rest.slice(0, dot)] : undefined;
+      const v = named ? named[rest.slice(dot + 1)] : dot > 0 && !(rest in form) ? undefined : form[rest];
       const s = Array.isArray(v) ? v.join(', ') : v === undefined || v === null ? '' : String(v);
       return s.trim() ? s : (fallback ?? '').trim();
     }

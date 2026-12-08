@@ -5,6 +5,7 @@
 //   form-submit          the Send button of the form being filled in
 //   card:<title>         the dashboard card with that title
 //   heading:<text>       the heading with that text
+//   row:<text>           the table row or list item (a card's too) holding that text (0.78.0)
 //   panel-<id>           the side panel's button: files, search, outline, history
 //   any other name       the element with data-tour="<name>"
 
@@ -31,6 +32,13 @@ export function findAnchor(point: string | undefined): HTMLElement | null {
     const want = norm(point.slice(8));
     for (const h of within.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')) if (norm(h.textContent) === want) return h;
     return null;
+  }
+  if (point.startsWith('row:')) {
+    const want = norm(point.slice(4));
+    let found: HTMLElement | null = null;
+    // The innermost match: a row of a table inside a list item wins over the item.
+    for (const row of within.querySelectorAll<HTMLElement>('tr, li')) if (norm(row.textContent).includes(want)) found = row;
+    return found;
   }
   if (point.startsWith('panel-')) return document.querySelector<HTMLElement>(`[data-section="${CSS.escape(point.slice(6))}"]`);
   return document.querySelector<HTMLElement>(`[data-tour="${CSS.escape(point)}"]`);

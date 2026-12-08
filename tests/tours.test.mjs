@@ -84,3 +84,23 @@ test('sources resolve like Metatrash', () => {
   assert.equal(matchPattern('guides/**/*.md', 'guides/a/b/c.md'), true);
   assert.equal(matchPattern('forms/*.md', 'forms/a/b.md'), false);
 });
+
+test('{{form.<form id>.field}} reads that form, so a later form does not hide it (0.78.0)', async () => {
+  // tours.ts and overlay.ts import without extensions (as Vite does): bundle them for node first.
+  const { build } = await import('esbuild');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const out = join(mkdtempSync(join(tmpdir(), 'tours-')), 'demo.mjs');
+  await build({ stdin: { contents: "export * from './tours'; export { startDemo, setDemoForm, endDemo } from './overlay';", resolveDir: (await import('node:url')).fileURLToPath(new URL('../src/lib/demo/', import.meta.url)), loader: 'ts' },
+    bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent' });
+  const { startDemo, setDemoForm, endDemo, fill } = await import(out);
+  startDemo('/space', 'tours/t.md');
+  setDemoForm({ name: 'Doris', details: 'wobbly' }, 'gb-problem');
+  setDemoForm({ reference: 'Fix 4010', name: '' }, 'gb-service-visit');
+  assert.equal(fill('Dear {{form.gb-problem.name|Customer}},'), 'Dear Doris,');
+  assert.equal(fill('{{form.reference}}'), 'Fix 4010');
+  assert.equal(fill('Dear {{form.name|Customer}},'), 'Dear Customer,');
+  assert.equal(fill('{{form.gb-other.name|Someone}}'), 'Someone');
+  endDemo();
+});
