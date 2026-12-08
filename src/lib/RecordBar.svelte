@@ -89,7 +89,7 @@
       <ol class="steps">
         {#each view.steps as s, i}
           <li class="step {s.state}" class:parallel={s.parallel} title={(s.parallel ? 'At the same time as the step before. ' : '') + (s.person ?? s.group ?? '') + (s.escalated ? `, escalated to ${s.escalated}` : '')}>
-            {#if s.parallel}<span class="with" aria-label="at the same time as">&amp;</span>{/if}<span class="n">{i + 1}</span> {s.title}{#if s.person}<span class="who"> {s.person}{#if s.for} for {s.for}{/if}</span>{:else if s.group}<span class="who"> {s.group}</span>{/if}{#if s.escalated}<span class="who"> (escalated to {s.escalated})</span>{/if}<span class="state"> · {stepState(s)}</span>
+            {#if s.parallel}<span class="with" aria-label="at the same time as">&amp;</span>{/if}<span class="n">{i + 1}</span> {s.title}{#if s.person}<span class="who">{s.person}{#if s.for}{' '}for {s.for}{/if}</span>{:else if s.group}<span class="who">{s.group}</span>{/if}{#if s.escalated}<span class="who">(escalated to {s.escalated})</span>{/if}<span class="state">· {stepState(s)}</span>
           </li>
         {/each}
       </ol>
@@ -194,7 +194,10 @@
   .ask-note { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
   .ask-note textarea, .ask-note select { font: inherit; color: inherit; background: var(--side-input); border: 1px solid var(--side-border); border-radius: 6px; padding: 4px 6px; }
   .row { display: flex; gap: 8px; }
-  .buttons { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  /* The buttons are a row of their own above the title and steps (0.78.0), so many buttons never squeeze the text. */
+  .bar { flex-wrap: wrap; }
+  .buttons { order: -1; flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-start; }
+  .step .who, .step .state { margin-left: 0.4em; }
   button {
     flex: none; padding: 4px 12px; font: inherit; color: inherit; cursor: pointer;
     background: var(--side-input); border: 1px solid var(--side-border); border-radius: 6px;

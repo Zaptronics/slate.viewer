@@ -487,7 +487,9 @@
   /** A drag from another Files list (another space) that this one can take, or Ctrl held over this one. */
   function acrossDrag(event: DragEvent): { root: string; path: string; folder: boolean } | null {
     const from = draggedAcross;
-    if (!from || !onDropAcross || !editable || !root) return null;
+    // Taken even while this list is read only (0.78.0), so a refused drop says why (the copy guard,
+    // or that editing is off) instead of showing only the no-drop cursor.
+    if (!from || !onDropAcross || !root) return null;
     if (from.root === root && !(event.ctrlKey || event.metaKey)) return null;
     return from;
   }

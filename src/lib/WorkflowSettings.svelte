@@ -58,6 +58,10 @@
 {/if}
 
 <style>
+  /* As Settings' own checkboxes (its styles don't reach this component): the help on its own line. */
+  .check { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; cursor: pointer; }
+  .check input { margin-top: 2px; }
+  .hint { display: block; font-size: 12px; color: var(--side-muted); }
   .away { margin: 10px 0; }
   .away p { margin: 4px 0; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

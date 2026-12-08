@@ -3890,6 +3890,15 @@
         }
       }
     }
+    // Dropped on a list that is read only right now (Editing is off in the Private space section).
+    if (toRoot === privateRoot && !editing) {
+      await message('Turn on Editing to copy or move files into your Private space.', { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    if (toRoot === root && !canManageFiles) {
+      await message(openedSpace?.access === 'read only' ? `You can only read ${openSpaceName ?? 'this space'}, so files can't be added to it.` : 'Turn on Editing to copy or move files here.', { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
     // A move takes the original away: refused where deleting it would be.
     if (move) {
       const lockedFolder = deleteLockOf(await deleteLocksHere(fromRel, from.folder, from.root, sourceFiles, []), fromRel, from.folder);
