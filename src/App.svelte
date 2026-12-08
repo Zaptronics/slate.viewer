@@ -5278,7 +5278,9 @@
   };
 
   // Staged changes (a tour's step, Exit): read the page and the list again.
-  $effect(() => onDemoChange(() => { void tourHost.reload(); }));
+  // While the tour itself is busy it opens or reads the page once, after staging (0.81.0): reading here
+  // too doubled every request (the site's rate limit noticed).
+  $effect(() => onDemoChange(() => { if (!tourRunner.busy) void tourHost.reload(); }));
   // A tour this tab was playing carries on after a reload, once the space's files are listed.
   $effect(() => {
     if (openedSpace && root && folderFiles.length) untrack(() => void tourRunner.resume(tourHost));

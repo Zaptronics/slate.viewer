@@ -3,7 +3,7 @@
 // the visitor did (a form sent, a panel opened) with event(). Steps that wait for the visitor
 // move on when the matching event arrives; others have a Next button.
 
-import { demoSession, endDemo, setDemoFolded, setDemoStep, startDemo } from './overlay';
+import { demoSession, demoStagedOnly, endDemo, setDemoFolded, setDemoStep, startDemo } from './overlay';
 import { fill, parseTour, runStage, tourFiles, type Tour, type TourStep } from './tours';
 
 export interface TourHost {
@@ -208,24 +208,35 @@ class TourRunner {
     if (this.tour && !this.folded && !this.busy) void this.fold(true);
   }
 
-  /** Ends the tour; `clear` forgets the staged changes too (the default when leaving). */
-  async exit() {
-    this.tour = null;
-    this.finished = false;
-    this.folded = false;
-    endDemo();
-    await this.host?.reload();
-    const mode = this.returnMode;
-    this.returnMode = null;
-    if (mode) await this.host?.restoreMode(mode);
+  /**
+   * Ends the tour and forgets what it staged. The page shown is read once more as the space has it;
+   * a page that existed only in this tab gives way to `then`, else the tour's start page (0.81.0).
+   */
+  async exit(then?: string) {
+    const tour = this.tour;
+    const host = this.host;
+    const leave = !!host && demoStagedOnly(host.current());
+    this.busy = true;
+    try {
+      this.tour = null;
+      this.finished = false;
+      this.folded = false;
+      endDemo();
+      const page = then ?? (leave && tour?.start ? fill(tour.start) : undefined);
+      if (page) await host?.open(page);
+      else await host?.reload();
+      const mode = this.returnMode;
+      this.returnMode = null;
+      if (mode) await host?.restoreMode(mode);
+    } finally {
+      this.busy = false;
+    }
   }
 
   /** Finish: ends the tour and opens its `finish` page, when it names one (0.78.0). */
   async finish() {
     const page = this.tour?.finish;
-    const host = this.host;
-    await this.exit();
-    if (page && host) await host.open(fill(page));
+    await this.exit(page ? fill(page) : undefined);
   }
 
   /** The closing card's next tour (0.78.0): this one's changes go, the next one starts fresh. */
@@ -233,8 +244,11 @@ class TourRunner {
     const next = this.tour?.next;
     const host = this.host;
     if (!next || !host) return;
+    // Busy while the old tour's changes go, so the page isn't read again only to be left (0.81.0).
+    this.busy = true;
     endDemo();
     this.tour = null;
+    this.busy = false;
     await this.start(host, next.tour);
   }
 
@@ -242,7 +256,9 @@ class TourRunner {
     const tour = this.tour;
     const host = this.host;
     if (!tour || !host) return;
+    this.busy = true;
     endDemo();
+    this.busy = false;
     await this.start(host, tour.id);
   }
 

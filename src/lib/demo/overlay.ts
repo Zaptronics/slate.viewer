@@ -62,6 +62,7 @@ export function startDemo(root: string, tour: string): DemoSession {
 /** Ends the tour and forgets every staged change. */
 export function endDemo() {
   session = null;
+  realFiles = null;
   save();
   changed();
 }
@@ -119,6 +120,26 @@ export function demoActiveIn(root: string | null): boolean {
 // ---- Staging -----------------------------------------------------------------------
 
 let original: Backend | null = null;
+/** The space's own files (lower case, relative), from its last listing: tells a staged-only file apart (0.81.0). */
+let realFiles: Set<string> | null = null;
+
+/** A file that exists only in this tab: staged by the tour, not in the space. Unknown (false) before a listing. */
+function stagedOnly(rel: string): boolean {
+  const s = staged(rel);
+  return !!s && !('removed' in s) && !!realFiles && !realFiles.has(rel.toLowerCase());
+}
+
+/** Whether the open page `rel` exists only in this tab (Exit must leave it, not read it again). */
+export function demoStagedOnly(rel: string | null): boolean { return !!rel && stagedOnly(rel); }
+
+/** A folder that exists only in this tab: it holds staged files and none of the space's own. */
+function stagedFolder(dir: string): boolean {
+  if (!session || !realFiles) return false;
+  const prefix = dir ? dir.toLowerCase() + '/' : '';
+  if (!prefix) return false;
+  for (const f of realFiles) if (f.startsWith(prefix)) return false;
+  return Object.entries(session.files).some(([rel, s]) => !('removed' in s) && rel.toLowerCase().startsWith(prefix));
+}
 
 /** The file's text as the visitor sees it now (staged, or from the space). */
 export async function demoRead(rel: string): Promise<string> {
@@ -158,6 +179,10 @@ export function installDemoOverlay(backend: Backend) {
   backend.files.read = async (path: string): Promise<LoadedDocument> => {
     const rel = relative(path);
     const s = rel === null ? undefined : staged(rel);
+    // A folder made by the tour has no settings of its own: don't ask the server (0.81.0).
+    if (!s && rel !== null && /(^|\/)\.metatrash\.json$/i.test(rel) && stagedFolder(rel.replace(/\/?[^/]*$/, ''))) {
+      throw Object.assign(new Error(`${rel} is not in this space.`), { status: 404 });
+    }
     if (!s) return files.read(path);
     if ('removed' in s) throw Object.assign(new Error(`${rel} is not in this space.`), { status: 404 });
     return { path, text: s.text, hasBom: false };
@@ -174,6 +199,7 @@ export function installDemoOverlay(backend: Backend) {
     const listing = await files.list(root, hidden, only);
     if (!session || trimRoot(root).toLowerCase() !== session.root.toLowerCase()) return listing;
     const prefix = only?.prefix ?? '';
+    if (!prefix) realFiles = new Set(listing.files.map(f => f.replace(/\\/g, '/').toLowerCase()));
     const names = new Map(listing.files.map(f => [f.toLowerCase(), f]));
     for (const [rel, s] of Object.entries(session.files)) {
       if (prefix && !rel.toLowerCase().startsWith(prefix.toLowerCase())) continue;
@@ -190,11 +216,20 @@ export function installDemoOverlay(backend: Backend) {
       const rel = relative(dashboard);
       if (rel === null || q.sql || !q.source || !session || !Object.keys(session.files).length) return query(dashboard, q);
       const source = resolveSource(rel, q.source);
-      const touched = Object.keys(session.files).some(f => touches(source, f));
+      // A card on a page that exists only in this tab is answered here too: the server doesn't know the page (0.81.0).
+      const touched = stagedOnly(rel) || Object.keys(session.files).some(f => touches(source, f));
       if (!touched) return query(dashboard, q);
       return runQuery(await readSource(source), q, '');
     };
   }
+
+  // A page that exists only in this tab has no saved versions: don't ask the server (0.81.0).
+  // A staged change to one of the space's files keeps its real history.
+  backend.sync.history = async (file: string, limit: number, offset: number) => {
+    const rel = relative(file);
+    if (rel !== null && stagedOnly(rel)) return { space: '', folder: '', id: '', entries: [], nextOffset: null };
+    return sync.history(file, limit, offset);
+  };
 
   backend.sync.submit = async (file, answers, version, resends): Promise<SubmitResult> => {
     const rel = relative(file);
@@ -211,11 +246,36 @@ function touches(source: { path: string; kind: QuerySource['kind'] }, rel: strin
   return f.startsWith(p) && !f.slice(p.length).includes('/');
 }
 
+// The cards of one page often read the same folder: one listing serves them for a few seconds (0.81.0).
+const listings = new Map<string, { at: number; files: Promise<{ files: string[] }> }>();
+function listFolder(root: string, prefix: string): Promise<{ files: string[] }> {
+  const key = `${root}\u0000${prefix}`.toLowerCase();
+  const hit = listings.get(key);
+  if (hit && Date.now() - hit.at < 4000) return hit.files;
+  const files = original!.files.list(root, true, { prefix, limit: 5000 });
+  listings.set(key, { at: Date.now(), files });
+  files.catch(() => listings.delete(key));
+  return files;
+}
+
+const spaceTexts = new Map<string, { at: number; text: Promise<string> }>();
+/** A source file's text: staged, or the space's (kept for two minutes). */
+function sourceText(rel: string): Promise<string> {
+  if (staged(rel)) return demoRead(rel);
+  const key = `${session!.root}/${rel}`.toLowerCase();
+  const hit = spaceTexts.get(key);
+  if (hit && Date.now() - hit.at < 120_000) return hit.text;
+  const text = demoRead(rel);
+  spaceTexts.set(key, { at: Date.now(), text });
+  text.catch(() => spaceTexts.delete(key));
+  return text;
+}
+
 async function readSource(source: { path: string; kind: QuerySource['kind'] }): Promise<QuerySource> {
   if (source.kind === 'csv') return csvSource(await demoRead(source.path), source.path);
   const root = session!.root;
   const prefix = source.kind === 'folder' ? source.path : source.path.slice(0, Math.max(0, source.path.search(/[^/]*[*?]/)));
-  const listing = await original!.files.list(root, true, { prefix, limit: 5000 });
+  const listing = await listFolder(root, prefix);
   const rels = new Set<string>();
   for (const f of listing.files) rels.add(f.replace(/\\/g, '/'));
   for (const [rel, s] of Object.entries(session!.files)) {
@@ -227,8 +287,15 @@ async function readSource(source: { path: string; kind: QuerySource['kind'] }): 
     if (source.kind === 'files') return matchPattern(source.path, r) && name.toLowerCase() !== 'agents.md' && !r.split('/').some(s => s.startsWith('.'));
     return touches(source, r) && name.toLowerCase().endsWith('.md') && name.toLowerCase() !== 'agents.md' && !name.startsWith('.');
   });
-  const texts = await Promise.all(chosen.map(async path => {
-    try { return { path, text: await demoRead(path) }; } catch { return null; }
+  // Four reads at a time, and the space's own files remembered for two minutes: a card answered in the
+  // browser read every file of its folder on every page, which the site's rate limit refused (0.81.0).
+  const texts: ({ path: string; text: string } | null)[] = new Array(chosen.length).fill(null);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, chosen.length) }, async () => {
+    while (next < chosen.length) {
+      const i = next++;
+      try { texts[i] = { path: chosen[i], text: await sourceText(chosen[i]) }; } catch { texts[i] = null; }
+    }
   }));
   return markdownSource(texts.filter((t): t is { path: string; text: string } => !!t), source.kind);
 }

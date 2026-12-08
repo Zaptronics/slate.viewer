@@ -104,3 +104,48 @@ test('{{form.<form id>.field}} reads that form, so a later form does not hide it
   assert.equal(fill('{{form.gb-other.name|Someone}}'), 'Someone');
   endDemo();
 });
+
+test('the overlay keeps tour-only pages off the server and reads a folder once (0.81.0)', async () => {
+  const { build } = await import('esbuild');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const out = join(mkdtempSync(join(tmpdir(), 'overlay-')), 'overlay.mjs');
+  await build({ stdin: { contents: "export { installDemoOverlay, startDemo, stageText, endDemo } from './overlay';", resolveDir: fileURLToPath(new URL('../src/lib/demo/', import.meta.url)), loader: 'ts' },
+    bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent' });
+  const { installDemoOverlay, startDemo, stageText, endDemo } = await import(out);
+  const calls = [];
+  const space = { 'Records/issues/Fix 1.md': '---\nstatus: open\n---\n', 'Records/issues/Fix 2.md': '---\nstatus: fixed\n---\n', 'dashboard.md': '# Home\n' };
+  const backend = {
+    files: {
+      read: async path => { calls.push('read ' + path); const rel = path.slice('/s/'.length); if (!(rel in space)) throw Object.assign(new Error('404'), { status: 404 }); return { path, text: space[rel], hasBom: false }; },
+      write: async () => {},
+      list: async (root, hidden, only) => { calls.push('list ' + (only?.prefix ?? '')); return { files: Object.keys(space).filter(f => f.startsWith(only?.prefix ?? '')) }; },
+    },
+    sync: {
+      query: async () => { calls.push('query'); return { rows: [] }; },
+      history: async file => { calls.push('history ' + file); return { space: 's', folder: '', id: 'x', entries: [{}], nextOffset: null }; },
+      submit: async () => ({ ok: true }),
+    },
+  };
+  installDemoOverlay(backend);
+  startDemo('/s', 'tours/t.md');
+  stageText('Records/issues/Fix 3.md', '---\nstatus: open\n---\n');
+  stageText('Management/month-end/report.md', '# Report\n');
+  stageText('dashboard.md', '# Home, staged\n');
+  await backend.files.list('/s', false);
+  calls.length = 0;
+  assert.equal((await backend.sync.history('/s/Management/month-end/report.md', 10, 0)).entries.length, 0);
+  assert.equal((await backend.sync.history('/s/dashboard.md', 10, 0)).entries.length, 1, 'a staged change to a real file keeps its history');
+  await assert.rejects(backend.files.read('/s/Management/month-end/.metatrash.json'));
+  assert.deepEqual(calls, ['history /s/dashboard.md']);
+  calls.length = 0;
+  const q = { source: '/Records/issues/', where: 'status=open', show: 'count' };
+  await backend.sync.query('/s/dashboard.md', q);
+  await backend.sync.query('/s/Management/month-end/report.md', q);
+  assert.equal(calls.filter(c => c.startsWith('list')).length, 1, 'one listing for both cards');
+  assert.equal(calls.filter(c => c.startsWith('read')).length, 2, 'each of the space\'s files read once');
+  assert.equal(calls.filter(c => c === 'query').length, 0);
+  endDemo();
+});

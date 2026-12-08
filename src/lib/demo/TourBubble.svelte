@@ -28,15 +28,13 @@
     if (!runner.tour || !current || runner.folded) { target = null; place = null; return; }
     const element = runner.finished ? null : findAnchor(current.point);
     if (scrolledFor !== runner.generation) { scrolledFor = runner.generation; scrolledAt = Date.now(); settled = false; }
-    if (element && !settled && Date.now() - scrolledAt < 3000) {
-      // Brought into view, and again for a few seconds while the page settles (0.78.0): a page that
-      // opens at its top, or cards drawn late, can move it out of sight after the first look. Once
-      // it has been in view the visitor's own scrolling is left alone.
+    if (element && !settled && Date.now() - scrolledAt < 5000) {
+      // Brought into view, and kept there for a few seconds while the page settles (0.81.0): cards
+      // above it fill in late and push it down. The visitor's own wheel, touch or keys end that.
       const box = element.getBoundingClientRect();
       const tall = box.height > innerHeight * 0.6;
       const inView = tall ? box.top >= 0 && box.top < innerHeight * 0.5 : box.top >= 0 && box.bottom <= innerHeight;
-      if (inView) settled = true;
-      else element.scrollIntoView({ block: tall ? 'start' : 'center', behavior: 'auto' });
+      if (!inView) element.scrollIntoView({ block: tall ? 'start' : 'center', behavior: 'auto' });
     }
     target = element ? element.getBoundingClientRect() : null;
     if (narrow || !bubble) { place = null; return; }
@@ -64,6 +62,13 @@
   $effect(() => {
     void [runner.generation, runner.index, runner.folded, runner.finished, narrow, bubble];
     requestAnimationFrame(measure);
+  });
+  // The visitor scrolling themselves: stop bringing the target back into view.
+  $effect(() => {
+    const mine = () => { settled = true; };
+    const opts = { capture: true, passive: true };
+    for (const name of ['wheel', 'touchstart', 'keydown', 'pointerdown']) addEventListener(name, mine, opts);
+    return () => { for (const name of ['wheel', 'touchstart', 'keydown', 'pointerdown']) removeEventListener(name, mine, opts); };
   });
   $effect(() => {
     const onMove = () => measure();
