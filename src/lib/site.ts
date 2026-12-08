@@ -139,6 +139,10 @@ export function restoreLastPlace(): boolean {
   }
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
   if (!last || last === '/' || !placeAddress(last) || navigation?.type === 'reload' || navigation?.type === 'back_forward') return false;
+  // Forgotten on the way (0.80.0): the page that opens remembers itself again when it is there,
+  // but a page that has gone (a 404) doesn't, so Home then shows the home page instead of sending
+  // the person back to the missing page every time.
+  forgetPlace();
   location.replace(last);
   return true;
 }
