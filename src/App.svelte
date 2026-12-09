@@ -65,7 +65,7 @@
   import { describeAuthor } from './lib/history';
   import TourBubble from './lib/demo/TourBubble.svelte';
   import { tourRunner, type TourHost } from './lib/demo/runner.svelte';
-  import { onDemoChange } from './lib/demo/overlay';
+  import { demoStagedOnly, onDemoChange, rememberTourPage, wasTourPage } from './lib/demo/overlay';
 
   /** The open folder is a Metatrash space that mtsync keeps in sync. */
   interface OpenedSpace { space: string; server: string; access: string; folder: string; state: string }
@@ -1797,6 +1797,19 @@
       return;
     }
     stepHistory(steps);
+    // A page that existed only in a guided tour that has ended (0.83.0): the space's home page instead
+    // of "File or revision not found", and this entry of the browser's history names it.
+    const tourRel = root ? relativeIn(root, target) : null;
+    if (web && root && wasTourPage(location.pathname, tourRel)) {
+      const notes = folderFiles.filter(f => !isHiddenFile(f) && isMarkdownName(f));
+      const home = homeNote(notes, await homeSetting(root));
+      if (home) {
+        const homePath = joinPath(root, home);
+        await loadHere(homePath, { pushHistory: false });
+        window.history.replaceState({ mtIndex: navIndex, mtDoc: homePath }, '', addressOf(homePath) || location.href);
+        return;
+      }
+    }
     await loadHere(target, { pushHistory: false });
   }
 
@@ -5306,6 +5319,13 @@
     },
     current: () => (root && path ? relativeIn(root, path) : null),
     reading: async () => {
+      // On the website reading is the editing switch turned off (0.83.0): 0.78.0 put the page in
+      // Preview with the switch still on, which the toolbar showed as Editing.
+      if (web) {
+        if (!editing) return null;
+        setEditing(false);
+        return 'web-editing';
+      }
       // Edit and Source get in a tour's way (0.78.0): it reads the page in Preview.
       if (!editor) return null;
       const mode = editor.getWorkspaceMode();
@@ -5314,7 +5334,8 @@
       return mode;
     },
     restoreMode: async mode => {
-      if (mode === 'edit' || mode === 'source') await setMode(mode);
+      if (mode === 'web-editing') setEditing(true);
+      else if (mode === 'edit' || mode === 'source') await setMode(mode);
     },
     panel: id => {
       if (!SECTION_IDS.includes(id as SectionId)) return;
@@ -5329,6 +5350,11 @@
       if (root) saveDraft(joinPath(root, rel), answers, note);
     },
   };
+
+  // The address of a page only the tour has is kept for this tab (0.83.0): see rememberTourPage.
+  $effect(() => {
+    if (web && currentRelative && demoStagedOnly(currentRelative)) rememberTourPage(location.pathname);
+  });
 
   // Staged changes (a tour's step, Exit): read the page and the list again.
   // While the tour itself is busy it opens or reads the page once, after staging (0.81.0): reading here

@@ -37,6 +37,8 @@
       if (!inView) element.scrollIntoView({ block: tall ? 'start' : 'center', behavior: 'auto' });
     }
     target = element ? element.getBoundingClientRect() : null;
+    // Nothing drawn there (the page between two views): no ring, and the bubble in its corner.
+    if (target && target.width === 0 && target.height === 0) target = null;
     if (narrow || !bubble) { place = null; return; }
     const w = bubble.offsetWidth || 360;
     const h = bubble.offsetHeight || 180;

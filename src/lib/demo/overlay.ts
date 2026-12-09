@@ -86,6 +86,35 @@ export function setDemoFolded(folded: boolean) {
   save();
 }
 
+// ---- Addresses of pages only a tour had --------------------------------------------
+// On the website each page has an address. A page that exists only in this tab isn't on the server,
+// so reloading it, or coming back to it after the tour, gets the server's "page isn't here". The
+// addresses are kept for the tab (0.83.0); Core's missing page sends them to the space's home page,
+// where a tour still running opens its step again.
+const PAGES_KEY = 'slate-viewer.tour-pages';
+
+function tourPages(): string[] {
+  try { return JSON.parse(sessionStorage.getItem(PAGES_KEY) ?? '[]') as string[]; } catch { return []; }
+}
+
+const samePath = (a: string, b: string) => {
+  const d = (x: string) => { try { return decodeURIComponent(x); } catch { return x; } };
+  return d(a) === d(b);
+};
+
+/** Notes that the page at this address (a location.pathname) existed only in the tour. */
+export function rememberTourPage(pathname: string) {
+  const pages = tourPages();
+  if (pages.some(p => samePath(p, pathname))) return;
+  try { sessionStorage.setItem(PAGES_KEY, JSON.stringify([...pages, pathname].slice(-50))); } catch { /* storage blocked */ }
+}
+
+/** Whether this address was a page only a tour had (and no running tour has it now). */
+export function wasTourPage(pathname: string, rel: string | null): boolean {
+  if (rel && staged(rel)) return false;
+  return tourPages().some(p => samePath(p, pathname));
+}
+
 /** Called after staged files change, so the app reads again. */
 export function onDemoChange(listener: () => void): () => void {
   listeners.add(listener);
