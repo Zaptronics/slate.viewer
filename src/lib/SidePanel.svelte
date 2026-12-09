@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trackDrag } from './drag';
   import type { Snippet } from 'svelte';
   import type { SectionId } from './prefs';
 
@@ -17,11 +18,9 @@
 
   /** Dragging a divider moves height between the two sections either side of it. */
   function startResize(event: PointerEvent, index: number) {
-    const handle = event.currentTarget as HTMLElement;
     const above = panes[index];
     const below = panes[index + 1];
     if (!above || !below) return;
-    handle.setPointerCapture(event.pointerId);
     const a = open[index];
     const b = open[index + 1];
     const startY = event.clientY;
@@ -36,12 +35,7 @@
       next = { ...weights, [a]: (pairWeight * height) / total, [b]: (pairWeight * (total - height)) / total };
       onWeightsChange(next);
     };
-    const up = () => {
-      handle.removeEventListener('pointermove', move);
-      onWeightsChange(next);
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', up, { once: true });
+    trackDrag(event, move, () => onWeightsChange(next));
   }
 </script>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trackDrag } from './lib/drag';
   import { asDropped, readDrop, type UploadItem } from './lib/dropped';
   import { isRunning, uploadItem, conversionFailure, doclingName, DOCLING_TYPES, PICTURE_TYPES, type ActivityItem, type ConvertStatus, type UploadRow } from './lib/activity';
   import { onMount, tick, untrack } from 'svelte';
@@ -1859,17 +1860,11 @@
   }
 
   function startPinnedResize(event: PointerEvent) {
-    const handle = event.currentTarget as HTMLElement;
-    handle.setPointerCapture(event.pointerId);
     const startX = event.clientX;
     const startWidth = pinnedOutlineWidth;
-    const move = (e: PointerEvent) => { pinnedOutlineWidth = Math.min(500, Math.max(140, startWidth + e.clientX - startX)); };
-    const up = () => {
-      handle.removeEventListener('pointermove', move);
-      setPinnedOutlineWidthPref(pinnedOutlineWidth);
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', up, { once: true });
+    trackDrag(event,
+      e => { pinnedOutlineWidth = Math.min(500, Math.max(140, startWidth + e.clientX - startX)); },
+      () => setPinnedOutlineWidthPref(pinnedOutlineWidth));
   }
 
   // After a click in Document Nav the clicked heading stays highlighted (even when the document
@@ -2030,17 +2025,11 @@
   }
 
   function startResize(event: PointerEvent) {
-    const handle = event.currentTarget as HTMLElement;
-    handle.setPointerCapture(event.pointerId);
     const startX = event.clientX;
     const startWidth = sidebarWidth;
-    const move = (e: PointerEvent) => { sidebarWidth = Math.min(600, Math.max(160, startWidth + e.clientX - startX)); };
-    const up = () => {
-      handle.removeEventListener('pointermove', move);
-      setSidebarWidthPref(sidebarWidth);
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', up, { once: true });
+    trackDrag(event,
+      e => { sidebarWidth = Math.min(600, Math.max(160, startWidth + e.clientX - startX)); },
+      () => setSidebarWidthPref(sidebarWidth));
   }
 
   // ---- Wiki links ---------------------------------------------------------------
