@@ -131,6 +131,18 @@ export interface WorkingFiles {
   discard(path: string): Promise<void>;
 }
 
+/** One file the finder found (0.86.0, Metatrash 0.129.0): by its name, an alias, or a line of its text. Paths are relative to the space or folder. */
+export interface FoundFile { path: string; kind: 'name' | 'alias' | 'text'; alias?: string; line?: number; text?: string }
+/** The finder's answer: names (and aliases) best first, then files whose text holds the query. */
+export interface FindResult { names: FoundFile[]; text: FoundFile[] }
+export interface LinkLine { line: number; text: string }
+/** A file linking to (or mentioning) the one asked about: how many links, and up to three of their lines. */
+export interface LinkingFile { path: string; links: number; lines?: LinkLine[] }
+/** Where a note links to: a file, or (a wiki link that finds nothing yet) the name as written. */
+export interface OutgoingLink { path?: string; name?: string; missing?: boolean; embed?: boolean; links: number }
+export interface LinksInfo { linkedFrom: LinkingFile[]; outgoing: OutgoingLink[]; unlinked?: LinkingFile[] }
+export interface TagCount { tag: string; count: number }
+
 export interface Backend {
   readonly capabilities: Capabilities;
 
@@ -160,6 +172,17 @@ export interface Backend {
     /** The files of the space whose Markdown links reach `path` (a file, or a folder and what is in it), on the
      *  website (Metatrash 0.116.0). null when the server can't say. */
     linkedFrom?(path: string): Promise<string[] | null>;
+    /**
+     * The file finder (0.86.0) behind Go to File, [[ suggestions and the palette: names first (fuzzy,
+     * nearest `near` first; aliases too), then files whose text holds `query`. The website asks
+     * Metatrash (0.129.0); the desktop app reads the folder. null when the server is too old.
+     */
+    find?(root: string, query: string, near: string | null, hidden: boolean): Promise<FindResult | null>;
+    /** Links of the file at `path` (full path): what links to it (Markdown and wiki links), where it
+     *  links, and with `unlinked` the notes that mention its name without a link. null when the server can't say. */
+    links?(root: string, path: string, unlinked: boolean): Promise<LinksInfo | null>;
+    /** Every #tag (and front matter tags:) in the folder's notes, with how many notes carry it. */
+    tags?(root: string, hidden: boolean): Promise<TagCount[] | null>;
     /** `spaceNames`: keep the copy's name to what Metatrash accepts. Returns the copy's full path. */
     duplicate(path: string, spaceNames: boolean): Promise<string>;
     /** To the recycle bin. */

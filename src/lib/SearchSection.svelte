@@ -49,6 +49,15 @@
     await runSearch();
   }
 
+  /** Best matches for `text` straight away: a #tag clicked in a note searches `tag:name` (0.86.0). */
+  export async function searchBest(text: string) {
+    query = text;
+    if (mode !== 'best') { mode = 'best'; setSearchModePref('best'); }
+    clearTimeout(searchTimer);
+    await tick();
+    await runSearch();
+  }
+
   function scheduleSearch() {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(runSearch, 250);
@@ -98,7 +107,8 @@
       if (i < 0) return [{ text, hit: false }];
       return [{ text: text.slice(0, i), hit: false }, { text: text.slice(i, i + q.length), hit: true }, { text: text.slice(i + q.length), hit: false }];
     }
-    const words = q.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    // path:, file: and tag: narrow the notes (Metatrash 0.129.0); only the other words are marked.
+    const words = withoutOperators(q).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
     const parts: { text: string; hit: boolean }[] = [];
     let last = 0;
     for (const m of text.matchAll(/[\p{L}\p{N}]+/gu)) {
@@ -115,8 +125,18 @@
     return parts;
   }
 
-  // The term an opened note highlights: the exact text, or the first word for best matches.
-  const findTerm = $derived(searchedMode === 'best' ? (searchedFor.match(/[\p{L}\p{N}]+/u)?.[0] ?? searchedFor) : searchedFor);
+  function withoutOperators(q: string): string {
+    return q.replace(/(^|\s)(path|file|tag):("[^"]*"|\S+)/gi, ' ');
+  }
+
+  // The term an opened note highlights: the exact text, or the first word for best matches (a
+  // quoted phrase whole; a search of only operators highlights nothing).
+  const findTerm = $derived.by(() => {
+    if (searchedMode !== 'best') return searchedFor;
+    const rest = withoutOperators(searchedFor);
+    const phrase = /"([^"]+)"/.exec(rest)?.[1];
+    return phrase ?? rest.match(/[\p{L}\p{N}]+/u)?.[0] ?? '';
+  });
 </script>
 
 <Section title="Search">
@@ -128,7 +148,7 @@
         class="field"
         bind:this={searchInput}
         bind:value={query}
-        placeholder={mode === 'best' ? 'Search notes by words' : 'Search notes for exact text'}
+        placeholder={mode === 'best' ? 'Words, "a phrase", tag:, path:, file:' : 'Search notes for exact text'}
         oninput={scheduleSearch}
         onkeydown={event => { if (event.key === 'Enter') { clearTimeout(searchTimer); void runSearch(); } }}
       />
@@ -137,7 +157,7 @@
         role="switch"
         aria-checked={mode === 'exact'}
         class:on={mode === 'exact'}
-        title={mode === 'exact' ? 'Exact text is on: every line holding the exact text. Click for best matches by words.' : 'Best matches by words, in any order, best first. Click to search for the exact text.'}
+        title={mode === 'exact' ? 'Exact text is on: every line holding the exact text. Click for best matches by words.' : 'Best matches by words, in any order, best first. "Quotes" keep words together; tag:name, path:folder and file:name narrow the notes. Click to search for the exact text.'}
         onclick={() => setMode(mode === 'exact' ? 'best' : 'exact')}
       ><span class="track"><span class="knob"></span></span>Exact</button>
     </div>

@@ -14,7 +14,7 @@ import { isMarkdownName, isSettingsFile, settingsFolder, withOwnExtension, type 
 import type { CardQueryResult, NoticeStatus } from '../cards';
 import { keptListing, type Listed, type ListQuery } from './listing';
 import { historyHidden } from '../publicView';
-import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten, WorkingFile, WorkingFiles, LiveFiles, LiveState } from './types';
+import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten, WorkingFile, WorkingFiles, LiveFiles, LiveState, FoundFile, LinksInfo, TagCount } from './types';
 import { createPoller, retryAfterMilliseconds } from './polling';
 import { brand } from '$edition';
 
@@ -656,6 +656,39 @@ export const backend: Backend = {
         return out.linkedFrom.map(l => l.path);
       } catch {
         return null;
+      }
+    },
+    // Finding (Metatrash 0.129.0): an older server answers 404 (unknown resource), which reads as null.
+    find: async (root, query, near, hidden) => {
+      const { space } = locate(`${root}/x`);
+      const params: Record<string, string | number> = { query, limit: 30 };
+      if (near) params.path = near;
+      if (hidden) params.hidden = 'true';
+      try {
+        const out = await call<{ names: FoundFile[]; text: FoundFile[] }>('GET', spaceUrl(space, 'find', params));
+        return { names: out.names ?? [], text: out.text ?? [] };
+      } catch (error) {
+        if (error instanceof SiteError && error.status === 404) return null;
+        throw error;
+      }
+    },
+    links: async (_root, path, unlinked) => {
+      const { space, rel } = locate(path);
+      try {
+        const out = await call<LinksInfo>('GET', spaceUrl(space, 'links', unlinked ? { path: rel, unlinked: 'true' } : { path: rel }));
+        return { linkedFrom: out.linkedFrom ?? [], outgoing: out.outgoing ?? [], unlinked: out.unlinked };
+      } catch {
+        return null;
+      }
+    },
+    tags: async (root, hidden) => {
+      const { space } = locate(`${root}/x`);
+      try {
+        const out = await call<{ tags: TagCount[] }>('GET', spaceUrl(space, 'tags', hidden ? { hidden: 'true' } : {}));
+        return out.tags ?? [];
+      } catch (error) {
+        if (error instanceof SiteError && error.status === 404) return null;
+        throw error;
       }
     },
     duplicate: async path => {

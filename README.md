@@ -263,8 +263,18 @@ back at the scroll position it was left at. A folder opens where it was left, as
   and every file that isn't a note, images included. Images still show inside the notes that use them. Hidden files
   show dimmed; one that isn't a note opens in its own app.
 - **Search** (Ctrl+Shift+F) searches every note; clicking a hit opens the note with Find showing,
-  every match highlighted and the clicked line scrolled into view.
-- **Go > Go to File** (Ctrl+T) jumps to a note by typing part of its name.
+  every match highlighted and the clicked line scrolled into view. Narrow it (0.86.0) with `path:folder`,
+  `file:name`, `tag:#tag` (child tags too) and `"exact phrases"`; operators alone list every note that passes.
+- **Go > Go to File** (Ctrl+T) is the finder (0.86.0): file names and `aliases:` match first (nearest folder first),
+  then an **In the text** group of notes whose text holds what you typed, and a **Create** row makes the note
+  (not in a read-only space). On the website the server answers (Metatrash `find`); on the desktop `notes.rs`.
+- **Links** (Ctrl+Shift+L, 0.86.0) shows what links to the open note (Markdown and wiki links, with the lines),
+  what it links to (missing notes marked) and, on request, unlinked mentions of its name or aliases.
+  **Tags** (Ctrl+Shift+G) lists every `#tag` with its count, nested by `/`; a click searches for it.
+- **Hover** over a wiki link or note link for half a second to see the start of that note (text only, nothing in
+  it runs); click the card to open it.
+- Typing **`[[`** in the editor suggests notes from the same finder (Slate 0.34.0 `wikiHost.suggest`); the last row
+  keeps what you typed as a new note.
 - **`[[wiki links]]`** open the matching note anywhere in the folder (`[[Note]]`, `[[folder/Note]]`,
   `[[Note|label]]`; the nearest match to the current note wins). A missing note is offered for creation.
   Without a folder open, they resolve next to the current document.

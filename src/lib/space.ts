@@ -84,17 +84,7 @@ export const spaceLimitText = SPACE_FILE_LIMIT % (1024 * 1024) === 0 ? `${SPACE_
 
 export { storagePathProblem as spacePathProblem } from './filenames';
 
-/** Find older notes created under the previous automatic slug naming rule. */
-export function legacySpaceSlug(name: string): string {
-  const slug = name
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/-{2,}/g, '-')
-    .replace(/^[-.]+|-+$/g, '');
-  return slug || 'note';
-}
+export { legacySpaceSlug } from './slug';
 
 /** `plan.conflict-20261016-140211.md` → the file it conflicts with (`plan.md`), else null. */
 export function conflictOriginal(fileName: string): string | null {

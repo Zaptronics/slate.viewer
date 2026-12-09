@@ -35,6 +35,18 @@
       icon: 'M10.5 4.5a6 6 0 1 1 0 12a6 6 0 0 1 0-12zM15 15l5 5',
     },
     {
+      id: 'links',
+      label: 'Links',
+      keys: 'Ctrl+Shift+L',
+      icon: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+    },
+    {
+      id: 'tags',
+      label: 'Tags',
+      keys: 'Ctrl+Shift+G',
+      icon: 'M4 12.5V5a1 1 0 0 1 1-1h7.5l7.5 7.5-8.5 8.5zM8.5 8.5h.01',
+    },
+    {
       id: 'outline',
       label: 'Document Nav',
       keys: 'Ctrl+Shift+O',

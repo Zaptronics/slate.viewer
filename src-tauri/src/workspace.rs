@@ -263,8 +263,10 @@ pub async fn search_folder(root: String, query: String, hidden: Option<bool>) ->
 #[tauri::command]
 pub async fn rank_folder(root: String, query: String, hidden: Option<bool>) -> Result<SearchResults, String> {
     let hidden = hidden.unwrap_or(false);
-    let words = crate::rank::query_words(&query);
-    if words.is_empty() {
+    // path:, file:, tag: and "phrases" (0.86.0, like Metatrash 0.129.0).
+    let ops = crate::notes::parse_search_operators(&query);
+    let words = crate::rank::query_words(&ops.rest);
+    if words.is_empty() && !ops.any() {
         return Ok(SearchResults { matches: Vec::new(), truncated: false });
     }
     let root = PathBuf::from(root);
@@ -276,10 +278,29 @@ pub async fn rank_folder(root: String, query: String, hidden: Option<bool>) -> R
                 continue;
             }
             let Ok(text) = fs::read_to_string(&file) else { continue };
-            notes.push((relative(&root, &file), text));
+            let rel = relative(&root, &file);
+            if ops.any() && !ops.keep(&rel, &text) {
+                continue;
+            }
+            notes.push((rel, text));
+        }
+        let mut matches = Vec::new();
+        if words.is_empty() {
+            // Only operators: every note that passes, with its phrase lines.
+            let truncated = notes.len() > MAX_RANKED_FILES;
+            for (path, text) in notes.into_iter().take(MAX_RANKED_FILES) {
+                let lines = ops.phrase_lines(&text);
+                if lines.is_empty() {
+                    matches.push(SearchMatch { path, line: 0, text: String::new() });
+                    continue;
+                }
+                for (line, text) in lines {
+                    matches.push(SearchMatch { path: path.clone(), line, text: trim_line(&text) });
+                }
+            }
+            return SearchResults { matches, truncated };
         }
         let (ranked, truncated) = crate::rank::rank(&notes, &words, MAX_RANKED_FILES);
-        let mut matches = Vec::new();
         for file in ranked {
             if file.lines.is_empty() {
                 matches.push(SearchMatch { path: file.path, line: 0, text: String::new() });
@@ -290,6 +311,64 @@ pub async fn rank_folder(root: String, query: String, hidden: Option<bool>) -> R
             }
         }
         SearchResults { matches, truncated }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Every listed file under `root` and the text of its notes (up to the search size limit).
+fn files_and_texts(root: &Path, hidden: bool) -> (Vec<String>, std::collections::HashMap<String, String>) {
+    let walk = markdown_files(root, hidden);
+    let mut files = Vec::new();
+    let mut texts = std::collections::HashMap::new();
+    for file in walk.files {
+        let rel = relative(root, &file);
+        if is_markdown(&file) && fs::metadata(&file).map(|m| m.len()).unwrap_or(0) <= MAX_SEARCH_FILE_BYTES {
+            if let Ok(text) = fs::read_to_string(&file) {
+                texts.insert(rel.clone(), text);
+            }
+        }
+        files.push(rel);
+    }
+    files.sort_by_key(|f| f.to_lowercase());
+    (files, texts)
+}
+
+/// The finder behind `[[`, Go to File and the palette (0.86.0): names and aliases first, then
+/// notes whose text holds the query (`notes.rs`, the twin of Metatrash's finder.go).
+#[tauri::command]
+pub async fn find_in_folder(root: String, query: String, near: Option<String>, hidden: Option<bool>) -> Result<crate::notes::FindResult, String> {
+    let root = PathBuf::from(root);
+    crate::guard::check_read(&root)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (files, texts) = files_and_texts(&root, hidden.unwrap_or(false));
+        crate::notes::find(&files, &texts, &query, near.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Backlinks, outgoing links and (with `unlinked`) unlinked mentions of `path` (0.86.0).
+#[tauri::command]
+pub async fn links_of_file(root: String, path: String, unlinked: Option<bool>) -> Result<crate::notes::LinksInfo, String> {
+    let root = PathBuf::from(root);
+    crate::guard::check_read(&root)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (files, texts) = files_and_texts(&root, false);
+        crate::notes::links_of(&path, &files, &texts, unlinked.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Every #tag under `root` with how many notes carry it (0.86.0).
+#[tauri::command]
+pub async fn tags_in_folder(root: String, hidden: Option<bool>) -> Result<Vec<crate::notes::TagCount>, String> {
+    let root = PathBuf::from(root);
+    crate::guard::check_read(&root)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_, texts) = files_and_texts(&root, hidden.unwrap_or(false));
+        crate::notes::tags(&texts)
     })
     .await
     .map_err(|e| e.to_string())

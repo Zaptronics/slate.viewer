@@ -1,7 +1,7 @@
 {
   "name": "slate-viewer",
   "private": true,
-  "version": "0.84.0",
+  "version": "0.86.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -17,6 +17,7 @@
     "test:spaces": "node --experimental-strip-types --test tests/spaces.test.mjs",
     "test:merge": "node --experimental-strip-types --test tests/merge.test.mjs",
     "test:tours": "node --experimental-strip-types --test tests/tours.test.mjs",
+    "test:wiki": "node --experimental-strip-types --test tests/wiki.test.mjs tests/hover.test.mjs",
     "tauri": "tauri",
     "release": "tauri build"
   },

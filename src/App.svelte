@@ -7,7 +7,7 @@
   import { addressOf, pathAtAddress, rememberPlacesWhile, showAddress, siteLink, siteTitle } from './lib/site';
   import { lastOtherSpace, pickerSession, privateSpaceOf, rememberSpace, spaceAddress, spaceOfPath, type PickerSession } from './lib/siteSpaces';
   import SettingsDialog from './lib/SettingsDialog.svelte';
-  import type { SlateChangesEndDetail, SlateCompareEndDetail, SlateEditorApi, SlateFillEndDetail, SlateForm, SlateFormAnswers, SlateFormSubmitDetail, SlateModeChangeDetail, SlateOutline, SlateOutlineHeading, SlateTagEventDetail, SlateUploadedAttachment, SlateWikiHost, SlateWorkspaceMode } from '../public/slate/slate-editor';
+  import type { SlateChangesEndDetail, SlateCompareEndDetail, SlateEditorApi, SlateFillEndDetail, SlateForm, SlateFormAnswers, SlateFormSubmitDetail, SlateModeChangeDetail, SlateOutline, SlateOutlineHeading, SlateTagEventDetail, SlateUploadedAttachment, SlateWikiHost, SlateWikiSuggestion, SlateWorkspaceMode } from '../public/slate/slate-editor';
   import { basename, dirname, extname, joinPath, toLocalPath } from './lib/paths';
   import { storageNameProblem, storagePathProblem } from './lib/filenames';
   import { detectFormat, toFileText, NEW_FILE_FORMAT, type FileFormat } from './lib/document';
@@ -18,9 +18,11 @@
     outlinePinnedPref, setOutlinePinnedPref, firstVisit, useLandingLayout, pinnedOutlineWidthPref, setPinnedOutlineWidthPref, showHiddenPref, setShowHiddenPref,
     SECTION_IDS, type ThemePref, type SectionId, rememberPositionsPref, setRememberPositionsPref, autosavePref, setAutosavePref,
   } from './lib/prefs';
-  import { resolveWikiLink, noteFileName } from './lib/wiki';
-  import { firstNote, homeNote, isGridName, isHiddenFile, hasOwnExtension, isMarkdownName, isAssetsFolderName, isSettingsFile, isSpaceFolderFile, settingsFolder, withOwnExtension } from './lib/types';
+  import { resolveWikiLink, noteFileName, wikiNameFor } from './lib/wiki';
+  import { displayName, firstNote, homeNote, isGridName, isHiddenFile, hasOwnExtension, isMarkdownName, isAssetsFolderName, isSettingsFile, isSpaceFolderFile, settingsFolder, withOwnExtension } from './lib/types';
   import type { OpenOptions, SearchMatch } from './lib/types';
+  import type { FindResult, LinksInfo, TagCount } from './lib/backend/types';
+  import { fuzzyFilter } from './lib/fuzzy';
   import { cardHost, hasCards } from './lib/cards';
   import ActivityBar from './lib/ActivityBar.svelte';
   import { historyHidden } from './lib/publicView';
@@ -28,6 +30,9 @@
   import FilesSection from './lib/FilesSection.svelte';
   import SearchSection from './lib/SearchSection.svelte';
   import OutlineSection from './lib/OutlineSection.svelte';
+  import LinksSection from './lib/LinksSection.svelte';
+  import TagsSection from './lib/TagsSection.svelte';
+  import HoverPreview from './lib/HoverPreview.svelte';
   import TitleBar from './lib/TitleBar.svelte';
   import { customTitleBar, type MenuEntry, type MenuItem } from './lib/menu';
   import ContextMenu from './lib/ContextMenu.svelte';
@@ -98,6 +103,8 @@
   // Folder mode
   let root = $state<string | null>(null);
   let folderFiles = $state<string[]>([]);
+  /** Bumped after a save: the Links and Tags sections ask again (0.86.0). */
+  let linksStamp = $state(0);
   /** Folders with no files in them yet (relative), so they still show in Files. */
   let emptyFolders = $state<string[]>([]);
   let folderTruncated = $state(false);
@@ -446,6 +453,13 @@
   }
 
   async function save(): Promise<boolean> {
+    const saved = await saveNow();
+    // The Links and Tags sections read again after a save (0.86.0).
+    if (saved) linksStamp++;
+    return saved;
+  }
+
+  async function saveNow(): Promise<boolean> {
     if (liveLink?.running && liveLink.path === path) return commitLive(liveLink);
     if (path && dirty && autosave && keepsWorking()) return commitWorking(path);
     return path ? writeTo(path) : saveAs();
@@ -2077,6 +2091,8 @@
       found = await backend.files.read(candidate).then(() => candidate, () => null);
     }
 
+    // An alias (front matter aliases:, 0.86.0): the finder knows every note's aliases.
+    if (!found && root) found = await findByAlias(target);
     if (!found) {
       const fileName = `${noteFileName(target)}.md`;
       const choice = await message(`There is no note called "${target}" yet.\n\nCreate ${fileName}?`, {
@@ -2130,6 +2146,7 @@
    * files this reader can open: the space's listing and the site's own checks decide.
    */
   const wikiHost: SlateWikiHost = {
+    suggest: query => suggestNotes(query),
     resolve: name => {
       const found = embeddedFile(name);
       return found ? backend.files.url(found) : '';
@@ -2146,6 +2163,130 @@
       }
     },
   };
+
+  // ---- Finding (0.86.0, Obsidian release B) -----------------------------------------
+
+  /** The note whose front matter gives `target` as an alias (the finder knows them), or null. */
+  async function findByAlias(target: string): Promise<string | null> {
+    const name = target.split('#')[0].trim();
+    if (!root || !name || !backend.files.find) return null;
+    try {
+      const result = await backend.files.find(root, name, currentRelative, showHidden);
+      const hit = result?.names.find(f => f.kind === 'alias' && f.alias?.toLowerCase() === name.toLowerCase());
+      return hit ? joinPath(root, hit.path) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function loadLinks(relative: string, unlinked: boolean): Promise<LinksInfo | null> {
+    if (!root || !backend.files.links) return Promise.resolve(null);
+    return backend.files.links(root, joinPath(root, relative), unlinked);
+  }
+
+  function loadTags(): Promise<TagCount[] | null> {
+    if (!root || !backend.files.tags) return Promise.resolve(null);
+    return backend.files.tags(root, showHidden);
+  }
+
+  /** Go to File's Create row: a note named as typed, in the open note's folder, opened. */
+  async function createFromFinder(name: string, newWindow: boolean) {
+    const made = await createNote(name.replace(/\.(md|markdown)$/i, ''));
+    if (!made) return;
+    if (newWindow) await openWindow(made);
+    else await openDocument(made);
+  }
+
+  /**
+   * [[ suggestions (Slate 0.34.0): the finder's names and aliases, then notes whose text holds what
+   * was typed. Each row writes the shortest name that finds its file from this note. Without the
+   * finder (an older server), names from the folder's list.
+   */
+  async function suggestNotes(query: string): Promise<SlateWikiSuggestion[]> {
+    if (!root) return [];
+    const files = sidebarFiles;
+    const nameOf = (relative: string) => wikiNameFor(relative, files, root!, path);
+    const where = (relative: string) => (relative.includes('/') ? dirname(relative) : '');
+    let result: FindResult | null = null;
+    if (query.trim() && backend.files.find) {
+      try { result = await backend.files.find(root, query.trim(), currentRelative, showHidden); } catch { result = null; }
+    }
+    if (!result) {
+      return fuzzyFilter(files, query, 30).map(hit => ({ name: nameOf(hit.item), label: displayName(basename(hit.item)), detail: where(hit.item), kind: 'name' as const }));
+    }
+    const rows: SlateWikiSuggestion[] = [];
+    for (const f of result.names) {
+      if (f.kind === 'alias' && f.alias) rows.push({ name: `${nameOf(f.path)}|${f.alias}`, label: f.alias, detail: displayName(basename(f.path)), kind: 'alias' });
+      else rows.push({ name: nameOf(f.path), label: displayName(basename(f.path)), detail: where(f.path), kind: 'name' });
+    }
+    for (const f of result.text) rows.push({ name: nameOf(f.path), label: displayName(basename(f.path)), detail: f.text ?? '', kind: 'text' });
+    return rows;
+  }
+
+  // ---- Page preview (hover) ------------------------------------------------------------
+
+  let hover = $state<{ file: string; at: { left: number; top: number; bottom: number }; title: string; text: string | null; anchor: string } | null>(null);
+  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+  let hoverHideTimer: ReturnType<typeof setTimeout> | undefined;
+  let hoverLink: Element | null = null;
+
+  /** The note a link in the document reaches, or null (a web address, a picture, nothing found). */
+  function hoverTarget(link: HTMLElement): { file: string; anchor: string } | null {
+    if (link.matches('.wiki-link[data-note-name]')) {
+      const name = link.dataset.noteName ?? '';
+      const found = root ? resolveWikiLink(name, sidebarFiles, root, path) : folder() ? joinPath(folder()!, `${noteFileName(name)}.md`) : null;
+      return found && MARKDOWN_EXTENSIONS.includes(extname(found).toLowerCase()) ? { file: found, anchor: link.dataset.anchor ?? '' } : null;
+    }
+    const href = link.getAttribute('href') ?? '';
+    if (!href || href.startsWith('#') || href.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(href)) return null;
+    const [bare, fragment = ''] = href.split('#');
+    const docFolder = folder();
+    const file = docFolder ? toLocalPath(bare, docFolder) : null;
+    return file && MARKDOWN_EXTENSIONS.includes(extname(file).toLowerCase()) ? { file, anchor: fragment ? `#${decodeURIComponent(fragment)}` : '' } : null;
+  }
+
+  function hideHover() {
+    clearTimeout(hoverTimer);
+    clearTimeout(hoverHideTimer);
+    hover = null;
+    hoverLink = null;
+  }
+
+  function onDocumentPointerOver(event: MouseEvent) {
+    const link = (event.target as Element | null)?.closest?.('a.wiki-link[data-note-name], a[href]') as HTMLElement | null;
+    if (!link || link === hoverLink) { if (link) clearTimeout(hoverHideTimer); return; }
+    if (!matchMedia('(hover: hover)').matches) return;
+    const target = hoverTarget(link);
+    clearTimeout(hoverTimer);
+    if (!target) return;
+    hoverTimer = setTimeout(() => {
+      if (!link.isConnected) return;
+      const rect = link.getBoundingClientRect();
+      hoverLink = link;
+      const shown = { file: target.file, at: { left: rect.left, top: rect.top, bottom: rect.bottom }, title: displayName(basename(target.file)), text: null as string | null, anchor: target.anchor };
+      hover = shown;
+      backend.files.read(target.file).then(
+        loaded => { if (hover?.file === shown.file) hover = { ...hover, text: loaded.text }; },
+        () => { if (hover?.file === shown.file) hover = { ...hover, text: '' }; },
+      );
+    }, 450);
+  }
+
+  function onDocumentPointerOut(event: MouseEvent) {
+    const link = (event.target as Element | null)?.closest?.('a.wiki-link[data-note-name], a[href]');
+    if (!link) return;
+    if (link !== hoverLink) { clearTimeout(hoverTimer); return; }
+    clearTimeout(hoverHideTimer);
+    hoverHideTimer = setTimeout(hideHover, 250);
+  }
+
+  async function openHovered() {
+    const shown = hover;
+    hideHover();
+    if (!shown) return;
+    await openDocument(shown.file);
+    if (shown.anchor && shown.file === path) { await tick(); revealAnchor(shown.anchor.slice(1)); }
+  }
 
   /** Back and Forward step through the documents opened in this window (links, sidebar, Open). */
   async function goBack() {
@@ -5294,6 +5435,8 @@
           { text: '&Files', keys: 'Ctrl+Shift+E', checked: sections.files, action: () => toggleSection('files') },
           ...(privateSpace ? [{ text: 'Private &Space', checked: sections.private, action: () => toggleSection('private') }] : []),
           { text: 'Searc&h', checked: sections.search, action: () => toggleSection('search') },
+          { text: 'Lin&ks', keys: 'Ctrl+Shift+L', checked: sections.links, action: () => toggleSection('links') },
+          { text: 'Ta&gs', keys: 'Ctrl+Shift+G', checked: sections.tags, action: () => toggleSection('tags') },
           { text: 'Document &Navigation', keys: 'Ctrl+Shift+O', checked: sections.outline, action: toggleOutline },
           { text: 'Pin Document Navi&gation', checked: outlinePinned, action: toggleOutlinePinned },
           ...($historyHidden ? [] : [{ text: 'Version Histor&y', keys: 'Ctrl+Shift+H', checked: sections.history, action: () => toggleSection('history') }]),
@@ -5689,6 +5832,14 @@
     try { return basename(decodeURI(file)); } catch { return basename(file); }
   }
 
+  /** A #tag clicked in a note or the Tags section (0.86.0): best matches for tag:name, which finds
+   *  the notes carrying it (and tags nested under it), front matter tags: included. */
+  async function findTag(tag: string) {
+    revealSection('search');
+    await tick();
+    await searchSection?.searchBest(`tag:${tag}`);
+  }
+
   async function findInFolder(text: string) {
     revealSection('search');
     await tick();
@@ -5824,6 +5975,8 @@
     // Our own find bar searches the document only (the webview's built-in one searches the whole window).
     if (key === 'f' && !shift) { handle(() => findBar?.open()); return; }
     if (key === 'e' && shift) { handle(() => toggleSection('files')); return; }
+    if (key === 'l' && shift) { handle(() => toggleSection('links')); return; }
+    if (key === 'g' && shift) { handle(() => toggleSection('tags')); return; }
     if (key === 'h' && shift && !$historyHidden) { handle(() => toggleSection('history')); return; }
     if (key === 'd' && shift) { handle(toggleChanges); return; }
     // Inside the editor Slate handles Ctrl+Shift+O itself and tells us with slate:outline-toggle.
@@ -5942,9 +6095,13 @@
     window.addEventListener('pagehide', rememberPlace);
     for (const type of ['wheel', 'keydown', 'pointerdown']) host.addEventListener(type, unpinHeading, true);
     // A #tag clicked in the document (Slate 0.33.0): find it in the folder, or in the document alone.
+    // Page preview (0.86.0): rest the pointer on a link to another note.
+    host.addEventListener('mouseover', onDocumentPointerOver);
+    host.addEventListener('mouseout', onDocumentPointerOut);
+    cleanups.push(() => { host.removeEventListener('mouseover', onDocumentPointerOver); host.removeEventListener('mouseout', onDocumentPointerOut); hideHover(); });
     host.addEventListener('slate:tag', event => {
-      const tag = `#${(event as CustomEvent<SlateTagEventDetail>).detail.tag}`;
-      void (root ? findInFolder(tag) : findBar?.open(tag));
+      const tag = (event as CustomEvent<SlateTagEventDetail>).detail.tag;
+      void (root ? findTag(tag) : findBar?.open(`#${tag}`));
     });
     host.addEventListener('slate:save-request', event => {
       const wantsSaveAs = (event as CustomEvent<{ saveAs: boolean }>).detail.saveAs;
@@ -6190,6 +6347,16 @@
               onOpen={openSearchResult}
               onSearch={searchFolder}
             />
+          {:else if id === 'links'}
+            <LinksSection
+              current={currentRelative && MARKDOWN_EXTENSIONS.includes(extname(currentRelative).toLowerCase()) ? currentRelative : null}
+              load={loadLinks}
+              stamp={[folderFiles, linksStamp]}
+              onOpen={(relative, options) => void openFromFolder(relative, options)}
+              onCreate={name => void followWikiLink(name, false)}
+            />
+          {:else if id === 'tags'}
+            <TagsSection {root} load={loadTags} stamp={[folderFiles, linksStamp, showHidden]} onPick={tag => void findTag(tag)} />
           {:else if id === 'history'}
             <HistoryPanel
               file={historyFile}
@@ -6436,11 +6603,25 @@
   {/key}
 {/if}
 
+{#if hover}
+  <HoverPreview
+    at={hover.at}
+    title={hover.title}
+    text={hover.text}
+    anchor={hover.anchor}
+    onOpen={() => void openHovered()}
+    onEnter={() => clearTimeout(hoverHideTimer)}
+    onLeave={() => { hoverHideTimer = setTimeout(hideHover, 200); }}
+  />
+{/if}
+
 {#if quickOpen && root}
   <QuickOpen
-    files={folderFiles}
+    files={sidebarFiles}
+    find={backend.files.find ? (query => backend.files.find!(root!, query, currentRelative, showHidden)) : null}
     onClose={() => (quickOpen = false)}
-    onPick={(relative, newWindow) => { quickOpen = false; void openFromFolder(relative, { newWindow }); }}
+    onPick={(relative, newWindow, line) => { quickOpen = false; void openFromFolder(relative, { newWindow, line }); }}
+    onCreate={openedSpace?.access === 'read only' ? null : (name, newWindow) => { quickOpen = false; void createFromFinder(name, newWindow); }}
   />
 {/if}
 

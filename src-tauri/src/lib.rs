@@ -4,6 +4,7 @@ mod documents;
 mod files;
 mod guard;
 mod mtsync;
+mod notes;
 mod rank;
 mod updates;
 mod watcher;
@@ -182,6 +183,9 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>, viewer_update_manif
             workspace::list_folder,
             workspace::search_folder,
             workspace::rank_folder,
+            workspace::find_in_folder,
+            workspace::links_of_file,
+            workspace::tags_in_folder,
             workspace::create_note,
             workspace::folder_descriptions,
             files::trash_path,
