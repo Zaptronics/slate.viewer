@@ -7,7 +7,7 @@
   import { addressOf, pathAtAddress, rememberPlacesWhile, showAddress, siteLink, siteTitle } from './lib/site';
   import { lastOtherSpace, pickerSession, privateSpaceOf, rememberSpace, spaceAddress, spaceOfPath, type PickerSession } from './lib/siteSpaces';
   import SettingsDialog from './lib/SettingsDialog.svelte';
-  import type { SlateChangesEndDetail, SlateCompareEndDetail, SlateEditorApi, SlateFillEndDetail, SlateForm, SlateFormAnswers, SlateFormSubmitDetail, SlateModeChangeDetail, SlateOutline, SlateOutlineHeading, SlateUploadedAttachment, SlateWorkspaceMode } from '../public/slate/slate-editor';
+  import type { SlateChangesEndDetail, SlateCompareEndDetail, SlateEditorApi, SlateFillEndDetail, SlateForm, SlateFormAnswers, SlateFormSubmitDetail, SlateModeChangeDetail, SlateOutline, SlateOutlineHeading, SlateTagEventDetail, SlateUploadedAttachment, SlateWikiHost, SlateWorkspaceMode } from '../public/slate/slate-editor';
   import { basename, dirname, extname, joinPath, toLocalPath } from './lib/paths';
   import { storageNameProblem, storagePathProblem } from './lib/filenames';
   import { detectFormat, toFileText, NEW_FILE_FORMAT, type FileFormat } from './lib/document';
@@ -866,6 +866,9 @@
       else await backend.opener.path(target).catch(showError);
       return;
     }
+    // A PDF kept in Git shows read only too (0.84.0): its text read "worked", so on the website it
+    // opened as a page of unreadable characters.
+    if (!markdown && !newWindow && isPdf(target)) { showPdf(target, null, !web); return; }
     // A hidden file that isn't text (an image, a zip) opens in its own app, as a link to it does.
     if (!markdown && !(await backend.files.read(target).then(() => true, () => false))) {
       if (!newWindow && isPdf(target)) { showPdf(target, null); return; }
@@ -899,9 +902,12 @@
   /** The PDF shown read only over the document, or null. */
   let pdf = $state<{ target: string; url: string; size: number | null } | null>(null);
 
-  function showPdf(target: string, size: number | null) {
+  /** `raw`: the file's ?raw address answers it (a virtual file; anything on the desktop). A PDF kept in
+   *  Git on the website is read from ?download (0.84.0): ?raw sends only pictures and clips. */
+  function showPdf(target: string, size: number | null, raw = true) {
     picture = null;
-    pdf = { target, url: backend.files.url(target), size };
+    const url = backend.files.url(target);
+    pdf = { target, url: raw ? url : url.replace(/\?raw$/, '?download'), size };
   }
 
   // ---- Pictures (website) ----------------------------------------------------------
@@ -1913,6 +1919,12 @@
       showAnchorAddress(`L${line[1]}`);
       return;
     }
+    // Obsidian's places (0.84.0, Slate 0.33.0): a block (`^id`, from [[note#^id]]) or a heading under
+    // a heading (`Heading#Subheading`). Slate finds them; the address keeps the anchor as written.
+    if (anchor.startsWith('^') || anchor.includes('#')) {
+      if (editor.revealAnchor(`#${anchor}`)) showAnchorAddress(anchor);
+      return;
+    }
     const wanted = headingSlug(anchor);
     const find = (headings: SlateOutlineHeading[]): SlateOutlineHeading | null => {
       for (const heading of headings) {
@@ -1923,7 +1935,10 @@
       return null;
     };
     const heading = find(editor.getOutline().headings);
-    if (!heading) return;
+    if (!heading) {
+      if (editor.revealAnchor(`#${anchor}`)) showAnchorAddress(anchor);
+      return;
+    }
     revealHeading(heading);
   }
 
@@ -2034,7 +2049,11 @@
 
   // ---- Wiki links ---------------------------------------------------------------
 
-  async function followWikiLink(target: string, newWindow: boolean) {
+  /**
+   * Follows [[note]], and from 0.84.0 [[note#heading]] and [[note#^block]] (Slate 0.33.0 gives the
+   * place as `anchor`, without its #): the note opens, then shows that place.
+   */
+  async function followWikiLink(target: string, newWindow: boolean, anchor = '') {
     const docFolder = folder();
     let found: string | null = null;
     if (root) {
@@ -2056,8 +2075,63 @@
       if (!found) return;
     }
     if (newWindow) await openWindow(found);
-    else await openDocument(found);
+    else {
+      await openDocument(found);
+      // Only once the note is the one showing (opening it can be cancelled).
+      if (anchor && found === path) { await tick(); revealAnchor(anchor); }
+    }
   }
+
+  /**
+   * The file an ![[embed]] names (0.84.0, Slate 0.33.0), found as a [[link]] finds a note: in a
+   * folder or space, the nearest file of that name or path (resolveWikiLink); a document opened on
+   * its own looks beside itself.
+   */
+  function embeddedFile(name: string): string | null {
+    if (root) {
+      // sidebarFiles: the listing plus the space's virtual files (big clips usually are).
+      const found = resolveWikiLink(name, sidebarFiles, root, path);
+      // A listing cut short may not hold it: then try beside the document.
+      if (found || !folderTruncated) return found;
+    }
+    const docFolder = folder();
+    return docFolder ? joinPath(docFolder, name) : null;
+  }
+
+  /** ![[report.pdf]] and other files Slate shows as a link (`.slate-file-embed`): open the file itself. */
+  async function followFileEmbed(name: string, newWindow: boolean) {
+    const found = embeddedFile(name);
+    if (!found) {
+      linkProblem(`There is no file ${name} in this space, or you can't read it.`);
+      return;
+    }
+    const relative = root ? relativeIn(root, found) : null;
+    if (relative !== null) { await openFromFolder(relative, { newWindow }); return; }
+    await backend.opener.path(found).catch(() => backend.opener.reveal(found).catch(showError));
+  }
+
+  /**
+   * Slate's side of ![[embeds]] (0.84.0, Slate 0.33.0): the address of a picture, video or sound
+   * (the site's file?raw, the desktop app's asset address), and the text of an embedded note. Only
+   * files this reader can open: the space's listing and the site's own checks decide.
+   */
+  const wikiHost: SlateWikiHost = {
+    resolve: name => {
+      const found = embeddedFile(name);
+      return found ? backend.files.url(found) : '';
+    },
+    read: async name => {
+      let found: string | null = null;
+      if (root) found = resolveWikiLink(name, sidebarFiles, root, path);
+      else if (folder()) found = joinPath(folder()!, `${noteFileName(name)}.md`);
+      if (!found || !MARKDOWN_EXTENSIONS.includes(extname(found).toLowerCase())) return null;
+      try {
+        return (await backend.files.read(found)).text;
+      } catch {
+        return null;
+      }
+    },
+  };
 
   /** Back and Forward step through the documents opened in this window (links, sidebar, Open). */
   async function goBack() {
@@ -5532,7 +5606,7 @@
   }
 
   /** A link in the document: `text` is what it shows; `icon` when the click was on a web link's ↗. */
-  type ClickedLink = ({ url: string; wiki?: undefined } | { url?: undefined; wiki: string }) & { text: string; icon: boolean };
+  type ClickedLink = ({ url: string; wiki?: undefined } | { url?: undefined; wiki: string; anchor: string; file: boolean }) & { text: string; icon: boolean };
 
   function linkFromEvent(event: MouseEvent): ClickedLink | null {
     const anchor = (event.target as Element | null)?.closest?.('a, .wiki-link, .slate-external-icon');
@@ -5541,7 +5615,10 @@
     const text = anchor.textContent ?? '';
     if (anchor.classList.contains('wiki-link')) {
       const wiki = anchor.dataset.noteName || text;
-      return wiki ? { wiki, text, icon: false } : null;
+      // Slate 0.33.0: data-anchor is the place in the note (`#heading`, `#^id`); a file embed shown
+      // as a link (`.slate-file-embed`, a PDF say) opens that file, not a note of that name.
+      const place = (anchor.dataset.anchor ?? '').replace(/^#/, '');
+      return wiki ? { wiki, anchor: place, file: anchor.classList.contains('slate-file-embed'), text, icon: false } : null;
     }
     if (anchor.dataset.attachmentId) return null;
     const url = anchor.dataset.mdUrl ?? anchor.getAttribute('href') ?? anchor.getAttribute('xlink:href') ?? '';
@@ -5550,7 +5627,8 @@
   }
 
   function follow(link: ClickedLink, newWindow: boolean) {
-    return link.wiki !== undefined ? followWikiLink(link.wiki, newWindow) : followLink(link.url, newWindow);
+    if (link.wiki === undefined) return followLink(link.url, newWindow);
+    return link.file ? followFileEmbed(link.wiki, newWindow) : followWikiLink(link.wiki, newWindow, link.anchor);
   }
 
   function onHostClick(event: MouseEvent) {
@@ -5640,12 +5718,12 @@
     if (link) {
       separate();
       const web = link.url !== undefined && /^(https?|mailto):/i.test(link.url);
-      const note = link.wiki !== undefined || (link.url !== undefined && MARKDOWN_EXTENSIONS.includes(extname(link.url.split(/[?#]/)[0])));
+      const note = (link.wiki !== undefined && !link.file) || (link.url !== undefined && MARKDOWN_EXTENSIONS.includes(extname(link.url.split(/[?#]/)[0])));
       items.push({ text: web ? '&Open Link in Browser' : '&Open Link', action: () => void follow(link, false) });
       if (note) items.push({ text: 'Open in New &Window', action: () => void follow(link, true) });
       items.push({
         text: 'Copy Link &Address',
-        action: () => void navigator.clipboard.writeText(link.wiki !== undefined ? `[[${link.wiki}]]` : link.url).catch(showError),
+        action: () => void navigator.clipboard.writeText(link.wiki !== undefined ? `[[${link.wiki}${link.anchor ? `#${link.anchor}` : ''}]]` : link.url).catch(showError),
       });
       const others = linkSearchText(link);
       items.push({
@@ -5849,6 +5927,11 @@
     for (const type of ['scroll', 'keyup', 'pointerup']) host.addEventListener(type, schedulePlaceSave, true);
     window.addEventListener('pagehide', rememberPlace);
     for (const type of ['wheel', 'keydown', 'pointerdown']) host.addEventListener(type, unpinHeading, true);
+    // A #tag clicked in the document (Slate 0.33.0): find it in the folder, or in the document alone.
+    host.addEventListener('slate:tag', event => {
+      const tag = `#${(event as CustomEvent<SlateTagEventDetail>).detail.tag}`;
+      void (root ? findInFolder(tag) : findBar?.open(tag));
+    });
     host.addEventListener('slate:save-request', event => {
       const wantsSaveAs = (event as CustomEvent<{ saveAs: boolean }>).detail.saveAs;
       void once('save', wantsSaveAs ? saveAs : save);
@@ -5865,6 +5948,7 @@
         showReadyToast: false,
         attachmentHandler: handleAttachments,
         resolveUrl,
+        wikiHost,
         outlinePanel: false,
         cardHost: cardHost({
           dashboard: () => path,

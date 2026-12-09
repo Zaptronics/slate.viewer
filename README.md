@@ -268,6 +268,13 @@ back at the scroll position it was left at. A folder opens where it was left, as
 - **`[[wiki links]]`** open the matching note anywhere in the folder (`[[Note]]`, `[[folder/Note]]`,
   `[[Note|label]]`; the nearest match to the current note wins). A missing note is offered for creation.
   Without a folder open, they resolve next to the current document.
+- **Obsidian's Markdown** (0.84.0, Slate 0.33.0). `[[Note#Heading]]` and `[[Note#^block]]` open the note at that
+  place (`revealAnchor`). `![[picture.png]]`, `![[clip.mp4]]` and `![[song.mp3]]` show the file, found the way a
+  wiki link finds a note (the space's virtual files included); `![[Note]]` shows the note's text (Slate's `wikiHost`
+  in `App.svelte`: `resolve` gives the file's address, `read` gives a note's text and only Markdown files).
+  `![[report.pdf]]` and other files show as a link that opens the file. Clicking a `#tag` searches the folder for it
+  (the document alone when no folder is open). Maths draws with KaTeX from `public/slate/maths/`, loaded the first
+  time a page has maths.
 - In folder mode, opening another note while this one has unsaved changes asks to save first.
   Ctrl/Shift/middle-click opens a note in a new window with the same folder.
 - File > Open Recent lists recent files and folders together, newest first, and the Files section (when no
@@ -499,8 +506,8 @@ The app only runs `mtsync` commands; it never reads mtsync's settings, sign-in o
 - `.md` / `.markdown` file association in the installer; opening a second file reuses the running app.
 - **What a document can't make the app do** (0.62.0, security audit 2026-12-03). Documents come from other people
   (synced spaces, email), so the window runs under a Content-Security-Policy (`tauri.conf.json`): no inline
-  script, no event handlers, scripts only from the app itself (and YouTube's and Vimeo's player scripts for
-  embedded videos). Every command that reads or writes a file checks the path too (`src-tauri/src/guard.rs`):
+  script, no event handlers, scripts only from the app itself (from 0.84.0 no outside scripts at all: Slate 0.33.0
+  talks to YouTube's and Vimeo's players by message, and only their player frames may load). Every command that reads or writes a file checks the path too (`src-tauri/src/guard.rs`):
   full paths only, no `..`; nothing read from folders that hold keys and sign-ins (`.ssh`, `.aws`, `.gnupg`,
   mtsync's own `metatrash` config folder, ...); nothing saved into AppData, Library, `.config`, `.local`,
   Program Files, Windows or other system folders (the temporary folder is fine), nor as a dot-file or dot-folder

@@ -198,7 +198,12 @@ function workingFile(row: WorkingRow): WorkingFile {
 }
 
 const working: WorkingFiles = {
-  list: async () => (await workingCall<{ files: WorkingRow[] }>('GET', `${API}/working`)).files.map(workingFile),
+  list: async () => {
+    // Nobody signed in (a public page, 0.84.0): nothing is kept, and asking only put a 401 in the
+    // console. The session is the one the page already asked for; the caller hears a 401 as before.
+    if (!(await siteSession().catch(() => null))?.signedIn) throw Object.assign(new Error('Not signed in.'), { status: 401 });
+    return (await workingCall<{ files: WorkingRow[] }>('GET', `${API}/working`)).files.map(workingFile);
+  },
   get: async path => {
     const { space, rel } = locate(path);
     const row = await workingCall<WorkingRow>('GET', spaceUrl(space, 'working', { path: rel }));
