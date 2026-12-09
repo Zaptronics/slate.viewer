@@ -1825,6 +1825,9 @@
     const state = navState();
     if (typeof state.mtSettings === 'number') { settingsDepth = state.mtSettings; return; }
     settingsClosed = false;
+    // Opening Settings is a new entry, so the browser drops the pages that were ahead: Forward
+    // goes grey rather than staying clickable and doing nothing (0.82.0).
+    if (!wasOpen) forward = [];
     settingsDepth = (wasOpen ? settingsDepth : 0) + 1;
     window.history.replaceState({ mtIndex: navIndex, mtDoc: path ?? undefined, mtSettings: settingsDepth }, '');
   }
@@ -2133,8 +2136,10 @@
    */
   let newer = $state<{ text: string; by: string; at: string } | null>(null);
 
+  /** Autosave is being turned back on and the draft is being saved first: it asks as a draft's Save does (0.82.0). */
+  let committingDraft = false;
   function draftMode(): boolean {
-    return web && !autosave && keepsWorking();
+    return web && (!autosave || committingDraft) && keepsWorking();
   }
 
   /** Marks a newer version under the draft, with who saved it and when for the tooltip. */
@@ -2210,14 +2215,33 @@
   let liveAsked = '';
   const liveClient = Math.random().toString(36).slice(2, 10);
   let liveSerial = 0;
+  /** Counts joins and leaves: a join that finishes after a newer one (or a leave) stands down. */
+  let liveGen = 0;
+  /** Leaving the live copy is under way. */
+  let liveStopping = 0;
 
   function liveEligible(): boolean {
-    return web && autosave && !!liveApi && liveOn && !!editor && keepsWorking() && !workingKept && !publishedView;
+    return web && autosave && editing && !!liveApi && liveOn && !!editor && keepsWorking() && !workingKept && !publishedView;
   }
+
+  // Live editing is for the people editing (0.82.0): in reading view this window leaves the live
+  // copy, so the others' "live" mark and cursors show only who is editing with them; it reads the
+  // file's saved versions as before. Turning Editing on joins again.
+  $effect(() => {
+    const on = editing;
+    untrack(() => {
+      if (!web || !liveApi) return;
+      if (!on && liveLink) void stopLive();
+      else if (on && !liveLink && path && !dirty) void startLive(path);
+    });
+  });
 
   /** Joins the open document's live copy: its text replaces the one loaded (it may hold others' changes). */
   async function startLive(target: string) {
     await stopLive();
+    // Two joins at once (a save that reloads while Autosave comes back on) made two links, and the
+    // one left over showed as a second cursor of your own (0.82.0): the newest call wins.
+    const gen = ++liveGen;
     if (!liveApi || !liveEligible() || target !== path || !editor || dirty) return;
     let first;
     try {
@@ -2229,9 +2253,10 @@
       return;
     }
     // Typed meanwhile, or moved on: those changes go the usual way.
-    if (target !== path || !editor || dirty || liveLink) return;
+    if (gen !== liveGen || target !== path || !editor || dirty || liveLink) return;
     const clientID = `${liveClient}-${++liveSerial}`;
     await editor.startCollab({ text: first.text ?? editor.getMarkdown(), version: first.version, clientID });
+    if (gen !== liveGen || liveLink) return;
     baseline = editor.getMarkdown();
     dirty = missingOnDisk;
     const link: LiveLink = new LiveLink(liveApi, editor, target, clientID, first, {
@@ -2240,18 +2265,33 @@
       resync: () => { if (liveLink === link) void onLiveResync(link); },
     });
     liveLink = link;
+    // Not dirty, so any copy the server kept matches the file: the live copy carries it from here.
+    clearTimeout(workingTimer);
+    workingTimer = undefined;
+    workingKept = false;
     link.start();
   }
 
   /** Leaves the live copy (sending what is left first, unless `send` is false). */
   async function stopLive(send = true) {
+    liveGen += 1;
     const link = liveLink;
     liveLink = null;
     liveStatus = null;
     liveAsked = '';
     if (!link) return;
-    await link.stop(send);
-    if (editor && path === link.path) baseline = editor.getMarkdown();
+    // Others' changes still arriving while it leaves are the file's, not this person's: they must
+    // not start a private copy (0.82.0: turning Editing off and on again then never rejoined).
+    liveStopping += 1;
+    try {
+      await link.stop(send);
+    } finally {
+      liveStopping -= 1;
+    }
+    if (editor && path === link.path) {
+      baseline = editor.getMarkdown();
+      dirty = missingOnDisk;
+    }
   }
 
   function onLiveStatus(status: LiveStatus) {
@@ -2408,7 +2448,9 @@
         await workingApi.put(target, text, mode, fresh);
         sentTexts.push(text);
         if (sentTexts.length > 20) sentTexts.shift();
-        if (target === path) {
+        // A send that started before the document joined the live copy (the one as it opens)
+        // doesn't make it a private copy: that kept Editing-on from joining again (0.82.0).
+        if (target === path && !liveLink?.running) {
           if (fresh) workingFresh = false;
           workingKept = true;
           workingStatus = 'saved';
@@ -2522,7 +2564,12 @@
     } else if (on && path) {
       const target = path;
       void (async () => {
-        if (dirty && keepsWorking() && !(await commitWorking(target))) return;
+        if (dirty && keepsWorking()) {
+          committingDraft = true;
+          let saved = false;
+          try { saved = await commitWorking(target); } finally { committingDraft = false; }
+          if (!saved) return;
+        }
         if (path === target && !dirty && autosave) await startLive(target);
       })();
     } else if (dirty && keepsWorking()) void sendWorking();
@@ -2595,6 +2642,12 @@
     // The tab is closing or going away: send what is waiting (a small text goes with keepalive).
     window.addEventListener('pagehide', () => {
       if (workingTimer) void sendWorking();
+      // Leaving the live copy now, so the others' view drops this cursor at once rather than
+      // after the server's timeout (0.82.0); the leave goes with keepalive.
+      if (liveLink) void stopLive(false);
+    });
+    window.addEventListener('pageshow', event => {
+      if (event.persisted && path && !liveLink && !dirty) void startLive(path);
     });
     // A hidden tab's timers are slowed down or held back, so the change typed just before
     // switching away reached the server late, and the server's commit wasn't noticed until the
@@ -5736,6 +5789,8 @@
         // Live: every change goes to the server at once; nothing waits here to be saved.
         dirty = missingOnDisk;
         liveLink.changed();
+      } else if (liveStopping) {
+        dirty = missingOnDisk;
       } else {
         if (editor) dirty = missingOnDisk || editor.getMarkdown() !== baseline;
         scheduleWorking();
@@ -5846,7 +5901,16 @@
       }));
       cleanups.push(await appWindow.onCloseRequested(async event => {
         rememberPlace();
+        // Live changes still on their way to the server: the browser's question gives them time.
+        if (web && liveLink && liveStatus && liveStatus.state !== 'saved') { event.preventDefault(); return; }
         if (!dirty) return;
+        if (web) {
+          // A browser asks "Leave site?" itself and can't show Collumii's question instead; asking
+          // ours after it (when the person stayed) asked twice (0.82.0). Changes kept on the server
+          // (autosave or a private draft, sent as the page goes) need no question at all.
+          if (!keepsWorking()) event.preventDefault();
+          return;
+        }
         event.preventDefault();
         if (await confirmDiscard()) await appWindow.destroy();
       }));
