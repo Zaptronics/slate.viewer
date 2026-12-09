@@ -1062,7 +1062,7 @@
   async function newFile(inRoot = false) {
     if (root) {
       if (!canManageFiles) { await refuseReadOnly(); return; }
-      setSection('files', true);
+      revealSection('files');
       await tick();
       await filesSection?.startCreate(inRoot ? '' : currentFolderRelative());
       return;
@@ -1083,7 +1083,7 @@
   async function newFolder() {
     if (!root) return;
     if (!canManageFiles) { await refuseReadOnly(); return; }
-    setSection('files', true);
+    revealSection('files');
     await tick();
     await filesSection?.startCreate(currentFolderRelative(), 'folder');
   }
@@ -1654,11 +1654,14 @@
   }
 
   function openSearchResult(relative: string, options: OpenOptions, inPrivate: boolean) {
+    // A result in the file already open changes no address, which is what closes the drawer
+    // otherwise: close it here, so the line shows.
+    if (narrow && !options.newWindow) drawer = null;
     void openFromFolder(relative, options, inPrivate ? privateRoot : root);
   }
 
   async function showSearch() {
-    setSection('search', true);
+    revealSection('search');
     await tick();
     await searchSection?.focus();
   }
@@ -1673,6 +1676,17 @@
     setSectionsPref({ ...sectionsPref(), [id]: on });
     // Slate keeps its own idea of whether the outline is showing (Ctrl+Shift+O inside the editor).
     if (id === 'outline' && editor && editor.isOutlineOpen() !== on) editor.setOutlineOpen(on);
+  }
+
+  /**
+   * Shows a section for something about to happen in it, whatever the layout. In a narrow window
+   * the sections are a drawer, and only an open drawer's section is there at all: a #tag, Find in
+   * Folder or Ctrl+Shift+F used to search out of sight, and New File to ask for a name out of sight.
+   */
+  function revealSection(id: SectionId) {
+    if (!narrow) { setSection(id, true); return; }
+    if (drawer !== id) tourRunner.event(`panel-opened ${id}`);
+    drawer = id;
   }
 
   function toggleSection(id: SectionId) {
@@ -5676,7 +5690,7 @@
   }
 
   async function findInFolder(text: string) {
-    setSection('search', true);
+    revealSection('search');
     await tick();
     await searchSection?.searchFor(text);
   }
