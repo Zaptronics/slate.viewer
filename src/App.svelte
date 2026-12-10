@@ -48,6 +48,9 @@
     mtsync, sameFolder, describeState, lastSyncTime, spacePathProblem, conflictOriginal, isSignedOut, SPACE_FILE_LIMIT, spaceLimitText,
     DEFAULT_SERVER, fileLock, deleteLockOf, canConvert, sizeLabel, type SpaceRef, type FolderDescription, type VirtualFile } from './lib/space';
   import QuickOpen from './lib/QuickOpen.svelte';
+  import CommandPalette from './lib/CommandPalette.svelte';
+  import { eventKeys, hotkeysPref, menuCommands, noteRecentCommand, recentCommandsPref, setHotkeysPref, type Command } from './lib/commands';
+  import { DEFAULT_DAILY_FOLDER, dailyFolder, dailyText, previousDailyNote, unfinishedTodos } from './lib/daily';
   import HistoryPanel from './lib/HistoryPanel.svelte';
   import { entryLabel, fileHistory, findPublishedEntry, formatWhen, revisionText, versionLabel, type HistoryEntry } from './lib/history';
   import { lastSession, saveSession, placeView, savePlaceView, documentView, saveDocumentView, forgetDocumentViews, type PlaceView } from './lib/session';
@@ -62,7 +65,7 @@
     answerKeyName, answerKeyText, clearDraft, fetchAccountTodo, fetchReceipt, fetchReceipts, loadDraft, parseFiledCopy, reusableAnswers, reviewCopy,
     saveDraft, submitForm, todoWords, type AccountReceipt, type AccountTodo, type FiledCopy, type FormDraft, type Receipt, type Review, needsInfo } from './lib/forms';
   import ReviewBanner from './lib/ReviewBanner.svelte';
-  import { isFormTemplate, localClock, newFileText, suggestedName, templatesOf } from './lib/templates';
+  import { fillTemplate, formatTemplateDate, isFormTemplate, localClock, newFileText, stripTemplateKeys, suggestedName, templateLabel, templatesOf } from './lib/templates';
   import { SETTINGS_FILE, effectiveSettings, folderChain, frozenKeys, pageFooter, parseObject, printImage, publishText, toSavedVersion } from './lib/folderSettings';
   import { renderFooter } from './lib/footer';
   import { fadeTheme } from './lib/themeFade';
@@ -5377,6 +5380,239 @@
     await message(`Slate Viewer ${version}\nSlate editor ${editor?.version ?? '?'}`, { title: 'About Slate Viewer', kind: 'info' });
   }
 
+  // ---- Commands, Today's note and templates at the cursor (0.87.0, Obsidian release C) --------
+  //
+  // One list of commands (lib/commands.ts) feeds the palette (Ctrl+Shift+P) and the person's own
+  // hotkeys: every menu item, plus the ones below that live only in the palette. On the website,
+  // where there is no menu bar, the palette is how menu commands are reached by keyboard.
+
+  /** Open: the command palette, or a picker (Insert Template, Daily Notes Folder) drawn the same way. */
+  let palette = $state<null | { kind: 'commands' } | { kind: 'pick'; label: string; placeholder: string; empty: string; commands: Command[] }>(null);
+  let hotkeys = $state<Record<string, string>>(hotkeysPref());
+
+  const DAILY_FOLDER_KEY = 'slate-viewer.daily-folder';
+  function dailyFolderPref(): string {
+    try { return dailyFolder(localStorage.getItem(DAILY_FOLDER_KEY) ?? DEFAULT_DAILY_FOLDER) ?? DEFAULT_DAILY_FOLDER; } catch { return DEFAULT_DAILY_FOLDER; }
+  }
+  let dailyNotesFolder = $state(dailyFolderPref());
+
+  /** Menu items that only make sense in the desktop app: left out of the website's palette. */
+  const DESKTOP_ONLY = new Set([
+    'file/new-window', 'file/open', 'file/open-folder', 'file/open-metatrash-space', 'file/open-recent/clear-recent', 'file/close-folder',
+    'file/close-window', 'file/make-slate-viewer-the-default-for-md-files', 'help/check-for-updates', 'help/open-log-folder', 'help/developer-tools',
+  ]);
+
+  /** Text can be put in the open document now: Edit or Source, not read only, not a code or CSV file. */
+  const canWriteHere = $derived(!!editor && !readOnly && workspaceMode !== 'preview');
+
+  const paletteOnly = $derived.by((): Command[] => {
+    const out: Command[] = [
+      { id: 'note/daily-notes-folder', title: `Daily Notes Folder (${dailyNotesFolder || 'top of the space'})`, group: 'Note', enabled: true, run: () => pickDailyFolder() },
+      { id: 'space/folder-properties', title: 'Folder Properties', group: 'Space', enabled: !!openedSpace && !!root, run: () => followAppLink('properties') },
+      { id: 'space/folder-actions', title: 'Folder Actions (Automation)', group: 'Space', enabled: !!openedSpace && !!root, run: () => followAppLink('properties/automation') },
+    ];
+    const relative = currentRelative;
+    if (openedSpace && relative && canManageFiles && doclingName(relative)) {
+      out.push({ id: 'file/convert-to-markdown', title: 'Convert to Markdown', group: 'File', enabled: true, run: () => convertToMarkdown(relative) });
+    }
+    if (web) {
+      out.push(
+        { id: 'space/change-space', title: 'Change Space', group: 'Space', enabled: true, run: () => followAppLink('command/change-space') },
+        { id: 'space/settings', title: 'Settings', group: 'Account', enabled: !!siteSession, run: () => { location.hash = '#settings'; } },
+      );
+      if (openedSpace && openedSpace.access !== 'read only') {
+        out.push({ id: 'view/editing', title: editing ? 'Stop Editing' : 'Edit This Space', group: 'View', enabled: true, run: () => setEditing(!editing) });
+      }
+    }
+    return out;
+  });
+
+
+  function runCommand(command: Command) {
+    palette = null;
+    noteRecentCommand(command.id);
+    // After the palette has gone, so focus goes back where it was.
+    void tick().then(() => command.run());
+  }
+
+  function setHotkey(id: string, keys: string | null) {
+    const next = { ...hotkeys };
+    if (keys) {
+      for (const [other, k] of Object.entries(next)) if (k === keys) delete next[other];
+      next[id] = keys;
+    } else delete next[id];
+    hotkeys = next;
+    setHotkeysPref(next);
+  }
+
+  /** A hotkey the person set, ahead of the built-in keys; true when it ran a command. */
+  function runHotkey(event: KeyboardEvent): boolean {
+    if (palette || quickOpen) return false;
+    const keys = eventKeys(event);
+    if (!keys) return false;
+    const id = Object.keys(hotkeys).find(k => hotkeys[k] === keys);
+    const command = id ? allCommands.find(c => c.id === id) : undefined;
+    if (!command) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    if (command.enabled) { noteRecentCommand(command.id); void command.run(); }
+    return true;
+  }
+
+  /** The menus show the person's own key where they set one. */
+  function withHotkeys(entries: MenuEntry[], prefix: string[] = []): MenuEntry[] {
+    if (!Object.keys(hotkeys).length) return entries;
+    const slug = (t: string) => t.replace(/&(&?)/g, '$1').replace(/…/g, '').trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
+    return entries.map(entry => {
+      if ('separator' in entry) return entry;
+      const path = [...prefix, slug(entry.text)];
+      if (entry.items) return { ...entry, items: withHotkeys(entry.items, path) };
+      const own = hotkeys[path.join('/')];
+      return own ? { ...entry, keys: own } : entry;
+    });
+  }
+
+  /** The open document's folder in the open space or folder ("" = its top), or null. */
+  const docFolder = () => (currentRelative === null ? null : currentRelative.includes('/') ? currentRelative.slice(0, currentRelative.lastIndexOf('/')) : '');
+
+  /** A template's text ready to go in at the cursor: filled in, without its front matter. */
+  async function templateForInsert(template: string): Promise<string> {
+    const text = (await backend.files.read(joinPath(root!, template))).text;
+    if (isFormTemplate(text)) throw new Error(`${template} is a form: fill it in and send it, rather than putting it in a note.`);
+    const person = await formPerson();
+    const title = path ? basename(path).replace(/\.[^.]+$/, '') : '';
+    const filled = fillTemplate(stripTemplateKeys(text), { ...localClock(), name: person.name, email: person.email, title });
+    // Front matter belongs to the note it is in: what goes in is the template's text below it.
+    return filled.replace(/^﻿?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)?/, '');
+  }
+
+  /** Insert Template…: the open document's folder's templates, the chosen one put in at the cursor. */
+  async function pickTemplate() {
+    if (!editor || !canWriteHere) { await message('Templates go in at the cursor in Edit or Source, in a document you can change.', { title: 'Slate Viewer', kind: 'info' }); return; }
+    const folderOf = docFolder();
+    const found = folderOf === null ? { templates: [], defaultTemplate: '' } : await templatesFor(folderOf);
+    const list = [...new Set([...found.templates, ...(found.defaultTemplate ? [found.defaultTemplate] : [])])];
+    palette = {
+      kind: 'pick', label: 'Insert template', placeholder: 'Insert a template at the cursor…',
+      empty: openedSpace ? "This folder has no templates: Folder Properties lists them." : 'Templates come from a space folder\'s settings.',
+      commands: list.map(t => ({ id: `template/${t}`, title: templateLabel(t), group: t.includes('/') ? t.slice(0, t.lastIndexOf('/')) : '', enabled: true, run: () => insertTemplate(t) })),
+    };
+  }
+
+  async function insertTemplate(template: string) {
+    try {
+      const text = await templateForInsert(template);
+      if (!editor?.insertText(text)) await message('Templates go in at the cursor in Edit or Source, in a document you can change.', { title: 'Slate Viewer', kind: 'info' });
+    } catch (error) {
+      await showError(error);
+    }
+  }
+
+  /** Slash commands from the host (Slate 0.35.0): the folder's templates, as "Template: name". */
+  const slashHost = {
+    commands: async () => {
+      const folderOf = docFolder();
+      if (folderOf === null || !openedSpace) return [];
+      const found = await templatesFor(folderOf).catch(() => ({ templates: [] as string[], defaultTemplate: '' }));
+      return [...new Set([...found.templates, ...(found.defaultTemplate ? [found.defaultTemplate] : [])])].map(t => ({
+        label: `Template: ${templateLabel(t)}`, keywords: 'template insert', detail: t, block: true, text: () => templateForInsert(t),
+      }));
+    },
+  };
+
+  /** Daily Notes Folder: where Today's note goes, picked from the folders there or typed. */
+  function pickDailyFolder() {
+    const folders = [...new Set([DEFAULT_DAILY_FOLDER, ...emptyFolders.map(f => f.replace(/\/?$/, '/')), ...folderFiles.filter(f => f.includes('/')).map(f => f.slice(0, f.lastIndexOf('/') + 1))])]
+      .filter(f => !f.split('/').some(part => part.startsWith('.')))
+      .sort();
+    const choose = (folderPath: string) => () => {
+      dailyNotesFolder = folderPath;
+      try { localStorage.setItem(DAILY_FOLDER_KEY, folderPath); } catch { /* storage blocked */ }
+    };
+    palette = {
+      kind: 'pick', label: 'Daily notes folder', placeholder: 'Choose the folder Today\'s notes go in…', empty: 'No folders',
+      commands: [
+        ...folders.map(f => ({ id: `daily/${f}`, title: f, group: f === dailyNotesFolder ? 'now' : '', enabled: true, run: choose(f) })),
+        { id: 'daily/', title: 'The top of the space', group: dailyNotesFolder === '' ? 'now' : '', enabled: true, run: choose('') },
+      ],
+    };
+  }
+
+  /**
+   * Today's note: Daily/2026-12-10.md, made when missing, unfinished to-dos carried over from the
+   * last one. On the website it goes in the person's Private space when they have one (collumii.com
+   * makes one for every account), otherwise in the open space; on the desktop, in the open folder.
+   */
+  async function openToday() {
+    const target = web && privateRoot ? privateRoot : root;
+    if (!target) {
+      await message("Open a folder or a space first: Today's note goes in its daily notes folder.", { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    if (target === root && openedSpace?.access === 'read only') {
+      await message(`${openedSpace.space} is a read-only space, so Today's note can't go in it.`, { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    try {
+      const clock = localClock();
+      let made: string;
+      if (backend.files.openToday) {
+        made = (await backend.files.openToday(target, dailyNotesFolder, clock)).path;
+      } else {
+        made = await makeTodayHere(target, dailyNotesFolder, clock);
+      }
+      if (target === root) await refreshFolder();
+      await openDocument(made);
+    } catch (error) {
+      await showError(error);
+    }
+  }
+
+  /** The desktop app's Today (Metatrash's daily.go, the same way): `dir` is the open folder. */
+  async function makeTodayHere(dir: string, folder: string, clock: { today: string; now: string }): Promise<string> {
+    const relative = `${folder}${clock.today}.md`;
+    const made = joinPath(dir, relative);
+    if (folderFiles.includes(relative)) return made;
+    const person = await formPerson();
+    const values = { ...clock, name: person.name, email: person.email, title: clock.today };
+    let base = '', own = false;
+    const found = await templatesFor(folder.replace(/\/$/, ''));
+    if (found.defaultTemplate) {
+      const text = (await backend.files.read(joinPath(dir, found.defaultTemplate))).text;
+      if (isFormTemplate(text)) throw new Error(`${found.defaultTemplate} is a form, so daily notes can't start from it: name another default template for ${folder || 'the top of the space'}.`);
+      base = fillTemplate(stripTemplateKeys(text), values);
+      own = true;
+    }
+    const before = previousDailyNote(folderFiles, folder, clock.today);
+    const todos = before ? unfinishedTodos((await backend.files.read(joinPath(dir, before))).text) : [];
+    const { text } = dailyText(base, values, own, todos);
+    // The folder may not be there yet: make each part that isn't.
+    let parent = dir;
+    for (const part of folder.split('/').filter(Boolean)) {
+      const here = relativeIn(dir, joinPath(parent, part)) ?? part;
+      const exists = folderFiles.some(f => f.startsWith(`${here}/`)) || emptyFolders.some(f => f.replace(/\/$/, '') === here);
+      if (!exists) await backend.files.createFolder(parent, part).catch(() => undefined);
+      parent = joinPath(parent, part);
+    }
+    await backend.files.write(made, text, false);
+    return made;
+  }
+
+  /** New Unique Note: a note named by the date and time (202612100930) beside the open one, from the folder's default template. */
+  async function newUniqueNote() {
+    if (!root) { await message('Open a folder or a space first.', { title: 'Slate Viewer', kind: 'info' }); return; }
+    if (!canManageFiles) { await refuseReadOnly(); return; }
+    const clock = localClock();
+    const name = formatTemplateDate(clock.today, clock.now, 'YYYYMMDDHHmm');
+    const relativeFolder = docFolder() ?? '';
+    const inFolder = relativeFolder ? joinPath(root, relativeFolder) : root;
+    const found = openedSpace ? await templatesFor(relativeFolder).catch(() => ({ templates: [], defaultTemplate: '' })) : { templates: [], defaultTemplate: '' };
+    let unique = name;
+    for (let n = 2; folderFiles.includes(`${relativeFolder ? `${relativeFolder}/` : ''}${unique}.md`); n++) unique = `${name} ${n}`;
+    const created = found.defaultTemplate ? await createFromTemplate(unique, inFolder, found.defaultTemplate) : await createNote(unique, inFolder);
+    if (created) await openNewNote(created);
+  }
+
   // ---- Menu -------------------------------------------------------------------
 
   const separator = { separator: true } as const;
@@ -5390,6 +5626,9 @@
           { text: 'New F&ile…', keys: 'Ctrl+Alt+N', action: () => void newFile() },
           { text: 'New File in Roo&t…', enabled: root !== null && canManageFiles, action: () => void newFile(true) },
           { text: 'New Fo&lder…', enabled: root !== null && canManageFiles, action: () => void newFolder() },
+          { text: 'New Uni&que Note', enabled: root !== null && canManageFiles, action: () => void newUniqueNote() },
+          { text: "&Today's Note", keys: 'Ctrl+Alt+D', action: () => void openToday() },
+          { text: 'Insert Te&mplate…', enabled: canWriteHere, action: () => void pickTemplate() },
           { text: '&Open…', keys: 'Ctrl+O', action: () => void chooseAndOpen() },
           { text: 'Open &Folder…', keys: 'Ctrl+Alt+O', action: () => void chooseFolder() },
           { text: 'Open Metatrash S&pace…', keys: 'Ctrl+Alt+M', action: () => { spaceDialog = true; } },
@@ -5429,6 +5668,8 @@
           { text: '&Edit', keys: 'Ctrl+1', enabled: !readOnly, action: () => void setMode('edit') },
           { text: '&Preview', keys: 'Ctrl+2', action: () => void setMode('preview') },
           { text: '&Source', keys: 'Ctrl+3', enabled: !readOnly, action: () => void setMode('source') },
+          { text: 'Fold All Headings and Lists', keys: 'Ctrl+Alt+[', enabled: !!editor && workspaceMode !== 'preview', action: () => void editor?.foldAll() },
+          { text: 'Unfold All', keys: 'Ctrl+Alt+]', enabled: !!editor && workspaceMode !== 'preview', action: () => void editor?.unfoldAll() },
           { text: 'Show Ch&anges', keys: 'Ctrl+Shift+D', checked: showingChanges, enabled: showingChanges || historyFile !== null, action: () => void toggleChanges() },
           separator,
           { text: 'Read Only (&Checklist Mode)', keys: 'Ctrl+Shift+R', checked: readOnly, action: () => void toggleReadOnly() },
@@ -5464,7 +5705,10 @@
       {
         text: '&Go',
         items: [
+          { text: 'Command &Palette…', keys: 'Ctrl+Shift+P', action: () => { palette = { kind: 'commands' }; } },
+          separator,
           { text: 'F&ind in Document…', keys: 'Ctrl+F', action: () => void findBar?.open() },
+          { text: 'R&eplace in Document…', keys: 'Ctrl+H', action: () => void findBar?.openReplace() },
           { text: 'Go to &File…', keys: web ? 'Ctrl+O' : 'Ctrl+T', enabled: root !== null, action: () => { quickOpen = true; } },
           { text: 'Find in F&older…', keys: 'Ctrl+Shift+F', action: () => void showSearch() },
           separator,
@@ -5488,8 +5732,14 @@
       },
   ]);
 
+  /** Every command: the menus (less the desktop's own on the website) and the palette's own (0.87.0). */
+  const allCommands = $derived([...menuCommands(menu).filter(c => !(web && DESKTOP_ONLY.has(c.id))), ...paletteOnly]);
+
+  /** The menus as drawn: with the person's own hotkeys shown (0.87.0). */
+  const shownMenu = $derived(withHotkeys(menu) as MenuItem[]);
+
   $effect(() => {
-    if (!customTitleBar) void appWindow.setMenu(menu).catch(console.error);
+    if (!customTitleBar) void appWindow.setMenu(shownMenu).catch(console.error);
   });
 
   function newWindow() {
@@ -5931,6 +6181,8 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
+    // The person's own hotkeys first (0.87.0).
+    if (runHotkey(event)) return;
     if (event.altKey && !event.ctrlKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
       // On the site the browser goes back itself (0.75.0); its popstate opens the document.
       if (web) return;
@@ -5963,6 +6215,14 @@
     }
     // The browser keeps its own Ctrl+N, Ctrl+W, Ctrl+T, Ctrl+O, Ctrl+1…, zoom and Ctrl+Shift+R (reload).
     if (web && webKeepsKey(event)) return;
+    if ((event.ctrlKey || event.metaKey) && event.altKey && event.code === 'KeyD' && !event.shiftKey) {
+      handle(openToday);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.altKey && (event.code === 'BracketLeft' || event.code === 'BracketRight') && !event.shiftKey) {
+      handle(() => (event.code === 'BracketLeft' ? editor?.foldAll() : editor?.unfoldAll()));
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && event.altKey && event.code === 'KeyO') {
       handle(chooseFolder);
       return;
@@ -5978,6 +6238,8 @@
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
 
     if (root && key === 't' && !shift) { handle(() => { quickOpen = true; }); return; }
+    if (key === 'p' && shift) { handle(() => { palette = { kind: 'commands' }; }); return; }
+    if (key === 'h' && !shift) { handle(() => findBar?.openReplace()); return; }
     if (key === 'f' && shift) { handle(showSearch); return; }
     // Our own find bar searches the document only (the webview's built-in one searches the whole window).
     if (key === 'f' && !shift) { handle(() => findBar?.open()); return; }
@@ -6127,6 +6389,7 @@
         attachmentHandler: handleAttachments,
         resolveUrl,
         wikiHost,
+        slashHost,
         outlinePanel: false,
         cardHost: cardHost({
           dashboard: () => path,
@@ -6212,7 +6475,7 @@
 <div class="shell">
 <TitleBar
   bind:this={titleBar}
-  {menu}
+  menu={shownMenu}
   title={name}
   detail={root ? basename(root) : path ? basename(dirname(path)) : undefined}
   dirty={dirty || !!(liveStatus && (liveStatus.pending || liveStatus.state !== 'saved'))}
@@ -6502,7 +6765,7 @@
         onExternal={() => { if (pdf) void openExternally(pdf.target, web && root && pdf.target.startsWith(root + '/') ? virtualFiles[pdf.target.slice(root.length + 1)] : undefined).catch(showError); }}
         onClose={() => (pdf = null)} />
     {/if}
-    <FindBar bind:this={findBar} getHost={() => host} getEditor={() => editor} inEditor={() => !!editor && (editor.getWorkspaceMode() !== 'preview' || editor.isPlainText())} />
+    <FindBar bind:this={findBar} getHost={() => host} getEditor={() => editor} inEditor={() => !!editor && (editor.getWorkspaceMode() !== 'preview' || editor.isPlainText())} canReplace={() => !!editor && !readOnly && editor.getWorkspaceMode() !== 'preview'} />
   </div>
 </div>
 </div>
@@ -6620,6 +6883,29 @@
     onEnter={() => clearTimeout(hoverHideTimer)}
     onLeave={() => { hoverHideTimer = setTimeout(hideHover, 200); }}
   />
+{/if}
+
+{#if palette}
+  {#if palette.kind === 'commands'}
+    <CommandPalette
+      commands={allCommands}
+      {hotkeys}
+      {web}
+      recent={recentCommandsPref()}
+      onRun={runCommand}
+      onSetHotkey={setHotkey}
+      onClose={() => (palette = null)}
+    />
+  {:else}
+    <CommandPalette
+      commands={palette.commands}
+      label={palette.label}
+      placeholder={palette.placeholder}
+      empty={palette.empty}
+      onRun={command => { palette = null; void tick().then(() => command.run()); }}
+      onClose={() => (palette = null)}
+    />
+  {/if}
 {/if}
 
 {#if quickOpen && root}

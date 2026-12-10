@@ -165,6 +165,12 @@ export interface Backend {
      * by the template's newName. Returns its full path. The desktop app fills templates itself.
      */
     createFromTemplate?(folder: string, template: string | null, name: string, clock: { today: string; now: string }): Promise<string>;
+    /**
+     * The website only (Metatrash 0.130.0): today's daily note in `folder` ("Daily/", "" for the top)
+     * of the space at `spaceRoot`, made when missing (POST .../today); its full path, whether this made
+     * it, and how many to-dos it carried over. The desktop app makes it itself (daily.ts).
+     */
+    openToday?(spaceRoot: string, folder: string, clock: { today: string; now: string }): Promise<{ path: string; created: boolean; carried: number }>;
     /** Returns the new folder's full path. */
     createFolder(parent: string, name: string): Promise<string>;
     /** `updateLinks` (website, Metatrash 0.116.0): Markdown links the move would break are rewritten in the same change. */

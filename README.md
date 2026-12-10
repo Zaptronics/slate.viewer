@@ -197,6 +197,16 @@ and the package manager updates and removes it.
 - **Find in Document** (Ctrl+F) searches only the open document: every match is highlighted,
   Enter / Shift+Enter (or F3 / Shift+F3) move between them, Escape closes it and leaves the cursor on the match.
   In Edit and Source every match is highlighted too, and the current one is selected.
+  **Replace** (Ctrl+H, or the bar's Replace button, 0.87.0) adds a "Replace with" row in Edit and Source: Enter or
+  **Replace** changes the current match and moves on, **All** (Ctrl+Alt+Enter) changes every match in one undo.
+- **Command palette** (Go > Command Palette, Ctrl+Shift+P, 0.87.0) runs any menu command by typing part of its name,
+  plus a few that live only there (Daily Notes Folder, Folder Properties, Folder Actions, Convert to Markdown; on the
+  website Change Space, Settings, Edit / Stop Editing). Recently run commands come first. On the website the
+  desktop-only commands (New Window, Open Folder…) are left out.
+- **Your own hotkeys** (0.87.0): the keyboard button on a palette row records new keys for that command (Backspace
+  removes them, Escape keeps the old ones). Keys need Ctrl or Alt, or are F-keys; the website refuses keys the browser
+  keeps (Ctrl+T, Ctrl+N, Ctrl+W, Ctrl+Tab, Ctrl+L, Ctrl+R, Ctrl+0), and Alt+Left/Right stay Back and Forward. Taking a key another command had
+  says so. They are kept per browser or per computer (`slate-viewer.hotkeys`) and show in the menus.
 
 ### Sidebar
 
@@ -273,6 +283,21 @@ back at the scroll position it was left at. A folder opens where it was left, as
   **Tags** (Ctrl+Shift+G) lists every `#tag` with its count, nested by `/`; a click searches for it.
 - **Hover** over a wiki link or note link for half a second to see the start of that note (text only, nothing in
   it runs); click the card to open it.
+- **Today's note** (File > Today's Note, Ctrl+Alt+D, 0.87.0) opens `Daily/YYYY-MM-DD.md`, making it if it isn't
+  there: from the daily folder's default template, else a heading with the date, **To do** and **Notes**. Unfinished
+  to-dos of the newest earlier daily note (with their sub-items) are carried into `{{@todos}}` or a
+  "## Carried over" section; the old note is left alone. On the website it goes in your Private space when you have
+  one, else the open space (Metatrash 0.130.0 `POST …/today`); on the desktop in the open folder (`src/lib/daily.ts`,
+  the same rules, tested on Metatrash's `daily.json` and `template-dates.json` fixtures). The palette's **Daily Notes
+  Folder** changes `Daily/`.
+- **New Unique Note** (File, 0.87.0) makes a note named for the minute (`202612101430.md`) beside the open one,
+  from the folder's default template when the folder is in a space.
+- **Insert Template…** (File, 0.87.0) puts one of the folder's templates in at the cursor (front matter left out,
+  `{{@today:D MMM YYYY}}`, `{{@now:HH:mm}}` and the other placeholders filled). Typing **`/`** in the editor lists
+  Slate's blocks (headings, to-do, callout, table, diagram, …) and the folder's templates as "Template: name"
+  (Slate 0.35.0 slash commands).
+- **Fold** (View > Fold All Headings and Lists, Ctrl+Alt+[; Unfold All, Ctrl+Alt+]; or the ▾ beside a heading or list
+  item) and the **word count** in the status bar ("2 of 6 words" with a selection) come from Slate 0.35.0.
 - Typing **`[[`** in the editor suggests notes from the same finder (Slate 0.34.0 `wikiHost.suggest`); the last row
   keeps what you typed as a new note.
 - **`[[wiki links]]`** open the matching note anywhere in the folder (`[[Note]]`, `[[folder/Note]]`,
@@ -479,7 +504,7 @@ The app only runs `mtsync` commands; it never reads mtsync's settings, sign-in o
   and Read Only or Ctrl+E shows Preview), Read Only checklist mode (Ctrl+Shift+R:
   text locked, task boxes still tick), Show Changes (Ctrl+Shift+D), Files / Search / Document Navigation / Version History, Theme (system, light, dark, paper), Zoom In / Zoom Out / Reset Zoom (Ctrl+= / Ctrl+- / Ctrl+0, or Ctrl+mouse wheel;
   Reset Zoom shows the current size).
-- **Go menu:** Back / Forward (Alt+Left / Alt+Right), Find in Document (Ctrl+F).
+- **Go menu:** Back / Forward (Alt+Left / Alt+Right), Find in Document (Ctrl+F), Replace in Document (Ctrl+H), Command Palette (Ctrl+Shift+P).
 - A `•` in the title while there are unsaved changes; closing a changed window asks to save.
 - Changes made by other programs: the document reloads automatically if you have no unsaved
   changes, otherwise you choose **Compare**, **Use Theirs** or **Keep Mine**. Compare shows the other

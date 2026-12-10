@@ -599,6 +599,13 @@ export const backend: Backend = {
         throw error;
       }
     },
+    openToday: async (spaceRoot, folder, clock) => {
+      const { space, root } = locate(`${spaceRoot}/x`);
+      const out = await call<{ path: string; created: boolean; carried: number; newState?: string }>('POST', spaceUrl(space, 'today'), { folder, ...clock });
+      const path = `${root}/${out.path}`;
+      if (out.newState) fileStates.set(path, out.newState);
+      return { path, created: out.created, carried: out.carried };
+    },
     // A space has no empty folders: a new folder starts with its AGENTS.md (and the server adds
     // its .metatrash.json), both hidden, so the listing shows it as an empty folder.
     createFolder: async (parent, name) => {

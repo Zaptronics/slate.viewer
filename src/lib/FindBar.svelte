@@ -10,9 +10,17 @@
     getEditor: () => SlateEditorApi | null;
     /** True while Slate shows its CodeMirror editor (Edit or Source) rather than Preview. */
     inEditor: () => boolean;
+    /** True when the document may be changed (Replace, 0.87.0): Edit or Source, not read only. */
+    canReplace?: () => boolean;
   }
 
-  let { getHost, getEditor, inEditor }: Props = $props();
+  let { getHost, getEditor, inEditor, canReplace = () => false }: Props = $props();
+
+  // Replace (0.87.0, Obsidian release C): a second row under the find box, in Edit and Source.
+  let replacing = $state(false);
+  let replacement = $state('');
+  let replaceInput = $state<HTMLInputElement>();
+  let replaceProblem = $state('');
 
   let visible = $state(false);
   let query = $state('');
@@ -38,6 +46,7 @@
    */
   export async function open(text?: string, line?: number) {
     visible = true;
+    replacing = false;
     if (text !== undefined) query = text;
     else {
       const selected = window.getSelection()?.toString() ?? '';
@@ -158,6 +167,44 @@
     else if (event.key === 'Enter' || event.key === 'F3') { event.preventDefault(); step(event.shiftKey ? -1 : 1); }
   }
 
+  /** Shows the bar with its Replace row (Ctrl+H); in Preview or read only it says why it can't. */
+  export async function openReplace() {
+    await open();
+    replacing = true;
+    replaceProblem = canReplace() ? '' : 'Replace works in Edit and Source, in a document you can change.';
+    await tick();
+    if (query) replaceInput?.focus();
+  }
+
+  /** Replaces the current match, then shows the next one. */
+  function replaceOne() {
+    if (!canReplace()) { replaceProblem = 'Replace works in Edit and Source, in a document you can change.'; return; }
+    replaceProblem = '';
+    search({ keep: true });
+    const match = offsets[index];
+    if (!match) return;
+    if (!getEditor()?.replaceRanges([[match[0], match[1], replacement]])) { replaceProblem = 'This document can\'t be changed now.'; return; }
+    search({ keep: true, scroll: true });
+  }
+
+  /** Replaces every match in one change (one Undo takes it back). */
+  function replaceAll() {
+    if (!canReplace()) { replaceProblem = 'Replace works in Edit and Source, in a document you can change.'; return; }
+    replaceProblem = '';
+    search({ keep: true });
+    if (!offsets.length) return;
+    const done = offsets.length;
+    if (!getEditor()?.replaceRanges(offsets.map(([from, to]) => [from, to, replacement] as [number, number, string]))) { replaceProblem = 'This document can\'t be changed now.'; return; }
+    search({ keep: true });
+    replaceProblem = `Replaced ${done} match${done === 1 ? '' : 'es'}.`;
+  }
+
+  function onReplaceKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') { event.preventDefault(); close(); }
+    else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && event.altKey) { event.preventDefault(); replaceAll(); }
+    else if (event.key === 'Enter') { event.preventDefault(); replaceOne(); }
+  }
+
   export function next() { step(1); }
   export function previous() { step(-1); }
 </script>
@@ -182,16 +229,34 @@
     <button title="Next match (Enter)" aria-label="Next match" disabled={!count} onclick={() => step(1)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
     </button>
+    <button title="Replace (Ctrl+H)" aria-label="Replace" aria-pressed={replacing} class:on={replacing} onclick={() => { if (replacing) replacing = false; else void openReplace(); }}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h11l-3-3M20 17H9l3 3" /></svg>
+    </button>
     <button title="Close (Escape)" aria-label="Close find" onclick={close}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg>
     </button>
+    {#if replacing}
+      <div class="replace-row">
+        <input
+          bind:this={replaceInput}
+          bind:value={replacement}
+          placeholder="Replace with"
+          aria-label="Replace with"
+          spellcheck="false"
+          onkeydown={onReplaceKeydown}
+        />
+        <button class="text" title="Replace this match (Enter)" disabled={!count} onclick={replaceOne}>Replace</button>
+        <button class="text" title="Replace every match (Ctrl+Alt+Enter)" disabled={!count} onclick={replaceAll}>All</button>
+      </div>
+      {#if replaceProblem}<div class="replace-note" role="status">{replaceProblem}</div>{/if}
+    {/if}
   </div>
 {/if}
 
 <style>
   .find {
     position: absolute; top: 62px; right: 22px; z-index: 50;
-    display: flex; align-items: center; gap: 2px; padding: 5px 5px 5px 6px;
+    display: flex; flex-wrap: wrap; max-width: calc(100vw - 32px); align-items: center; gap: 2px; padding: 5px 5px 5px 6px;
     background: var(--side-input); color: var(--side-fg);
     border: 1px solid var(--side-border); border-radius: 7px; box-shadow: 0 6px 22px rgb(0 0 0 / .16);
     font: 13px/1.2 Inter, "Segoe UI", system-ui, sans-serif;
@@ -209,5 +274,9 @@
   }
   button:hover:not(:disabled) { background: var(--side-hover); color: var(--side-fg); }
   button:disabled { opacity: .4; cursor: default; }
+  button.on { color: var(--side-accent); }
+  .replace-row { flex: 1 0 100%; display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+  button.text { width: auto; padding: 0 8px; font: inherit; font-size: 12px; color: var(--side-fg); border: 1px solid var(--side-border); }
+  .replace-note { flex: 1 0 100%; padding: 4px 2px 0; font-size: 12px; color: var(--side-muted); }
   svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 </style>
