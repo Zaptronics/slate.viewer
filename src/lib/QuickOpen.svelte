@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Go to File (Ctrl+T), from 0.86.0 the file finder (Obsidian release B): file names first (fuzzy,
+  // Go to File (Ctrl+T; Ctrl+O on the website), from 0.86.0 the file finder (Obsidian release B): file names first (fuzzy,
   // nearest the open note first; aliases too), then notes whose text holds what was typed, with the
   // line. The names show at once from the folder's list; the finder's answer (Metatrash 0.129.0 on
   // the website, the folder on the desktop) replaces them a moment later. Enter on "Create" (or with

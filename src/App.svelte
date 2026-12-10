@@ -5465,7 +5465,7 @@
         text: '&Go',
         items: [
           { text: 'F&ind in Document…', keys: 'Ctrl+F', action: () => void findBar?.open() },
-          { text: 'Go to &File…', keys: 'Ctrl+T', enabled: root !== null, action: () => { quickOpen = true; } },
+          { text: 'Go to &File…', keys: web ? 'Ctrl+O' : 'Ctrl+T', enabled: root !== null, action: () => { quickOpen = true; } },
           { text: 'Find in F&older…', keys: 'Ctrl+Shift+F', action: () => void showSearch() },
           separator,
           { text: '&Back', keys: 'Alt+Left', enabled: history.length > 0, action: () => void once('nav', goBack) },
@@ -5954,7 +5954,14 @@
     const key = (event.key ?? '').toLowerCase();
     const shift = event.shiftKey;
     const handle = (action: () => unknown) => { event.preventDefault(); void action(); };
-    // The browser keeps its own Ctrl+N, Ctrl+W, Ctrl+O, Ctrl+1…, zoom and Ctrl+Shift+R (reload).
+    // Go to File on the website is Ctrl+O (0.86.1), Obsidian's key: browsers keep Ctrl+T for a new tab and never
+    // pass it to the page. Without a folder or space open, Ctrl+O stays the browser's.
+    if (web && root && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (event.key ?? '').toLowerCase() === 'o') {
+      event.preventDefault();
+      quickOpen = true;
+      return;
+    }
+    // The browser keeps its own Ctrl+N, Ctrl+W, Ctrl+T, Ctrl+O, Ctrl+1…, zoom and Ctrl+Shift+R (reload).
     if (web && webKeepsKey(event)) return;
     if ((event.ctrlKey || event.metaKey) && event.altKey && event.code === 'KeyO') {
       handle(chooseFolder);

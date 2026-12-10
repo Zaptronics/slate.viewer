@@ -265,7 +265,7 @@ back at the scroll position it was left at. A folder opens where it was left, as
 - **Search** (Ctrl+Shift+F) searches every note; clicking a hit opens the note with Find showing,
   every match highlighted and the clicked line scrolled into view. Narrow it (0.86.0) with `path:folder`,
   `file:name`, `tag:#tag` (child tags too) and `"exact phrases"`; operators alone list every note that passes.
-- **Go > Go to File** (Ctrl+T) is the finder (0.86.0): file names and `aliases:` match first (nearest folder first),
+- **Go > Go to File** (Ctrl+T; Ctrl+O on the website from 0.86.1, since browsers keep Ctrl+T) is the finder (0.86.0): file names and `aliases:` match first (nearest folder first),
   then an **In the text** group of notes whose text holds what you typed, and a **Create** row makes the note
   (not in a read-only space). On the website the server answers (Metatrash `find`); on the desktop `notes.rs`.
 - **Links** (Ctrl+Shift+L, 0.86.0) shows what links to the open note (Markdown and wiki links, with the lines),
