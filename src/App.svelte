@@ -3200,9 +3200,32 @@
     showingChanges = true;
   }
 
-  /** History: a click shows changes since that version; Ctrl+click picks the version they go up to. */
-  async function pickVersion(entry: HistoryEntry, second: boolean) {
+  /**
+   * History (small bugs item 39, 0.88.0): a click shows what that save changed (from the version below it, or from an
+   * empty file for the first one); Shift+click or right-click shows what changed since then up to the text on screen
+   * (the click before 0.88.0, which showed nothing for the newest entry); Ctrl+click picks the version they go up to.
+   */
+  async function pickVersion(entry: HistoryEntry, how: 'save' | 'since' | 'second', before?: HistoryEntry | null) {
     if (!editor || !path) return;
+    if (how === 'save' && before !== undefined) {
+      if (changesTo?.revision === entry.revision && (changesFrom?.revision ?? null) === (before?.revision ?? null) && showingChanges) {
+        editor.hideChanges();
+        return;
+      }
+      const request = ++changesRequest;
+      const file = path;
+      try {
+        const [fromText, toText] = await Promise.all([before ? revisionText(before, file) : '', revisionText(entry, file)]);
+        if (request !== changesRequest || path !== file) return;
+        await showChangesFrom(fromText, before ? entryLabel(before) : 'an empty file', { text: toText, label: entryLabel(entry) });
+        changesFrom = before;
+        changesTo = entry;
+      } catch (error) {
+        if (request === changesRequest) await showError(error);
+      }
+      return;
+    }
+    const second = how === 'second';
     let from = changesFrom;
     let to = changesTo;
     if (second && from && from.revision !== entry.revision) {
@@ -6694,7 +6717,7 @@
               comparing={historyRevision}
               from={changesFrom}
               to={changesTo}
-              onPick={(entry, second) => void pickVersion(entry, second)}
+              onPick={(entry, how, before) => void pickVersion(entry, how, before)}
               onMerge={entry => void compareWithRevision(entry)}
               onClear={() => editor?.hideChanges()}
             />

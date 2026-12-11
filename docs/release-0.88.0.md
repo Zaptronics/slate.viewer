@@ -28,6 +28,13 @@ rename's second release (R2). Slate is unchanged (0.35.0).
   `tests/fixtures/obsidian-vault.json` is Metatrash's `internal/service/testdata/` file (same bytes).
 - Rust: `vault.rs` (new, with the fixture test), `workspace.rs` `vault_files` + `vault_report` command, `lib.rs`.
 - README, change note.
+- **History click shows what that save changed** (small bugs item 39, Dave 2026-12-06; `src/App.svelte` `pickVersion`,
+  `src/lib/HistoryPanel.svelte`). A click showed the changes from that version up to the text on screen, so the
+  newest entry (the text on screen) showed nothing and a change appeared under the entry before it. Now a click shows
+  that save against the version below it (`previousOf`; an empty file for the first version; when the one below
+  isn't loaded yet it falls back to "since then"); a second click on it hides them. Shift+click or right-click shows
+  what changed since then (the old click); Ctrl+click still compares two. The panel's line reads "Changes from A to
+  B" (or "from an empty file"), and the hint and tooltips say so.
 
 ## Tested (cloud)
 

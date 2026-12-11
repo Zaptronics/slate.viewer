@@ -13,8 +13,12 @@
     /** Show Changes: the version changes are shown from, and the one they go to (null: the text on screen). */
     from: HistoryEntry | null;
     to: HistoryEntry | null;
-    /** A click picks the version to show changes from; Ctrl+click (`second`) the one to show them to. */
-    onPick: (entry: HistoryEntry, second: boolean) => void;
+    /**
+     * A click shows what that save changed (`save`, against `before`: the version below it, null for the first one,
+     * undefined when it isn't loaded yet); Shift+click or right-click shows what changed since then (`since`);
+     * Ctrl+click picks a second version to compare with (`second`).
+     */
+    onPick: (entry: HistoryEntry, how: 'save' | 'since' | 'second', before?: HistoryEntry | null) => void;
     /** Merge parts of a version into the document (Slate's Compare). */
     onMerge: (entry: HistoryEntry) => void;
     onClear: () => void;
@@ -47,6 +51,16 @@
   }
 
   $effect(() => { void stamp; void load(file); });
+
+  /**
+   * The version a save changed from: the next older entry that has text. Null when the entry is the first version
+   * (nothing older, none left to load); undefined when the older one isn't loaded yet or can't be compared.
+   */
+  function previousOf(i: number): HistoryEntry | null | undefined {
+    const older = entries[i + 1];
+    if (!older) return nextOffset === null ? null : undefined;
+    return older.operation === 'delete' || !older.file ? undefined : older;
+  }
 </script>
 
 <Section title="History" detail={file ? basename(file) : undefined} tooltip={file ?? undefined}>
@@ -61,12 +75,12 @@
     <p class="note error">{error}</p>
     <button class="more" type="button" onclick={() => void load(file)}>Try Again</button>
   {:else}
-    <p class="hint">Click a version to see what changed since then. Ctrl+click a second one to see what changed between the two.{#if entries.some(e => e.published?.length)} Published versions are marked; the changes above the newest one are a draft.{/if}</p>
-    {#if from}
+    <p class="hint">Click a version to see what that save changed. Shift+click (or right-click) to see everything changed since then; Ctrl+click a second one to see what changed between the two.{#if entries.some(e => e.published?.length)} Published versions are marked; the changes above the newest one are a draft.{/if}</p>
+    {#if from || to}
       <div class="picked">
-        <span>Changes from <b>{entryLabel(from)}</b> to <b>{to ? entryLabel(to) : 'the text on screen'}</b></span>
+        <span>Changes from <b>{from ? entryLabel(from) : 'an empty file'}</b> to <b>{to ? entryLabel(to) : 'the text on screen'}</b></span>
         <span class="picked-actions">
-          {#if !to}<button type="button" title="Bring parts of {entryLabel(from)} back into the document, then save" onclick={() => onMerge(from)}>Merge…</button>{/if}
+          {#if from && !to}<button type="button" title="Bring parts of {entryLabel(from)} back into the document, then save" onclick={() => onMerge(from)}>Merge…</button>{/if}
           <button type="button" onclick={onClear}>Clear</button>
         </span>
       </div>
@@ -86,8 +100,9 @@
             disabled={unavailable}
             title={unavailable
               ? (entry.operation === 'delete' ? 'Deleted here: no text to compare' : `Was outside this folder (${entry.path})`)
-              : `${entry.path} · ${entry.revision.slice(0, 12)}\nClick: changes since this version · Ctrl+click: changes up to it`}
-            onclick={event => onPick(entry, event.ctrlKey || event.metaKey)}
+              : `${entry.path} · ${entry.revision.slice(0, 12)}\nClick: what this save changed · Shift+click: changes since this version · Ctrl+click: compare with the one picked`}
+            onclick={event => onPick(entry, event.ctrlKey || event.metaKey ? 'second' : event.shiftKey ? 'since' : 'save', previousOf(i))}
+            oncontextmenu={event => { event.preventDefault(); onPick(entry, 'since'); }}
           >
             <span class="when">
               {formatWhen(entry.timestamp)}
