@@ -151,16 +151,24 @@ async fn get_json<T: for<'de> Deserialize<'de>>(url: &str) -> Result<T, String> 
 /// Who signs the Windows release files (Azure Artifact Signing, see the release workflows).
 const PUBLISHER: &str = "ZAPTRONICS LIMITED";
 
-/// True for a file of a GitHub release (`https://github.com/<owner>/<repo>/releases/download/...`),
-/// the only place the release workflows publish to.
+/// The only GitHub repositories whose releases are installed: Metatrash (mtsync) and Slate Viewer.
+/// The release workflows run in Zaptronics/..., so that is what the manifests name; the davezap/...
+/// names are the same repositories before they moved (GitHub redirects them). Security audit
+/// 2026-12-03 leftover: before 0.92.0 any owner's release was accepted, so a manifest pointing
+/// elsewhere only had the Windows signature check left, and nothing on macOS or Linux.
+const RELEASE_REPOS: &[&str] = &["zaptronics/metatrash", "zaptronics/slate.viewer", "davezap/metatrash", "davezap/slate.viewer"];
+
+/// True for a file of a release of one of `RELEASE_REPOS`
+/// (`https://github.com/<owner>/<repo>/releases/download/...`), with no tricks in the path.
 fn release_url_ok(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://github.com/") else { return false };
     let parts: Vec<&str> = rest.split('/').collect();
     parts.len() >= 6
+        && RELEASE_REPOS.iter().any(|repo| repo.eq_ignore_ascii_case(&format!("{}/{}", parts[0], parts[1])))
         && parts[2] == "releases"
         && parts[3] == "download"
         && parts.iter().all(|p| !p.is_empty() && *p != "." && *p != "..")
-        && !url.contains(['?', '#', '\\', '@'])
+        && !url.contains(['?', '#', '\\', '@', '%'])
 }
 
 /// The certificate subject's common name (`CN=...`), if it has one.
@@ -619,7 +627,10 @@ mod tests {
     #[test]
     fn release_urls() {
         assert!(release_url_ok("https://github.com/davezap/slate.viewer/releases/download/v0.61.0/SlateViewer-windows-x64-setup.exe"));
-        assert!(release_url_ok("https://github.com/Zaptronics/metatrash/releases/download/v0.110.1/mtsync-windows-amd64.exe"));
+        assert!(release_url_ok("https://github.com/Zaptronics/metatrash/releases/download/v0.131.1/mtsync-windows-amd64.exe"));
+        assert!(release_url_ok("https://github.com/Zaptronics/slate.viewer/releases/download/v0.88.0/SlateViewer-windows-x64-setup.exe"));
+        assert!(release_url_ok("https://github.com/davezap/metatrash/releases/download/v0.110.1/mtsync-windows-amd64.exe"));
+        assert!(release_url_ok("https://github.com/DaveZap/Slate.Viewer/releases/download/v0.92.0/SlateViewer-macos-arm64.dmg"));
         for bad in [
             "http://github.com/davezap/slate.viewer/releases/download/v1/x.exe",
             "https://evil.example/davezap/slate.viewer/releases/download/v1/x.exe",
@@ -627,6 +638,10 @@ mod tests {
             "https://github.com/davezap/slate.viewer/raw/main/x.exe",
             "https://github.com/a/b/releases/download/v1/../../../x.exe",
             "https://github.com/a/b/releases/download/v1/x.exe?redirect=1",
+            "https://github.com/someone/metatrash/releases/download/v1/mtsync-windows-amd64.exe",
+            "https://github.com/davezap/other/releases/download/v1/x.exe",
+            "https://github.com/Zaptronics/metatrash.com/releases/download/v1/x.exe",
+            "https://github.com/davezap/metatrash/releases/download/v1/%2e%2e/x.exe",
             "https://github.com@evil.example/a/b/releases/download/v1/x.exe",
         ] {
             assert!(!release_url_ok(bad), "{bad}");

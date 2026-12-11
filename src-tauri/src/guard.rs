@@ -12,7 +12,10 @@
 //!   Program Files, /etc, ...) or as a dot-file straight in the home folder (`.bashrc`), which is
 //!   where programs that start by themselves live (Windows' Startup folder is in AppData);
 //! - no program, script or shortcut file is written, renamed or copied into being (`.cmd`, `.exe`,
-//!   `.lnk`, ...), so a document can't leave something for the person to run.
+//!   `.lnk`, ...), so a document can't leave something for the person to run;
+//! - nothing inside a `.git` folder is written, renamed or removed: Git runs hooks
+//!   (`.git/hooks/pre-commit` has no extension) and commands named in `.git/config`
+//!   (`core.fsmonitor`, `core.hooksPath`), so a write there is a program waiting to run.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -169,8 +172,21 @@ pub(crate) fn check_remove_in(path: &Path, places: &Places) -> Result<(), String
     check_place_in(path, places, false)
 }
 
+/// True when the path, or where it really leads, is inside a `.git` folder (any case, as
+/// Windows and macOS ignore it).
+fn in_git_folder(path: &Path) -> bool {
+    let is_git = |p: &Path| p.components().any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().trim_end_matches(['.', ' ']).eq_ignore_ascii_case(".git")));
+    is_git(path) || is_git(&resolved(path))
+}
+
 fn check_place_in(path: &Path, places: &Places, new_content: bool) -> Result<(), String> {
     check_read_in(path, places)?;
+    if in_git_folder(path) {
+        return Err(format!(
+            "Slate Viewer doesn't change files inside a .git folder ({}): Git runs some of them as programs.",
+            path.display()
+        ));
+    }
     if new_content && is_runnable(path) {
         return Err(format!(
             "Slate Viewer doesn't save program, script or shortcut files ({}). Use your file manager if you really mean to.",
@@ -295,6 +311,28 @@ mod tests {
         assert!(check_write_in(&docs.join("setup.exe"), &p).is_err());
         assert!(check_remove_in(&r.join("home").join("AppData").join("x.md"), &p).is_err());
         assert!(check_remove_in(&r.join("home").join(".ssh"), &p).is_err());
+    }
+
+    #[test]
+    fn git_folders_are_never_changed() {
+        // Security audit 2026-12-03 leftover: hooks have no extension, so RUNNABLE missed them.
+        let r = root();
+        let p = places(&r);
+        let space = r.join("home").join("Space");
+        for path in [
+            space.join(".git").join("hooks").join("pre-commit"),
+            space.join(".git").join("config"),
+            space.join(".GIT").join("hooks").join("post-checkout"),
+            space.join("sub").join(".git").join("hooks").join("pre-push"),
+            space.join(".git").join("notes.md"),
+        ] {
+            assert!(check_write_in(&path, &p).is_err(), "{}", path.display());
+            assert!(check_remove_in(&path, &p).is_err(), "{}", path.display());
+        }
+        assert!(check_write_in(&space.join(".gitignore"), &p).is_ok());
+        assert!(check_write_in(&space.join(".github").join("notes.md"), &p).is_ok());
+        assert!(check_write_in(&space.join("git").join("notes.md"), &p).is_ok());
+        assert!(check_sync_folder_in(&space.join(".git"), &p).is_err());
     }
 
     #[test]
