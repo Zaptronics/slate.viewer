@@ -2,7 +2,7 @@ import { storageNameProblem } from './filenames';
 import { withOwnExtension } from './types';
 import { actionProblems, actionsValue, toActionForm, writerProblems, type ActionForm, type ActionWriter } from './folderActions';
 
-// A folder's settings in a Metatrash space: its .metatrash.json, read into a form the Properties
+// A folder's settings in a Metatrash space: its .mt.json (.metatrash.json before Metatrash 0.133.0), read into a form the Properties
 // dialog can edit and written back. The rules mirror Metatrash's own checks (folder_config.go and
 // locks.go, 0.46.0+), so a change Metatrash would refuse is caught here instead of failing quietly
 // in Metatrash Sync. Writes from Slate Viewer go through Sync, so Metatrash counts them as a person's.
@@ -11,7 +11,9 @@ import { actionProblems, actionsValue, toActionForm, writerProblems, type Action
 // (Metatrash 0.54.0 to 0.57.x) are in folderActions.ts. The lock levels folderAgents and
 // connectedAgents and the form locks fillForms and takeQuizzes follow Metatrash 0.95.12.
 
-export const SETTINGS_FILE = '.metatrash.json';
+/** The name a folder's settings file has: .mt.json from Metatrash 0.133.0 (was .metatrash.json; either
+ *  name reaches the one file, types.ts SETTINGS_NAMES). */
+export const SETTINGS_FILE = '.mt.json';
 
 /**
  * Whom a lock stops: the agents of folder actions, other agents (assistants connected over MCP,

@@ -267,9 +267,9 @@ back at the scroll position it was left at. A folder opens where it was left, as
   folder onto a folder to move it, or onto empty space below the tree to move it to the top; resting on a closed folder
   opens it. Renaming keeps a note's extension unless you type one. The open note follows a rename or move, unsaved
   changes and all; deleting it shows the note before it. Empty folders show in the tree so they can be filled.
-  None of this is offered in a read-only space, and a space's `AGENTS.md` and `.metatrash.json` files can't be
+  None of this is offered in a read-only space, and a space's `AGENTS.md` and `.mt.json` files can't be
   renamed, moved or deleted (Metatrash keeps one of each in every folder).
-- **View > Show Hidden Files** shows what Files normally leaves out: `AGENTS.md`, `.metatrash.json`, other dot files,
+- **View > Show Hidden Files** shows what Files normally leaves out: `AGENTS.md`, `.mt.json`, other dot files,
   and every file that isn't a note, images included. Images still show inside the notes that use them. Hidden files
   show dimmed; one that isn't a note opens in its own app.
 - **Search** (Ctrl+Shift+F) searches every note; clicking a hit opens the note with Find showing,
@@ -362,8 +362,8 @@ The app only runs `mtsync` commands; it never reads mtsync's settings, sign-in o
 - Space rules are checked when saving: names with letters, digits, `.`, `-`, `_` only (a fixed name is offered),
   at most 8 folder levels, 64 KB per text file (larger files and binaries sync as virtual files, below), UTF-8 without BOM. New notes get a space-safe name (`My Idea` → `my-idea.md`)
   and `[[My Idea]]` finds `my-idea.md`. Read-only spaces open locked. `README.md` is an ordinary note; each folder's
-  `AGENTS.md` (instructions for agents) and `.metatrash.json` (settings) can be edited but not renamed or deleted.
-- Files a folder's `.metatrash.json` locks for everyone (`"readOnly": {"spec.md": "everyone"}`) open locked and
+  `AGENTS.md` (instructions for agents) and `.mt.json` (settings) can be edited but not renamed or deleted.
+- Files a folder's `.mt.json` locks for everyone (`"readOnly": {"spec.md": "everyone"}`) open locked and
   can't be renamed, moved or deleted, until the lock is lifted there. Files locked only for agents stay editable here.
 - Renames, moves and new folders in a space get space-safe names too, and are refused when a note would break the
   rules. mtsync sends a rename or move as a move, so the note keeps its history; a deleted note is deleted in the
@@ -380,7 +380,7 @@ The app only runs `mtsync` commands; it never reads mtsync's settings, sign-in o
   desktop the files are copied into the synced folder and Metatrash Sync uploads them; on the website the space
   keeps them at once (small `.md` and `.txt` files as ordinary files, others as virtual files, up to 100 MB). On a
   Metatrash server with Docling (0.95.8), an uploaded PDF, Word, PowerPoint or Excel file then becomes `name.md` in
-  its place with the original in `assets/`.
+  its place with the original in `.mt.assets/` (`assets/` before 0.90.0).
 - **Activity** (0.30.0, website, with Metatrash 0.95.9): Files shows what is happening in the space. Each upload is a
   row from the start (waiting, uploading with its percentage, storing, or **upload failed** in red until clicked,
   which says why). Chips on rows follow Docling conversions (queued, converting with a timer, moving…, ✓ converted
@@ -394,17 +394,17 @@ The app only runs `mtsync` commands; it never reads mtsync's settings, sign-in o
   from a web address, which the tooltip names with its refresh schedule). They open in their own app. A linked file
   that is text opens read-only, since Metatrash Sync puts the space's version back after a local change. Right-click a
   virtual PDF, Word or HTML file and choose **Convert to Markdown** to save the space's Markdown of it as `<name>.md`
-  (asking before it replaces one), which then opens; the original moves into `assets/` beside it (keeping its history)
-  and the Markdown starts with an **Open original PDF** link to it (0.28.0). An original already in an `assets/`
+  (asking before it replaces one), which then opens; the original moves into `.mt.assets/` (before 0.90.0 `assets/`) beside it (keeping its history)
+  and the Markdown starts with an **Open original PDF** link to it (0.28.0). An original already in an `assets/` or `.mt.assets/`
   folder stays there and its Markdown goes in the folder above. A file put in a synced folder shows dimmed until Sync
   has uploaded it, then turns virtual (0.20.2: the Viewer re-reads the space's virtual files after each Sync pass).
   Opening a conflict copy of a linked file, or of one locked for everyone, says the original can't be changed here and
   that the edit is kept in the copy (0.20.1); there is no merge. Clicking a picture opens the system's viewer; showing it in
   Slate Viewer is planned.
-- `.metatrash.json` descriptions show as tooltips on folders and files; folders that mirror GitHub show a badge. Pulling
+- `.mt.json` descriptions show as tooltips on folders and files; folders that mirror GitHub show a badge. Pulling
   and pushing them is still done by an agent: the Viewer has no Pull or Push button yet.
 - **Properties** (right-click a folder, or Alt+Enter on it; right-click empty space in Files for the top of the space)
-  edits the folder's `.metatrash.json` as a guided dialog instead of raw JSON: **General** (use the parent folder's
+  edits the folder's `.mt.json` as a guided dialog instead of raw JSON: **General** (use the parent folder's
   settings, the folder's AGENTS.md, a summary and descriptions of what's inside), **Security** (read-only files and
   patterns with a preview of the files they lock, which settings are locked and who may fill in the folder's forms and
   take its quizzes; 0.34.0: each lock is for folder actions, connected agents, all agents or everyone),
@@ -426,7 +426,7 @@ The app only runs `mtsync` commands; it never reads mtsync's settings, sign-in o
   remove or adopt a member's; a member adds and changes only their own (marked with their username), and sees the rest
   read-only. Actions are only in owned spaces, never inherited, and can be locked on the Security page. **Open the Run
   Log** opens the folder's `runner.md`. Logic: `src/lib/folderActions.ts`.
-- **Published versions and read tracking** (Metatrash 0.48.0 and mtsync 0.48.0). A folder whose `.metatrash.json` sets
+- **Published versions and read tracking** (Metatrash 0.48.0 and mtsync 0.48.0). A folder whose `.mt.json` sets
   `"publishedVersion"` has an official version: its files as they were when the number was last raised. Publish a folder
   from its right-click menu (**Publish Version N…**) or its Properties (**Publishing**); unsaved edits are saved and synced
   first. Everyone opens a file's published text by default, read only, with a bar above it naming the version; files changed

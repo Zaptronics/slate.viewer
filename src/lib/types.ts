@@ -18,7 +18,7 @@ const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
 /**
  * The names a folder's settings file may have, the one read first where a folder has both coming
- * first: Metatrash is renaming .metatrash.json to .mt.json (Core 0.123.0 reads both; the space
+ * first: Metatrash is renaming .metatrash.json to .mt.json (Core 0.124.0 reads both; the space
  * and Slate Viewer reach the one file a folder has under either name).
  */
 export const SETTINGS_NAMES = ['.mt.json', '.metatrash.json'];

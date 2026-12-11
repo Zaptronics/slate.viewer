@@ -84,9 +84,9 @@
   interface OpenedSpace { space: string; server: string; access: string; folder: string; state: string }
   const MARKDOWN_EXTENSIONS = ['md', 'markdown', 'mdown', 'mkd'];
   const MARKDOWN_FILTERS = [{ name: 'Markdown', extensions: MARKDOWN_EXTENSIONS }, { name: 'All files', extensions: ['*'] }];
-  /** Where pictures and files added to a document go, beside it (Metatrash is renaming assets/ to
-   *  the hidden .mt.assets/; both are read as one, isAssetsFolderName). */
-  const ATTACHMENT_FOLDER = 'assets';
+  /** Where pictures and files added to a document go, beside it: the hidden .mt.assets/ from 0.90.0
+   *  (was assets/; existing assets/ folders stay, and both are read as one, isAssetsFolderName). */
+  const ATTACHMENT_FOLDER = '.mt.assets';
 
   const appWindow = backend.window;
   const { message } = backend.dialogs;
