@@ -374,6 +374,59 @@ pub async fn tags_in_folder(root: String, hidden: Option<bool>) -> Result<Vec<cr
     .map_err(|e| e.to_string())
 }
 
+/// Every file under `root` for the vault check (0.88.0): shown files and pictures, plus one
+/// entry inside each `.obsidian/` and `.trash/` folder so the check can name them. Other hidden
+/// folders (.git) and the folders listings skip are not walked.
+fn vault_files(root: &Path) -> (Vec<String>, std::collections::HashMap<String, String>) {
+    let in_space = is_space_folder(root);
+    let mut files = Vec::new();
+    let mut texts = std::collections::HashMap::new();
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    let mut folders = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        folders += 1;
+        if folders > MAX_FOLDERS || files.len() >= MAX_FILES * 4 {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if kind.is_dir() {
+                let lower = name.to_lowercase();
+                if lower == ".obsidian" || lower == ".trash" {
+                    files.push(format!("{}/_", relative(root, &path)));
+                } else if depth < MAX_DEPTH && !skip_folder(&name, in_space) {
+                    stack.push((path, depth + 1));
+                }
+            } else if kind.is_file() {
+                let rel = relative(root, &path);
+                if is_markdown(&path) && fs::metadata(&path).map(|m| m.len()).unwrap_or(0) <= MAX_SEARCH_FILE_BYTES {
+                    if let Ok(text) = fs::read_to_string(&path) {
+                        texts.insert(rel.clone(), text);
+                    }
+                }
+                files.push(rel);
+            }
+        }
+    }
+    (files, texts)
+}
+
+/// Check Folder as Obsidian Vault (0.88.0): `folder` is relative to `root`, "" or ending in /.
+#[tauri::command]
+pub async fn vault_report(root: String, folder: String) -> Result<crate::vault::VaultReport, String> {
+    let root = PathBuf::from(root);
+    crate::guard::check_read(&root)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (files, texts) = vault_files(&root);
+        crate::vault::vault_report(&folder, &files, &texts)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 fn trim_line(line: &str) -> String {
     let line = line.trim();
     match line.char_indices().nth(200) {

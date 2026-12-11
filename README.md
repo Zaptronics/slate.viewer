@@ -296,6 +296,16 @@ back at the scroll position it was left at. A folder opens where it was left, as
   `{{@today:D MMM YYYY}}`, `{{@now:HH:mm}}` and the other placeholders filled). Typing **`/`** in the editor lists
   Slate's blocks (headings, to-do, callout, table, diagram, …) and the folder's templates as "Template: name"
   (Slate 0.35.0 slash commands).
+- **Import Obsidian Vault (.zip)…** (File, website, 0.88.0) takes a zip of a vault into the top of the open space
+  (Metatrash 0.131.0 `POST …/import`): files keep their names and folders (a zip of loose files goes into a folder
+  named after it), `.obsidian/`, `.trash/`, other hidden files and zip litter stay behind, and nothing already there is
+  replaced, so the same zip again adds only what is missing. A zip over 48 MB is sent in parts of whole files, copied
+  packed from the zip as they are (`src/lib/vaultZip.ts`; the server takes at most 100 MB a request). Then the
+  **Obsidian import report** note opens in the vault's folder: what came in, what was left out and why, links that
+  find no file, and what Collumii shows differently (canvas, bases, Excalidraw, Kanban, Dataview, Tasks and query
+  blocks, Templater, `{{date}}`). **Check Folder as Obsidian Vault** (File) writes the same report for the open note's
+  folder, for a vault synced in or opened on the desktop (Metatrash `vault-report`; desktop `src-tauri/src/vault.rs`,
+  both tested on Metatrash's `obsidian-vault.json`). On the desktop a vault is already a folder: open it.
 - **Fold** (View > Fold All Headings and Lists, Ctrl+Alt+[; Unfold All, Ctrl+Alt+]; or the ▾ beside a heading or list
   item) and the **word count** in the status bar ("2 of 6 words" with a selection) come from Slate 0.35.0.
 - Typing **`[[`** in the editor suggests notes from the same finder (Slate 0.34.0 `wikiHost.suggest`); the last row

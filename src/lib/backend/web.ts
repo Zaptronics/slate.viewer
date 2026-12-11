@@ -14,6 +14,8 @@ import { isMarkdownName, isSettingsFile, settingsFolder, withOwnExtension, type 
 import type { CardQueryResult, NoticeStatus } from '../cards';
 import { keptListing, type Listed, type ListQuery } from './listing';
 import { historyHidden } from '../publicView';
+import type { VaultImportPart } from '../vaultZip';
+import type { VaultReport } from '../vaultReport';
 import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten, WorkingFile, WorkingFiles, LiveFiles, LiveState, FoundFile, LinksInfo, TagCount } from './types';
 import { createPoller, retryAfterMilliseconds } from './polling';
 import { brand } from '$edition';
@@ -605,6 +607,37 @@ export const backend: Backend = {
       const path = `${root}/${out.path}`;
       if (out.newState) fileStates.set(path, out.newState);
       return { path, created: out.created, carried: out.carried };
+    },
+    importVault: async (spaceRoot, folder, zip, progress) => {
+      const { space } = locate(`${spaceRoot}/x`);
+      const { csrf } = await siteSession();
+      const url = spaceUrl(space, 'import', { folder });
+      const { status, text } = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', url);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('Content-Type', 'application/zip');
+        if (csrf) xhr.setRequestHeader('X-Metatrash-CSRF', csrf);
+        xhr.upload.onprogress = event => progress?.(event.loaded, event.lengthComputable ? event.total : zip.size);
+        xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
+        xhr.onerror = () => reject(new Error('The import was cut off. Check your connection and import the zip again: what already came in is kept and skipped.'));
+        xhr.onabort = () => reject(new Error('The import was stopped.'));
+        xhr.send(zip);
+      });
+      let data: (VaultImportPart & { error?: SubmitRefusal }) | null = null;
+      try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+      if (status === 404 || status === 405) throw new Error("This server can't import vaults: it needs Metatrash 0.131.0 or later.");
+      if (status < 200 || status >= 300 || !data) throw new SiteError(data?.error?.message ?? `The site answered ${status}.`, status, data?.error?.code ?? '', data?.error ?? undefined);
+      return data;
+    },
+    vaultReport: async (root, folder) => {
+      const { space } = locate(`${root}/x`);
+      try {
+        return await call<VaultReport>('GET', spaceUrl(space, 'vault-report', { folder }));
+      } catch (error) {
+        if (error instanceof SiteError && error.status === 405) throw new Error("This server can't check vaults: it needs Metatrash 0.131.0 or later.");
+        throw error;
+      }
     },
     // A space has no empty folders: a new folder starts with its AGENTS.md (and the server adds
     // its .metatrash.json), both hidden, so the listing shows it as an empty folder.

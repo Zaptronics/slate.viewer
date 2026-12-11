@@ -171,6 +171,15 @@ export interface Backend {
      * it, and how many to-dos it carried over. The desktop app makes it itself (daily.ts).
      */
     openToday?(spaceRoot: string, folder: string, clock: { today: string; now: string }): Promise<{ path: string; created: boolean; carried: number }>;
+    /**
+     * The website only (Metatrash 0.131.0): adds the files of a vault's zip (one part, at most
+     * 100 MB) to `folder` ("Notes/", "" for the top) of the space at `spaceRoot` (POST .../import).
+     * Nothing there is replaced. The desktop app has nothing to import: a vault is a folder there.
+     */
+    importVault?(spaceRoot: string, folder: string, zip: Blob, progress?: (sent: number, total: number) => void): Promise<import('../vaultZip').VaultImportPart>;
+    /** What to look at in `folder` (relative, "" or ending in /) of `root` holding an Obsidian vault
+     *  (0.88.0): the website asks Metatrash (0.131.0 vault-report), the desktop reads the folder. */
+    vaultReport?(root: string, folder: string): Promise<import('../vaultReport').VaultReport>;
     /** Returns the new folder's full path. */
     createFolder(parent: string, name: string): Promise<string>;
     /** `updateLinks` (website, Metatrash 0.116.0): Markdown links the move would break are rewritten in the same change. */

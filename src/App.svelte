@@ -49,6 +49,9 @@
     DEFAULT_SERVER, fileLock, deleteLockOf, canConvert, sizeLabel, type SpaceRef, type FolderDescription, type VirtualFile } from './lib/space';
   import QuickOpen from './lib/QuickOpen.svelte';
   import CommandPalette from './lib/CommandPalette.svelte';
+  import ImportVault from './lib/ImportVault.svelte';
+  import { reportPath, reportText } from './lib/vaultReport';
+  import type { VaultImportTotal } from './lib/vaultZip';
   import { eventKeys, hotkeysPref, menuCommands, noteRecentCommand, recentCommandsPref, setHotkeysPref, type Command } from './lib/commands';
   import { DEFAULT_DAILY_FOLDER, dailyFolder, dailyText, previousDailyNote, unfinishedTodos } from './lib/daily';
   import HistoryPanel from './lib/HistoryPanel.svelte';
@@ -118,6 +121,8 @@
   /** When this window last saved into the space: the status shows Syncing… until mtsync finishes a pass after it. */
   let syncPendingSince = $state<number | null>(null);
   let spaceDialog = $state(false);
+  /** Import Obsidian Vault is open (0.88.0). */
+  let importDialog = $state(false);
   /** The sync menu is open under the status chip (its box). */
   let syncMenu = $state<DOMRect | null>(null);
   /** The sync conflicts panel, under the chip (0.51.0). */
@@ -5613,6 +5618,59 @@
     if (created) await openNewNote(created);
   }
 
+  // ---- Obsidian vaults (0.88.0, Obsidian release D) ----------------------------
+
+  /** Import Obsidian Vault: on the website, a vault's zip goes into the top of the open space. */
+  async function importObsidian() {
+    if (!web || !backend.files.importVault) {
+      await message('On the desktop a vault is already a folder: open it with File > Open Folder, or copy it into this folder. Then File > Check Folder as Obsidian Vault says what to look at.', { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    if (!root || !openedSpace) { await message('Open a space first: the vault goes into it.', { title: 'Slate Viewer', kind: 'info' }); return; }
+    if (!canManageFiles) { await refuseReadOnly(); return; }
+    importDialog = true;
+  }
+
+  const sendVaultPart = (part: Blob, progress: (sent: number) => void) => {
+    const space = root;
+    if (!space || !backend.files.importVault) return Promise.reject(new Error('The space was closed.'));
+    return backend.files.importVault(space, '', part, sent => progress(sent));
+  };
+
+  async function vaultImported(total: VaultImportTotal, zipName: string) {
+    try {
+      await refreshFolder();
+      await writeVaultReport(total.folder, total, zipName);
+    } catch (error) {
+      await showError(error);
+    } finally {
+      importDialog = false;
+    }
+  }
+
+  /** Check Folder as Obsidian Vault: the open note's folder (else the top), written up as a note and opened. */
+  async function checkVault() {
+    if (!root) { await message('Open a folder or a space first.', { title: 'Slate Viewer', kind: 'info' }); return; }
+    if (!canManageFiles) { await refuseReadOnly(); return; }
+    const folder = docFolder();
+    try {
+      await writeVaultReport(folder ? `${folder}/` : '', null, '');
+    } catch (error) {
+      await showError(error);
+    }
+  }
+
+  async function writeVaultReport(folder: string, imported: VaultImportTotal | null, zipName: string) {
+    const dir = root;
+    if (!dir || !backend.files.vaultReport) throw new Error("Vaults can't be checked here.");
+    const report = await backend.files.vaultReport(dir, folder);
+    const when = new Date().toLocaleDateString('en-NZ', { day: 'numeric', month: 'long', year: 'numeric' });
+    const made = joinPath(dir, reportPath(folder));
+    await backend.files.write(made, reportText(report, imported, zipName, when), false);
+    await refreshFolder();
+    await openDocument(made);
+  }
+
   // ---- Menu -------------------------------------------------------------------
 
   const separator = { separator: true } as const;
@@ -5629,6 +5687,8 @@
           { text: 'New Uni&que Note', enabled: root !== null && canManageFiles, action: () => void newUniqueNote() },
           { text: "&Today's Note", keys: 'Ctrl+Alt+D', action: () => void openToday() },
           { text: 'Insert Te&mplate…', enabled: canWriteHere, action: () => void pickTemplate() },
+          { text: 'Import Obsidian Vault (.&zip)…', enabled: root !== null && canManageFiles, action: () => void importObsidian() },
+          { text: 'Chec&k Folder as Obsidian Vault', enabled: root !== null && canManageFiles, action: () => void checkVault() },
           { text: '&Open…', keys: 'Ctrl+O', action: () => void chooseAndOpen() },
           { text: 'Open &Folder…', keys: 'Ctrl+Alt+O', action: () => void chooseFolder() },
           { text: 'Open Metatrash S&pace…', keys: 'Ctrl+Alt+M', action: () => { spaceDialog = true; } },
@@ -6777,6 +6837,15 @@
       <div class="buttons"><button onclick={() => linkCheck?.cancel()}>Cancel</button></div>
     </div>
   </div>
+{/if}
+{#if importDialog}
+  <ImportVault
+    folder=""
+    folderLabel={`the top of ${openedSpace?.space ?? 'the space'}`}
+    send={sendVaultPart}
+    onDone={(total, zipName) => void vaultImported(total, zipName)}
+    onCancel={() => (importDialog = false)}
+  />
 {/if}
 {#if spaceDialog}
   <OpenSpace onOpened={(folder, ref) => void onSpaceOpened(folder, ref)} onClose={() => (spaceDialog = false)} />
