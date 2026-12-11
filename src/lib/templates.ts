@@ -19,7 +19,7 @@ export interface TemplateValues { today: string; now: string; name: string; emai
 // {{@today}} and the others; @today and @now may carry a date format (0.87.0, Metatrash 0.130.0):
 // {{@today:dddd D MMMM}}.
 const PLACEHOLDER = /\{\{\s*@(?:(today|now)(?:\s*:([^{}]*?))?|(name|email|title))\s*\}\}/g;
-const TEMPLATE_ONLY_KEYS = new Set(['newName']);
+const TEMPLATE_ONLY_KEYS = new Set(['newName', 'properties']);
 
 const parentOf = (folder: string) => {
   const trimmed = folder.replace(/\/$/, '');
@@ -216,7 +216,7 @@ export function suggestedName(text: string, v: Omit<TemplateValues, 'title'>): s
   return templateFileName(filled);
 }
 
-/** Leaves template-only keys (newName) out of the front matter, and the block when it empties. */
+/** Leaves template-only keys (newName, properties: 0.89.0) out of the front matter, and the block when it empties. */
 export function stripTemplateKeys(text: string): string {
   text = text.replace(/^﻿/, '');
   const nl = text.includes('\r\n') ? '\r\n' : '\n';

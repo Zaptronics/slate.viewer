@@ -296,16 +296,26 @@ back at the scroll position it was left at. A folder opens where it was left, as
   `{{@today:D MMM YYYY}}`, `{{@now:HH:mm}}` and the other placeholders filled). Typing **`/`** in the editor lists
   Slate's blocks (headings, to-do, callout, table, diagram, …) and the folder's templates as "Template: name"
   (Slate 0.35.0 slash commands).
-- **Import Obsidian Vault (.zip)…** (File, website, 0.88.0) takes a zip of a vault into the top of the open space
+- **Import Obsidian Vault (.zip)…** (website, 0.88.0; the website has no menu bar, so it is in the command palette, Ctrl+Shift+P) takes a zip of a vault into the top of the open space
   (Metatrash 0.131.0 `POST …/import`): files keep their names and folders (a zip of loose files goes into a folder
   named after it), `.obsidian/`, `.trash/`, other hidden files and zip litter stay behind, and nothing already there is
   replaced, so the same zip again adds only what is missing. A zip over 48 MB is sent in parts of whole files, copied
   packed from the zip as they are (`src/lib/vaultZip.ts`; the server takes at most 100 MB a request). Then the
   **Obsidian import report** note opens in the vault's folder: what came in, what was left out and why, links that
   find no file, and what Collumii shows differently (canvas, bases, Excalidraw, Kanban, Dataview, Tasks and query
-  blocks, Templater, `{{date}}`). **Check Folder as Obsidian Vault** (File) writes the same report for the open note's
+  blocks, Templater, `{{date}}`). **Check Folder as Obsidian Vault** (File on the desktop, the palette on the website) writes the same report for the open note's
   folder, for a vault synced in or opened on the desktop (Metatrash `vault-report`; desktop `src-tauri/src/vault.rs`,
   both tested on Metatrash's `obsidian-vault.json`). On the desktop a vault is already a folder: open it.
+- **Properties and lenses** (0.89.0, Slate 0.36.0, Metatrash 0.132.0). In Edit a note's front matter is a panel of
+  typed properties (tick, date, number, choice, list, text): change a value, remove one, **+ Add** one (names other
+  notes use are offered), or **Edit as text**. Types come from the folder's templates: a template's `properties:` block
+  (`status: choice open|doing|done`, `due: date`, `owner: text read-only`) declares them, and is left out of new files
+  (`templates.ts`). **New Lens on This Folder** (File; the palette on the website) writes "<Folder> lens.md" beside the
+  open note's folder (`src/lib/lens.ts`): an editable grid card (`show: grid`, `edit: yes`) over the folder's notes,
+  columns from the declared and most used properties. Clicking a cell changes that note's front matter with Slate's own
+  rewrite, written back only if the note hasn't changed (`changeNoteProperties`; the open note itself is changed in its
+  panel). The card host's `properties` asks Metatrash `GET …/properties` (desktop: `mtsync properties`, mtsync 0.132.0)
+  and `setProperties` writes the note. Tested by `tests/lens.test.mjs` with Metatrash's `properties.json` fixture.
 - **Fold** (View > Fold All Headings and Lists, Ctrl+Alt+[; Unfold All, Ctrl+Alt+]; or the ▾ beside a heading or list
   item) and the **word count** in the status bar ("2 of 6 words" with a selection) come from Slate 0.35.0.
 - Typing **`[[`** in the editor suggests notes from the same finder (Slate 0.34.0 `wikiHost.suggest`); the last row

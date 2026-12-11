@@ -452,6 +452,24 @@ pub async fn mtsync_query(dashboard: String, query: String) -> Result<String, St
     Ok(out.stdout)
 }
 
+/// The property types a synced folder's templates declare and the property names the space's
+/// notes use (0.89.0): `mtsync -json properties FOLDER` (mtsync 0.132.0), for a lens's grid.
+#[tauri::command]
+pub async fn mtsync_properties(folder: String) -> Result<String, String> {
+    let out = run(None, vec!["version".into()]).await?;
+    match parse_version(&out.stdout) {
+        Some(v) if out.ok && v >= PROPERTIES_VERSION => {}
+        _ => return Err("Property types need mtsync 0.132.0 or later. Update mtsync and try again.".into()),
+    }
+    let out = run(None, vec!["-json".into(), "properties".into(), folder]).await?;
+    if !out.ok {
+        return Err(json_error(&out));
+    }
+    Ok(out.stdout)
+}
+
+const PROPERTIES_VERSION: (u32, u32, u32) = (0, 132, 0);
+
 /// Whether this person has done each notice or form a dashboard shows: `mtsync -json notices FILE...`.
 #[tauri::command]
 pub async fn mtsync_notices(files: Vec<String>) -> Result<String, String> {

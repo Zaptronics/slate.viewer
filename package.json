@@ -1,7 +1,7 @@
 {
   "name": "slate-viewer",
   "private": true,
-  "version": "0.88.0",
+  "version": "0.89.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -21,7 +21,8 @@
     "test:wiki": "node --experimental-strip-types --test tests/wiki.test.mjs tests/hover.test.mjs",
     "tauri": "tauri",
     "release": "tauri build",
-    "test:vault": "node --test tests/vault.test.mjs"
+    "test:vault": "node --test tests/vault.test.mjs",
+    "test:lens": "node --test tests/lens.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

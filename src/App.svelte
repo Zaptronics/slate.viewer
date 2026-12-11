@@ -24,6 +24,7 @@
   import type { FindResult, LinksInfo, TagCount } from './lib/backend/types';
   import { fuzzyFilter } from './lib/fuzzy';
   import { cardHost, hasCards } from './lib/cards';
+  import { lensPlace, lensText } from './lib/lens';
   import ActivityBar from './lib/ActivityBar.svelte';
   import { historyHidden } from './lib/publicView';
   import SidePanel from './lib/SidePanel.svelte';
@@ -5683,6 +5684,30 @@
     }
   }
 
+  /**
+   * New Lens on This Folder (0.89.0, Obsidian release F): a note beside the open note's folder (the
+   * top of the space when none is open) whose grid card lists that folder's notes with their
+   * properties, cells editable. An existing lens is opened instead.
+   */
+  async function newLens() {
+    const dir = root;
+    if (!dir) { await message('Open a folder or a space first.', { title: 'Slate Viewer', kind: 'info' }); return; }
+    if (!canManageFiles) { await refuseReadOnly(); return; }
+    const folder = docFolder() ?? '';
+    const full = joinPath(dir, lensPlace(folder).path);
+    try {
+      if (!(await backend.files.read(full).then(() => true, () => false))) {
+        // Columns from the folder's templates and what its notes use; without an answer, just names.
+        const info = await (backend.sync.properties?.(folder ? joinPath(dir, folder) : dir) ?? Promise.resolve(null)).catch(() => null);
+        await backend.files.write(full, lensText(folder, info), false);
+        await refreshFolder();
+      }
+      await openDocument(full);
+    } catch (error) {
+      await showError(error);
+    }
+  }
+
   async function writeVaultReport(folder: string, imported: VaultImportTotal | null, zipName: string) {
     const dir = root;
     if (!dir || !backend.files.vaultReport) throw new Error("Vaults can't be checked here.");
@@ -5712,6 +5737,7 @@
           { text: 'Insert Te&mplate…', enabled: canWriteHere, action: () => void pickTemplate() },
           { text: 'Import Obsidian Vault (.&zip)…', enabled: root !== null && canManageFiles, action: () => void importObsidian() },
           { text: 'Chec&k Folder as Obsidian Vault', enabled: root !== null && canManageFiles, action: () => void checkVault() },
+          { text: 'New Le&ns on This Folder', enabled: root !== null && canManageFiles, action: () => void newLens() },
           { text: '&Open…', keys: 'Ctrl+O', action: () => void chooseAndOpen() },
           { text: 'Open &Folder…', keys: 'Ctrl+Alt+O', action: () => void chooseFolder() },
           { text: 'Open Metatrash S&pace…', keys: 'Ctrl+Alt+M', action: () => { spaceDialog = true; } },
@@ -6479,6 +6505,7 @@
           root: () => root,
           person: () => cardPerson,
           open: relative => { void openFromFolder(relative).catch(showError); },
+          changed: () => { kickActivity(); void refreshFolder(); },
         }),
         outlineOpen: sections.outline,
       });

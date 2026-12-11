@@ -16,6 +16,7 @@ import { keptListing, type Listed, type ListQuery } from './listing';
 import { historyHidden } from '../publicView';
 import type { VaultImportPart } from '../vaultZip';
 import type { VaultReport } from '../vaultReport';
+import type { SlatePropertyInfo } from '../../../public/slate/slate-editor';
 import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten, WorkingFile, WorkingFiles, LiveFiles, LiveState, FoundFile, LinksInfo, TagCount } from './types';
 import { createPoller, retryAfterMilliseconds } from './polling';
 import { brand } from '$edition';
@@ -939,6 +940,15 @@ export const backend: Backend = {
         return { kind: 'rows', fields, rows, count: rows.length, value: rows.length, measure: 'count', truncated: answer.truncated, total: answer.total };
       }
       return call<CardQueryResult>('POST', spaceUrl(space, 'query'), { ...query, base: rel });
+    },
+    properties: async folder => {
+      const { space, rel } = locate(`${folder.replace(/[\\/]+$/, '')}/x`);
+      try {
+        return await call<SlatePropertyInfo>('GET', spaceUrl(space, 'properties', { folder: rel.slice(0, -1) }));
+      } catch (error) {
+        if (error instanceof SiteError && (error.status === 404 || error.status === 405)) throw new Error('Property types need Metatrash 0.132.0 or later on this server.');
+        throw error;
+      }
     },
     notices: async files => {
       if (!files.length) return [];

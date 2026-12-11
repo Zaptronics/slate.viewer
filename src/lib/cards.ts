@@ -5,7 +5,8 @@
 
 import { backend } from './backend';
 import { dirname, joinPath } from './paths';
-import type { SlateCardHost, SlateCardQuery, SlateCardQueryResult, SlateNoticeStatus } from '../../public/slate/slate-editor';
+import { changeNoteProperties } from './lens';
+import type { SlateCardHost, SlateCardQuery, SlateCardQueryResult, SlateNoticeStatus, SlatePropertyInfo, SlatePropertyValue, SlateProperties } from '../../public/slate/slate-editor';
 
 export type { SlateCardQuery as CardQuery, SlateCardQueryResult as CardQueryResult, SlateNoticeStatus as NoticeStatus };
 
@@ -21,6 +22,8 @@ export interface CardHostContext {
   person(): { name: string; email: string } | undefined;
   /** Opens a file of the space (relative to root) in this window. */
   open(relative: string): void;
+  /** A lens changed this note (a full path): the app refreshes what it shows of it. */
+  changed?(full: string): void;
 }
 
 /** A card's file as a full path, refused when it would leave the open folder. */
@@ -33,6 +36,25 @@ function resolve(ctx: CardHostContext, source: string): string {
   const base = root.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase() + '/';
   if (!full.replace(/\\/g, '/').toLowerCase().startsWith(base)) throw new Error(`${source} is outside this space.`);
   return full;
+}
+
+const samePath = (a: string, b: string) => a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase();
+
+/** A row's file (a path in the space, as the query answered it) as a full path inside the open folder. */
+function rowFile(ctx: CardHostContext, file: string): string {
+  const root = ctx.root();
+  if (!root) throw new Error('Open the dashboard from its space to change notes.');
+  const full = joinPath(root, file);
+  const base = root.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase() + '/';
+  if (!full.replace(/\\/g, '/').toLowerCase().startsWith(base) || !/\.md$/i.test(full)) throw new Error(`${file} is not a note of this space.`);
+  return full;
+}
+
+/** Slate's own front matter rewrite (Slate 0.36.0), so the panel and a lens change a note the same way. */
+function slateProperties(): SlateProperties {
+  const helpers = (globalThis as unknown as { SlateMarkdownEditor?: { properties?: SlateProperties } }).SlateMarkdownEditor?.properties;
+  if (!helpers) throw new Error('This Slate can’t change properties: it needs Slate 0.36.0.');
+  return helpers;
 }
 
 /** The host Slate's cards ask: setCardHost(cardHost(...)) while a dashboard is open. */
@@ -68,6 +90,23 @@ export function cardHost(ctx: CardHostContext): SlateCardHost {
     },
     open(relative: string) {
       ctx.open(relative);
+    },
+    // Typed properties (0.89.0, Slate 0.36.0, Metatrash 0.132.0): for the open note's panel ('./')
+    // and a lens grid's folder.
+    async properties(source: string): Promise<SlatePropertyInfo | null> {
+      if (!sync.properties || !ctx.dashboard() || !ctx.root()) return null;
+      return sync.properties(resolve(ctx, source));
+    },
+    async setProperties(file: string, set: Record<string, SlatePropertyValue>, remove?: string[]) {
+      const full = rowFile(ctx, file);
+      const open = ctx.dashboard();
+      if (open && samePath(open, full)) throw new Error('This note is open here: change its properties in its own Properties panel.');
+      await changeNoteProperties(full, set, remove ?? [], {
+        read: path => backend.files.read(path),
+        write: (path, text, hasBom) => backend.files.write(path, text, hasBom),
+        recheck: backend.capabilities.kind === 'desktop',
+      }, slateProperties());
+      ctx.changed?.(full);
     },
   };
 }

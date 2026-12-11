@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { build } from 'esbuild';
+
+// Lenses and typed properties (0.89.0, Obsidian release F): the lens note, its columns, the guarded
+// write, and the shared fixture's template cases (Metatrash internal/service/testdata/properties.json).
+async function load(entry) {
+  const bundled = await build({ entryPoints: [entry], bundle: true, format: 'esm', write: false, platform: 'neutral', logLevel: 'silent' });
+  return import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
+}
+const lens = await load('src/lib/lens.ts');
+const templates = await load('src/lib/templates.ts');
+const fixture = JSON.parse(await readFile(new URL('./fixtures/properties.json', import.meta.url), 'utf8'));
+
+test('fixture: a new file from a template leaves the properties: block out', () => {
+  for (const c of fixture.strip) assert.equal(templates.stripTemplateKeys(c.in), c.want);
+});
+
+test('fixture: from-template text has no properties block and its fill-ins', () => {
+  const tpl = fixture.strip[0].in;
+  const text = templates.newFileText(tpl, { today: '2026-12-11', now: '09:00', name: 'Pat', email: 'pat@example.com', title: 'Job' });
+  assert.ok(!text.includes('properties:') && !text.includes('choice open'));
+});
+
+test('lens place: beside the folder, never inside it', () => {
+  assert.deepEqual(lens.lensPlace('Jobs'), { path: 'Jobs lens.md', source: 'Jobs/', title: 'Jobs lens' });
+  assert.deepEqual(lens.lensPlace('Work/Jobs/'), { path: 'Work/Jobs lens.md', source: 'Jobs/', title: 'Jobs lens' });
+  assert.deepEqual(lens.lensPlace(''), { path: 'Lens.md', source: './', title: 'Lens' });
+});
+
+test('lens columns: name, declared, then most used; no repeats, settings or commas', () => {
+  const info = {
+    declared: [{ name: 'status' }, { name: 'due' }, { name: 'properties' }],
+    used: [{ name: 'tags', count: 2 }, { name: 'Status', count: 9 }, { name: 'a, b', count: 8 }, { name: 'hours', count: 5 }, { name: 'x1', count: 1 }, { name: 'x2', count: 1 }, { name: 'x3', count: 1 }],
+  };
+  assert.deepEqual(lens.lensColumns(info), ['name', 'status', 'due', 'hours', 'tags', 'x1', 'x2']);
+  assert.deepEqual(lens.lensColumns(null), ['name']);
+});
+
+test('lens text: an editable grid card over the folder', () => {
+  const text = lens.lensText('Work/Jobs', { declared: [{ name: 'status' }], used: [{ name: 'due', count: 3 }] });
+  assert.match(text, /^# Jobs lens\n/);
+  const card = text.slice(text.indexOf('```card\n') + 8, text.lastIndexOf('```')).trim().split('\n');
+  assert.deepEqual(card, ['title: Jobs', 'size: full', 'show: grid', 'source: Jobs/', 'columns: name, status, due', 'search: name', 'edit: yes']);
+  assert.match(lens.lensText('', null), /source: \.\/\ncolumns: name\n/);
+});
+
+test('changeNoteProperties: writes the rewrite, keeps the BOM, skips no-ops, refuses a changed note', async () => {
+  const files = new Map([['/s/Jobs/a.md', { text: '---\nstatus: open\n---\n# A\n', hasBom: true }]]);
+  const writes = [];
+  let reads = 0;
+  const io = recheck => ({
+    read: async p => { reads++; return { ...files.get(p) }; },
+    write: async (p, text, hasBom) => { writes.push([p, text, hasBom]); files.set(p, { text, hasBom }); },
+    recheck,
+  });
+  const helpers = { set: (text, set) => Object.entries(set).reduce((t, [k, v]) => t.replace(new RegExp(`^${k}: .*$`, 'm'), `${k}: ${v}`), text) };
+  assert.equal(await lens.changeNoteProperties('/s/Jobs/a.md', { status: 'done' }, [], io(false), helpers), true);
+  assert.deepEqual(writes, [['/s/Jobs/a.md', '---\nstatus: done\n---\n# A\n', true]]);
+  assert.equal(await lens.changeNoteProperties('/s/Jobs/a.md', { status: 'done' }, [], io(true), helpers), false, 'no change, no write');
+  assert.equal(writes.length, 1);
+  // The desktop reads again before writing: a note changed meanwhile is refused.
+  const racing = io(true);
+  const read = racing.read;
+  let n = 0;
+  racing.read = async p => (++n === 2 ? { text: 'changed', hasBom: false } : read(p));
+  await assert.rejects(lens.changeNoteProperties('/s/Jobs/a.md', { status: 'open' }, [], racing, helpers), /changed while/);
+  assert.equal(writes.length, 1);
+  assert.ok(reads > 0);
+});

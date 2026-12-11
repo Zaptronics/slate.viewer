@@ -274,6 +274,10 @@ export interface Backend {
     /** A dashboard card's data (Metatrash 0.99.0): `dashboard` is the dashboard's full path, which
      *  the card's source is relative to; row files come back relative to the space (or synced folder). */
     query?(dashboard: string, query: CardQuery): Promise<CardQueryResult>;
+    /** Property types for `folder` (a full path) from its templates, and the property names the
+     *  space's notes use (Metatrash 0.132.0; mtsync properties on the desktop). Template paths come
+     *  back relative to the space (or synced folder). */
+    properties?(folder: string): Promise<import('../../../public/slate/slate-editor').SlatePropertyInfo>;
     /** Whether the person has done each notice or form (full paths), in the same order. */
     notices?(files: string[]): Promise<NoticeStatus[]>;
     /** Acknowledges a notice as its text is now (`blob` from notices). */

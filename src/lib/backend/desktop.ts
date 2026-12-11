@@ -15,6 +15,7 @@ import type { Policies, ReaderReport } from '../policies';
 import type { HistoryPage } from '../history';
 import type { VirtualFile } from '../space';
 import type { CardQueryResult, NoticeStatus } from '../cards';
+import type { SlatePropertyInfo } from '../../../public/slate/slate-editor';
 import type { Backend, FolderListing } from './types';
 
 const appWindow = getCurrentWindow();
@@ -120,6 +121,7 @@ export const backend: Backend = {
       if (query.sql) throw new Error('SQL cards show on the website; the desktop app can’t run them yet.');
       return JSON.parse(await invoke<string>('mtsync_query', { dashboard, query: JSON.stringify(query) })) as CardQueryResult;
     },
+    properties: async folder => JSON.parse(await invoke<string>('mtsync_properties', { folder })) as SlatePropertyInfo,
     notices: async files => (JSON.parse(await invoke<string>('mtsync_notices', { files })) as { notices: NoticeStatus[] }).notices,
     notice: (file, blob) => invoke('mtsync_notice', { file, blob }),
   },
