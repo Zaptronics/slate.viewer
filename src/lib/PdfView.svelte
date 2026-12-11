@@ -2,6 +2,9 @@
   // A PDF shown read-only in the document area (Viewer 0.67.0), drawn with pdf.js from the file's
   // bytes: nothing in the PDF runs (no scripts, no forms, no links followed), and it works the
   // same on the website, where the server sends PDFs only as downloads, and in the desktop app.
+  // 0.91.0 (Obsidian release E): Search (Ctrl+F) finds words in its text and marks them, a link
+  // ending #page=N opens it at that page, Copy Page Link copies a Markdown link to the page shown,
+  // and Converted switches to the note made from it.
   import { onDestroy, tick } from 'svelte';
   import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 
@@ -14,8 +17,27 @@
     onExternal: () => void;
     externalLabel: string;
     onClose: () => void;
+    /** The page to open at (1 = the first); 0 for the top. */
+    page?: number;
+    /** Shows the note converted from this PDF; absent when there is none. */
+    onConverted?: () => void;
+    /** Markdown linking to page n; absent where a link can't be made (a file outside a space). */
+    pageLink?: (n: number) => string;
   }
-  let { url, name, size, onExternal, externalLabel, onClose }: Props = $props();
+  let { url, name, size, onExternal, externalLabel, onClose, page = 0, onConverted, pageLink }: Props = $props();
+
+  /** The page at the top of the view now. */
+  let current = $state(1);
+  let copied = $state(false);
+  // Search: each page's text, read as asked; the matches' pages; the page shown last.
+  let searching = $state(false);
+  let query = $state('');
+  let searchBox = $state<HTMLInputElement | null>(null);
+  let found = $state<number[]>([]);
+  let foundAt = $state(-1);
+  let searched = $state('');
+  let reading = $state(false);
+  const texts = new Map<number, { text: string; items: { str: string; transform: number[]; width: number; height: number }[] }>();
 
   let view = $state<HTMLElement | null>(null);
   let pagesBox = $state<HTMLElement | null>(null);
@@ -56,6 +78,7 @@
       await tick();
       watchPages();
       view?.focus();
+      if (page > 1 && page <= pages) goTo(page);
     } catch (error) {
       if (ticket !== loaded) return;
       loading = false;
@@ -72,7 +95,104 @@
     for (const t of tasks.values()) t.cancel();
     tasks.clear();
     drawn.clear();
+    texts.clear();
+    found = []; foundAt = -1; searched = '';
     if (doc) { void doc.loadingTask.destroy(); doc = null; }
+  }
+
+  function goTo(n: number) {
+    const box = pagesBox?.querySelector<HTMLElement>(`.pdf-page[data-page="${n}"]`);
+    box?.scrollIntoView({ block: 'start' });
+    current = n;
+  }
+
+  /** Which page is at the top of the view. */
+  function onScroll(event: Event) {
+    const scroller = event.currentTarget as HTMLElement;
+    const top = scroller.getBoundingClientRect().top + 40;
+    for (const box of pagesBox?.querySelectorAll<HTMLElement>('.pdf-page') ?? []) {
+      const r = box.getBoundingClientRect();
+      if (r.bottom > top) { current = Number(box.dataset.page); return; }
+    }
+  }
+
+  async function copyPageLink() {
+    if (!pageLink) return;
+    try {
+      await navigator.clipboard.writeText(pageLink(current));
+      copied = true;
+      setTimeout(() => (copied = false), 1500);
+    } catch { /* the clipboard refused; nothing to undo */ }
+  }
+
+  async function pageText(n: number) {
+    const known = texts.get(n);
+    if (known) return known;
+    const current = doc;
+    if (!current) return { text: '', items: [] };
+    const content = await (await current.getPage(n)).getTextContent();
+    const items = content.items.filter((i): i is typeof i & { str: string; transform: number[]; width: number; height: number } => 'str' in i);
+    const read = { text: items.map(i => i.str).join(' ').toLowerCase(), items };
+    if (current === doc) texts.set(n, read);
+    return read;
+  }
+
+  function openSearch() {
+    searching = true;
+    void tick().then(() => { searchBox?.focus(); searchBox?.select(); });
+  }
+
+  /** Finds the query's pages (all of them, once per query) and shows the next one after the page shown. */
+  async function searchNext(back = false) {
+    const q = query.trim().toLowerCase();
+    if (!q || !doc) return;
+    if (q !== searched) {
+      reading = true;
+      const hits: number[] = [];
+      const ticket = loaded;
+      for (let n = 1; n <= pages; n++) {
+        if ((await pageText(n)).text.includes(q)) hits.push(n);
+        if (ticket !== loaded) return;
+      }
+      reading = false;
+      found = hits; searched = q; foundAt = -1;
+      redraw();
+    }
+    if (!found.length) return;
+    let next: number;
+    if (foundAt < 0) next = Math.max(0, found.findIndex(n => n >= current));
+    else next = (foundAt + (back ? found.length - 1 : 1)) % found.length;
+    foundAt = next;
+    goTo(found[next]);
+  }
+
+  function closeSearch() {
+    searching = false;
+    query = ''; searched = ''; found = []; foundAt = -1;
+    for (const mark of pagesBox?.querySelectorAll('.pdf-mark') ?? []) mark.remove();
+    view?.focus();
+  }
+
+  /** Marks the words matching the search on a drawn page. */
+  async function markPage(n: number, box: HTMLElement, viewport: { convertToViewportPoint(x: number, y: number): number[] }) {
+    for (const mark of box.querySelectorAll('.pdf-mark')) mark.remove();
+    const q = searched;
+    if (!q || !found.includes(n)) return;
+    const { items } = await pageText(n);
+    for (const item of items) {
+      if (!item.str.toLowerCase().includes(q)) continue;
+      const [x, y] = [item.transform[4], item.transform[5]];
+      const h = item.height || Math.hypot(item.transform[2], item.transform[3]);
+      const [x1, y1] = viewport.convertToViewportPoint(x, y);
+      const [x2, y2] = viewport.convertToViewportPoint(x + item.width, y + h);
+      const mark = document.createElement('div');
+      mark.className = 'pdf-mark';
+      mark.style.left = `${Math.min(x1, x2)}px`;
+      mark.style.top = `${Math.min(y1, y2)}px`;
+      mark.style.width = `${Math.abs(x2 - x1)}px`;
+      mark.style.height = `${Math.abs(y2 - y1)}px`;
+      box.append(mark);
+    }
   }
 
   /** Draws the pages near the screen, at the width the area has now. */
@@ -118,7 +238,10 @@
     tasks.set(number, task);
     try {
       await task.promise;
-      if (current === doc) box.replaceChildren(canvas);
+      if (current === doc) {
+        box.replaceChildren(canvas);
+        if (searched) void markPage(number, box, viewport);
+      }
     } catch {
       drawn.delete(number);
     } finally {
@@ -147,7 +270,8 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') { event.stopPropagation(); onClose(); return; }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); event.stopPropagation(); openSearch(); return; }
+    if (event.key === 'Escape') { event.stopPropagation(); if (searching) closeSearch(); else onClose(); return; }
     if ((event.ctrlKey || event.metaKey) && (event.key === '=' || event.key === '+')) { event.preventDefault(); zoomIn(); }
     else if ((event.ctrlKey || event.metaKey) && event.key === '-') { event.preventDefault(); zoomOut(); }
     else if ((event.ctrlKey || event.metaKey) && event.key === '0') { event.preventDefault(); setZoom(0); }
@@ -166,6 +290,16 @@
     {#if pages}<span class="pdf-meta">{pages} {pages === 1 ? 'page' : 'pages'}</span>{/if}
     <span class="pdf-meta">Read only</span>
     <span class="pdf-actions">
+      {#if onConverted}
+        <span class="pdf-switch" role="group" aria-label="Show">
+          <button type="button" aria-pressed="false" onclick={onConverted} title="Show the note converted from {name}">Converted</button>
+          <button type="button" class="on" aria-pressed="true" disabled>Original</button>
+        </span>
+      {/if}
+      <button type="button" title="Search the text (Ctrl+F)" onclick={openSearch} disabled={!pages}>Search</button>
+      {#if pageLink}
+        <button type="button" title="Copy a Markdown link to page {current}: paste it in a note" onclick={() => void copyPageLink()} disabled={!pages}>{copied ? 'Copied' : 'Copy Page Link'}</button>
+      {/if}
       <button type="button" title="Zoom out (Ctrl+-)" aria-label="Zoom out" onclick={zoomOut} disabled={!pages}>−</button>
       <button type="button" class="pdf-zoom" title="Fit the width (Ctrl+0)" onclick={() => setZoom(0)} disabled={!pages}>{zoomLabel}</button>
       <button type="button" title="Zoom in (Ctrl+=)" aria-label="Zoom in" onclick={zoomIn} disabled={!pages}>+</button>
@@ -173,7 +307,20 @@
       <button type="button" class="pdf-close" aria-label="Close PDF" title="Close (Esc)" onclick={onClose}>×</button>
     </span>
   </div>
-  <div class="pdf-scroll">
+  {#if searching}
+    <div class="pdf-search">
+      <input bind:this={searchBox} bind:value={query} placeholder="Search {name}" aria-label="Search the PDF"
+        onkeydown={event => {
+          if (event.key === 'Enter') { event.preventDefault(); void searchNext(event.shiftKey); }
+          else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSearch(); }
+        }} />
+      <span class="pdf-meta" aria-live="polite">{reading ? 'Reading…' : searched && searched === query.trim().toLowerCase() ? (found.length ? `Page ${found[foundAt] ?? found[0]}: ${foundAt + 1 || 1} of ${found.length} ${found.length === 1 ? 'page' : 'pages'}` : 'Not found') : 'Enter finds'}</span>
+      <button type="button" title="Previous (Shift+Enter)" aria-label="Previous match" onclick={() => void searchNext(true)} disabled={!found.length}>↑</button>
+      <button type="button" title="Next (Enter)" aria-label="Next match" onclick={() => void searchNext()}>↓</button>
+      <button type="button" aria-label="Close search" title="Close (Esc)" onclick={closeSearch}>×</button>
+    </div>
+  {/if}
+  <div class="pdf-scroll" onscroll={onScroll}>
     {#if loading}
       <p class="pdf-note">Opening {name}…</p>
     {:else if problem}
@@ -212,5 +359,15 @@
   .pdf-page { width: min(100%, 816px); aspect-ratio: 8.5 / 11; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, .18); flex: none; }
   .pdf-page :global(canvas) { display: block; }
   .pdf-note { margin: 24px; color: var(--side-muted); }
+  .pdf-page { position: relative; }
+  .pdf-page :global(.pdf-mark) { position: absolute; background: rgba(255, 213, 0, .45); mix-blend-mode: multiply; pointer-events: none; border-radius: 2px; }
+  .pdf-search { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--side-border); }
+  .pdf-search input { font: inherit; color: var(--side-fg); background: var(--side-input); border: 1px solid var(--side-border); border-radius: 6px; padding: 3px 8px; width: min(320px, 50%); }
+  .pdf-search button { font: inherit; color: var(--side-fg); background: var(--side-input); border: 1px solid var(--side-border); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+  .pdf-search button:disabled { opacity: .5; cursor: default; }
+  .pdf-switch { display: inline-flex; border: 1px solid var(--side-border); border-radius: 6px; overflow: hidden; }
+  .pdf-actions .pdf-switch button { border: 0; border-radius: 0; }
+  .pdf-actions .pdf-switch button + button { border-left: 1px solid var(--side-border); }
+  .pdf-actions .pdf-switch button.on { background: var(--accent, #3b82f6); color: #fff; opacity: 1; }
   .pdf-link { font: inherit; color: var(--accent, #3b82f6); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
 </style>

@@ -21,7 +21,7 @@
   import { resolveWikiLink, noteFileName, wikiNameFor } from './lib/wiki';
   import { displayName, firstNote, homeNote, isGridName, isHiddenFile, hasOwnExtension, isMarkdownName, isAssetsFolderName, isSettingsFile, isSpaceFolderFile, settingsFolder, withOwnExtension } from './lib/types';
   import type { OpenOptions, SearchMatch } from './lib/types';
-  import type { FindResult, LinksInfo, TagCount } from './lib/backend/types';
+  import type { FindResult, LinksInfo, TagCount, DeletedFile } from './lib/backend/types';
   import { fuzzyFilter } from './lib/fuzzy';
   import { cardHost, hasCards } from './lib/cards';
   import { lensPlace, lensText } from './lib/lens';
@@ -42,6 +42,8 @@
   import FindBar from './lib/FindBar.svelte';
   import CsvGrid from './lib/CsvGrid.svelte';
   import PdfView from './lib/PdfView.svelte';
+  import ConvertedBar from './lib/ConvertedBar.svelte';
+  import { readConvertedPage, convertedFrontMatter, convertedToday, pageEdited, pageForOriginal, pdfPageOf, pdfPageLink, type ConvertedPage } from './lib/converted';
   import OpenSpace from './lib/OpenSpace.svelte';
   import UpdateDialog, { type UpdateCheck } from './lib/UpdateDialog.svelte';
   import FolderProperties from './lib/FolderProperties.svelte';
@@ -923,14 +925,18 @@
   const isPdf = (target: string, type?: string) => type === 'application/pdf' || extname(target) === 'pdf';
 
   /** The PDF shown read only over the document, or null. */
-  let pdf = $state<{ target: string; url: string; size: number | null } | null>(null);
+  let pdf = $state<{ target: string; url: string; size: number | null; page: number } | null>(null);
+  /** The page a link asked the next PDF to open at (`#page=N`, 0.91.0), taken by showPdf. */
+  let nextPdfPage = 0;
 
   /** `raw`: the file's ?raw address answers it (a virtual file; anything on the desktop). A PDF kept in
    *  Git on the website is read from ?download (0.84.0): ?raw sends only pictures and clips. */
   function showPdf(target: string, size: number | null, raw = true) {
     picture = null;
     const url = backend.files.url(target);
-    pdf = { target, url: raw ? url : url.replace(/\?raw$/, '?download'), size };
+    const page = nextPdfPage;
+    nextPdfPage = 0;
+    pdf = { target, url: raw ? url : url.replace(/\?raw$/, '?download'), size, page };
   }
 
   // ---- Pictures (website) ----------------------------------------------------------
@@ -1600,7 +1606,7 @@
       // The website has no Recycle Bin (0.53.0): a delete there is a change to the space, and only
       // the space's history keeps the earlier versions.
       web
-        ? 'It is deleted from the space. Earlier versions stay in the space\'s history.'
+        ? `It is deleted from the space. Earlier versions stay in the space's history${backend.sync.deleted ? ': Show Deleted Files (right-click Files, or Ctrl+Shift+P) puts it back' : ''}.`
         : `It goes to the ${trashName}, so you can get it back from there.${rootInSpace() ? ' It is deleted from the space too.' : ''}`,
     ];
     if (openInside && dirty) lines.push(`${name} has unsaved changes, which will be lost.`);
@@ -1624,6 +1630,7 @@
     recent = recentFileList.list();
     if (released) await leaveDeletedDocument();
     await refreshFolder();
+    if (showDeleted) void loadDeleted();
   }
 
   /** After the open document was deleted: back to the note before it, or an empty page. */
@@ -2091,6 +2098,8 @@
    * place as `anchor`, without its #): the note opens, then shows that place.
    */
   async function followWikiLink(target: string, newWindow: boolean, anchor = '') {
+    // [[report.pdf#page=3]] (0.91.0): a link to a file that isn't a note opens the file.
+    if (/\.pdf$/i.test(target) && embeddedFile(target)) return followFileEmbed(target, newWindow, anchor);
     const docFolder = folder();
     let found: string | null = null;
     if (root) {
@@ -2138,8 +2147,9 @@
   }
 
   /** ![[report.pdf]] and other files Slate shows as a link (`.slate-file-embed`): open the file itself. */
-  async function followFileEmbed(name: string, newWindow: boolean) {
+  async function followFileEmbed(name: string, newWindow: boolean, anchor = '') {
     const found = embeddedFile(name);
+    nextPdfPage = pdfPageOf(anchor);
     if (!found) {
       linkProblem(`There is no file ${name} in this space, or you can't read it.`);
       return;
@@ -3547,6 +3557,8 @@
 
   /** The open document as a form template (front matter with a form key), or null. */
   let currentForm = $state<SlateForm | null>(null);
+  /** The open note was converted from an upload (0.91.0): where its original is. */
+  let convertedPage = $state<ConvertedPage | null>(null);
   /** The answers kept on this computer for the open form, until they are sent. */
   let formDraft = $state<FormDraft | null>(null);
   /** What this window sent for the open form, shown on its bar until another file opens. */
@@ -3601,6 +3613,8 @@
     if (reviewedText && (reviewedText.path !== path || (copy && copy.reviewedAt === parseFiledCopy(reviewedText.text)?.reviewedAt))) reviewedText = null;
     filedCopy = copy;
     formDraft = currentForm && path ? loadDraft(path) : null;
+    const inSpace = editor && path && root && !currentForm ? relativeIn(root, path) : null;
+    convertedPage = inSpace !== null && editor ? readConvertedPage(inSpace, editor.getMarkdown()) : null;
     syncFormView();
   }
 
@@ -4885,7 +4899,7 @@
     return extra.length ? [...folderFiles, ...new Set(extra)] : folderFiles;
   });
 
-  /** What Convert to Markdown calls the original in its link back to it. */
+  /** What the Converted bar calls a note's original (0.91.0; before, the link at the top of the note). */
   const ORIGINAL_KIND: Record<string, string> = {
     'application/pdf': 'PDF',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'Word file',
@@ -4977,16 +4991,98 @@
         return;
       }
     }
-    const link = basename(assetFolder) + '/' + name.replace(/[ ()<>%]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'));
-    const kind = ORIGINAL_KIND[v.type] ?? 'file';
+    // 0.91.0: the page's front matter names its original, the converter and a fingerprint of the
+    // text, so the Converted / Original switch and Convert Again work (Metatrash 0.134.0).
+    const front = await convertedFrontMatter(`${basename(assetFolder)}/${name}`, fresh ? 'docling' : 'text', convertedToday(), text);
     try {
-      await backend.files.write(target, `> [Open original ${kind}](${link})\n\n${text}`, false);
+      await backend.files.write(target, front + text, false);
     } catch (error) {
       await showError(error);
       return;
     }
     await refreshFolder();
     await openDocument(target);
+  }
+
+  // ---- Converted notes (0.91.0, Obsidian release E) ----------------------------------
+
+  let reconverting = $state(false);
+  /** Whether the converted note's original is in the space (it is usually hidden in .mt.assets/). */
+  let originalThere = $state(true);
+
+  $effect(() => {
+    const original = convertedPage?.original, at = root;
+    if (!original || !at) return;
+    if (virtualFiles[original] || sidebarFiles.includes(original)) { originalThere = true; return; }
+    untrack(() => {
+      void backend.files.read(joinPath(at, original)).then(() => true, () => false).then(there => {
+        if (convertedPage?.original === original && root === at) originalThere = there;
+      });
+    });
+  });
+
+  /** The original of the converted note shown now (Converted / Original switch). */
+  async function showOriginal() {
+    if (!convertedPage) return;
+    await openFromFolder(convertedPage.original);
+  }
+
+  /** Markdown linking to page `n` of the PDF at `target`, from the open note's folder (else the top). */
+  function pageLinkFor(target: string, n: number): string {
+    const at = root ? relativeIn(root, target) ?? basename(target) : basename(target);
+    const from = currentRelative && currentRelative.includes('/') ? currentRelative.slice(0, currentRelative.lastIndexOf('/')) : '';
+    return pdfPageLink(from, at, n);
+  }
+
+  /** A PDF shown over the document whose converted note is in the space: that note, else null. */
+  const pdfPage = $derived.by(() => {
+    if (!pdf || !root || !pdf.target.startsWith(root + '/')) return null;
+    const listed = new Set(sidebarFiles);
+    return pageForOriginal(pdf.target.slice(root.length + 1), p => listed.has(p));
+  });
+
+  /**
+   * Convert Again on a converted note: the space converts its original afresh, then writes the note
+   * again from that (Metatrash 0.134.0 reconvert), keeping the note's own front matter. A note
+   * changed since it was converted asks first; History keeps the text it replaces.
+   */
+  async function convertNoteAgain() {
+    if (!root || !path || !convertedPage || !backend.sync.reconvert || reconverting) return;
+    const page = path, original = convertedPage.original, name = basename(original);
+    if (!originalThere) {
+      await message(`${original} isn't in the space any more, so ${basename(page)} can't be converted again.`, { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    if (dirty && !(await save())) return;
+    const ask = (why: string) => message(`${why}\n\nConverting again replaces its text with a fresh conversion of ${name}. History keeps the text it has now.`, {
+      title: 'Slate Viewer', kind: 'warning', buttons: { ok: 'Convert Again', cancel: 'Cancel' },
+    }).then(choice => choice === 'Convert Again');
+    let replace = false;
+    if (convertedPage && (await pageEdited(convertedPage))) {
+      const why = convertedPage.hash ? `${basename(page)} was changed after it was converted.` : `${basename(page)} was converted before Collumii kept track of changes, so it may have been changed since.`;
+      if (!(await ask(why))) return;
+      replace = true;
+    }
+    reconverting = true;
+    try {
+      if (backend.sync.convertAgain && backend.sync.convertStatus && !(await convertAfresh(original, virtualFiles[original]?.file ?? joinPath(root, original), name))) return;
+      try {
+        await backend.sync.reconvert(page, replace);
+      } catch (error) {
+        const code = (error as { code?: string }).code ?? '';
+        if (code !== 'page_edited' || replace || !(await ask(error instanceof Error ? error.message.replace(/ Converting again.*$/, '') : String(error)))) {
+          if (code !== 'page_edited' || replace) await showError(error);
+          return;
+        }
+        await backend.sync.reconvert(page, true);
+      }
+      if (path === page) await reloadFrom(await backend.files.read(page));
+      await refreshFolder();
+    } catch (error) {
+      await showError(error);
+    } finally {
+      reconverting = false;
+    }
   }
 
   /**
@@ -5198,6 +5294,54 @@
 
   function toggleOutline() {
     toggleSection('outline');
+  }
+
+  // ---- Deleted files (0.91.0, Obsidian release E; Metatrash 0.134.0) ------------------
+
+  /** View > Show Deleted Files (or the Files menu): deleted files that can come back, in red in Files. */
+  let showDeleted = $state(false);
+  let deletedFiles = $state<DeletedFile[]>([]);
+  let deletedRequest = 0;
+  const canShowDeleted = $derived(web && !!openedSpace && !!backend.sync.deleted && openedSpace.access !== 'read only');
+
+  async function loadDeleted() {
+    const request = ++deletedRequest;
+    if (!showDeleted || !root || !backend.sync.deleted) { deletedFiles = []; return; }
+    const at = root;
+    try {
+      const list = await backend.sync.deleted(at, '');
+      if (request === deletedRequest && at === root) deletedFiles = list.files;
+    } catch (error) {
+      if (request !== deletedRequest) return;
+      deletedFiles = [];
+      showDeleted = false;
+      await showError(error);
+    }
+  }
+
+  // Another space (or none): its own deleted files, if they are shown.
+  $effect(() => {
+    void root;
+    untrack(() => { deletedFiles = []; void loadDeleted(); });
+  });
+
+  function toggleShowDeleted() {
+    showDeleted = !showDeleted;
+    void loadDeleted();
+  }
+
+  async function restoreDeleted(file: DeletedFile) {
+    if (!root || !backend.sync.restore) return;
+    const at = root;
+    try {
+      await backend.sync.restore(at, file.path, file.revision);
+    } catch (error) {
+      await showError(error);
+      return;
+    }
+    await refreshFolder();
+    await loadDeleted();
+    if (at === root) await openFromFolder(file.path);
   }
 
   /** View > Show Hidden Files, or the switch in Files: AGENTS.md, .metatrash.json and other dot names (and, on the computer, files that aren't notes). */
@@ -5449,6 +5593,9 @@
         { id: 'space/change-space', title: 'Change Space', group: 'Space', enabled: true, run: () => followAppLink('command/change-space') },
         { id: 'space/settings', title: 'Settings', group: 'Account', enabled: !!siteSession, run: () => { location.hash = '#settings'; } },
       );
+      if (canShowDeleted) {
+        out.push({ id: 'view/show-deleted', title: showDeleted ? 'Hide Deleted Files' : 'Show Deleted Files', group: 'View', enabled: true, run: toggleShowDeleted });
+      }
       if (openedSpace && openedSpace.access !== 'read only') {
         out.push({ id: 'view/editing', title: editing ? 'Stop Editing' : 'Edit This Space', group: 'View', enabled: true, run: () => setEditing(!editing) });
       }
@@ -5792,6 +5939,7 @@
           ...($historyHidden ? [] : [{ text: 'Version Histor&y', keys: 'Ctrl+Shift+H', checked: sections.history, action: () => toggleSection('history') }]),
           { text: 'Sidebar &Labels', checked: activityLabels, action: toggleActivityLabels },
           { text: 'Show Hidden Fil&es', checked: showHidden, action: toggleShowHidden },
+          ...(canShowDeleted ? [{ text: 'Show Dele&ted Files', checked: showDeleted, action: toggleShowDeleted }] : []),
           separator,
           {
             text: '&Theme',
@@ -6091,6 +6239,7 @@
       }
       return;
     }
+    nextPdfPage = pdfPageOf(anchor);
     const missingLink = (name: string) => linkProblem(`There is no file ${name} in this space, or you can't read it. Check the link's spelling and folder: a link with no folder in it is to a file beside this note.`);
     if (web && /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(local)) {
       // A picture still opens as file?raw, which the site serves; one the open space's listing
@@ -6144,7 +6293,7 @@
 
   function follow(link: ClickedLink, newWindow: boolean) {
     if (link.wiki === undefined) return followLink(link.url, newWindow);
-    return link.file ? followFileEmbed(link.wiki, newWindow) : followWikiLink(link.wiki, newWindow, link.anchor);
+    return link.file ? followFileEmbed(link.wiki, newWindow, link.anchor) : followWikiLink(link.wiki, newWindow, link.anchor);
   }
 
   function onHostClick(event: MouseEvent) {
@@ -6666,6 +6815,10 @@
               onDropAcross={web && root ? ((from, toFolder, copy) => dropAcross(from, root, toFolder, copy)) : undefined}
               {showHidden}
               onToggleHidden={toggleShowHidden}
+              deleted={deletedFiles}
+              {showDeleted}
+              onToggleDeleted={canShowDeleted ? toggleShowDeleted : undefined}
+              onRestore={canManageFiles && backend.sync.restore ? (file => void restoreDeleted(file)) : undefined}
               unread={unreadFiles}
               toReview={policies?.toReview ?? []}
               toFix={policies?.toFix ?? []}
@@ -6845,6 +6998,17 @@
         onUseAsAnswers={() => void useAsAnswers()}
       />
     {/if}
+    {#if convertedPage && !currentForm && !currentRecord}
+      <ConvertedBar
+        name={basename(convertedPage.original)}
+        kind={ORIGINAL_KIND[virtualFiles[convertedPage.original]?.type ?? ''] ?? (/\.pdf$/i.test(convertedPage.original) ? 'PDF' : 'file')}
+        canOpen={originalThere}
+        canConvert={web && !!backend.sync.reconvert && !readOnly}
+        busy={reconverting}
+        onOriginal={() => void showOriginal()}
+        onConvertAgain={() => void convertNoteAgain()}
+      />
+    {/if}
     <div class="host-area">
       <div class="host" data-tour="doc" bind:this={host}></div>
       {#if gridShown && path}
@@ -6872,6 +7036,9 @@
     {/if}
     {#if pdf}
       <PdfView url={pdf.url} name={basename(pdf.target)} size={pdf.size} externalLabel={web ? 'Download' : 'Open in Your App'}
+        page={pdf.page}
+        onConverted={pdfPage ? () => { const p = pdfPage; if (p && root) { pdf = null; void openFromFolder(p); } } : undefined}
+        pageLink={root && pdf.target.startsWith(root + '/') ? (n => pageLinkFor(pdf!.target, n)) : undefined}
         onExternal={() => { if (pdf) void openExternally(pdf.target, web && root && pdf.target.startsWith(root + '/') ? virtualFiles[pdf.target.slice(root.length + 1)] : undefined).catch(showError); }}
         onClose={() => (pdf = null)} />
     {/if}

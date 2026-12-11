@@ -262,6 +262,30 @@ export const databases = {
     spacePost<{ table: DatabaseTable }>(space, 'table-lock', { database, table, locked }),
 };
 
+/** What a space takes up (Metatrash 0.134.0): its files as they are now, their older versions and deleted files
+ * (history), and its databases, in bytes. */
+export interface UsageSplit { current: number; history: number; databases: number; total: number; measured?: string }
+/** The owner's wipe of a space's history (Metatrash 0.134.0): it runs on the server, this says how it went. */
+export interface WipeStatus { running: boolean; before?: string; started?: string; finished?: string; commitsBefore?: number; commitsAfter?: number; error?: string }
+
+async function spaceGet<T>(space: string, resource: string): Promise<T> {
+  const res = await fetch(`/api/v1/site/spaces/${space.split('/').map(encodeURIComponent).join('/')}/${resource}`, { credentials: 'same-origin' });
+  let data: unknown = null;
+  try { data = await res.json(); } catch { /* not JSON */ }
+  if (!res.ok) {
+    const error = (data as { error?: { message?: string; code?: string } } | null)?.error;
+    throw new AccountError(res.status === 404 || res.status === 405 ? 'This needs Metatrash 0.134.0 or later on this server.' : error?.message ?? `The site answered ${res.status}.`, res.status, error?.code ?? '');
+  }
+  return data as T;
+}
+
+export const spaceHistory = {
+  usage: (space: string) => spaceGet<UsageSplit>(space, 'usage'),
+  wipeStatus: (space: string) => spaceGet<WipeStatus>(space, 'wipe-history'),
+  /** before: YYYY-MM-DD, or '' for all of it up to now. */
+  wipe: (space: string, before: string) => spacePost<WipeStatus>(space, 'wipe-history', { before, confirm: true }),
+};
+
 /** What sharing a space on the web shows (Metatrash 0.121.0, its owner only): its files, uploaded files and saved
  * versions, and each table with what visitors may do with it. hidden (the default) means visitors can't see it exists;
  * read lets them read it; write also lets signed-in visitors add and change its rows where the space lets visitors

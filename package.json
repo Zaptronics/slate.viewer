@@ -1,7 +1,7 @@
 {
   "name": "slate-viewer",
   "private": true,
-  "version": "0.90.0",
+  "version": "0.91.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -22,7 +22,8 @@
     "tauri": "tauri",
     "release": "tauri build",
     "test:vault": "node --test tests/vault.test.mjs",
-    "test:lens": "node --test tests/lens.test.mjs"
+    "test:lens": "node --test tests/lens.test.mjs",
+    "test:converted": "node --test tests/converted.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

@@ -17,7 +17,7 @@ import { historyHidden } from '../publicView';
 import type { VaultImportPart } from '../vaultZip';
 import type { VaultReport } from '../vaultReport';
 import type { SlatePropertyInfo } from '../../../public/slate/slate-editor';
-import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten, WorkingFile, WorkingFiles, LiveFiles, LiveState, FoundFile, LinksInfo, TagCount } from './types';
+import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten, WorkingFile, WorkingFiles, LiveFiles, LiveState, FoundFile, LinksInfo, TagCount, DeletedList } from './types';
 import { createPoller, retryAfterMilliseconds } from './polling';
 import { brand } from '$edition';
 
@@ -353,7 +353,21 @@ async function poll(signal: AbortSignal) {
   const state = watchedState;
   const { space } = locate(root);
   const asked = performance.now();
-  const out = await call<ListResult & { retryAfterSeconds?: number }>('GET', spaceUrl(space, 'files', state ? { since: state, after: state } : { limit: 1 }), undefined, signal);
+  let out: ListResult & { retryAfterSeconds?: number };
+  try {
+    out = await call<ListResult & { retryAfterSeconds?: number }>('GET', spaceUrl(space, 'files', state ? { since: state, after: state } : { limit: 1 }), undefined, signal);
+  } catch (error) {
+    // The state this page knew is gone (0.91.0): the space's history was wiped or reset. Start
+    // again from the space as it is now, and let the page read it again.
+    if (state && error instanceof SiteError && error.status === 404 && root === watchedRoot && generation === watchGeneration && state === watchedState) {
+      watchedState = null;
+      fileStates.clear();
+      emit('folder-changed');
+      if (watchedDoc) emit('document-changed');
+      return;
+    }
+    throw error;
+  }
   if (signal.aborted || root !== watchedRoot || generation !== watchGeneration || state !== watchedState) return;
   // Nothing changed and the server didn't wait (it is holding as many as it may, or something on
   // the way doesn't hold requests): back off like a failure, to the old pace or slower.
@@ -864,6 +878,25 @@ export const backend: Backend = {
     convertStatus: async file => {
       const { space, rel } = locate(file);
       return call<ConvertStatus>('GET', spaceUrl(space, 'convert', { path: rel }));
+    },
+    reconvert: async (page, replace) => {
+      const { space, rel } = locate(page);
+      try {
+        const out = await call<{ newState: string }>('POST', spaceUrl(space, 'reconvert'), { path: rel, ifInState: await stateFor(page), ...(replace ? { replace: true } : {}) });
+        fileStates.set(page, out.newState);
+      } catch (error) {
+        if (error instanceof SiteError && error.status === 405) throw new Error('Convert Again needs Metatrash 0.134.0 or later on this server.');
+        throw error;
+      }
+    },
+    deleted: async (root, folder) => {
+      const { space } = locate(`${root}/x`);
+      return call<DeletedList>('GET', spaceUrl(space, 'deleted', folder ? { folder } : {}));
+    },
+    restore: async (root, relative, revision) => {
+      const { space } = locate(`${root}/x`);
+      const { state } = await call<ListResult>('GET', spaceUrl(space, 'files', { limit: 1 }));
+      await call('POST', spaceUrl(space, 'restore'), { path: relative, revision, ifInState: state });
     },
     login: async () => { location.href = '/login'; },
     cancelLogin: async () => {},

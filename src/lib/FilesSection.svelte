@@ -18,6 +18,7 @@
   import ContextMenu from './ContextMenu.svelte';
   import type { MenuEntry } from './menu';
   import type { RecentEntry } from './recent';
+  import type { DeletedFile } from './backend/types';
   import { displayName, fileClickOptions, isHiddenFile, type OpenOptions } from './types';
   import { chipLabel, chipTitle, failedLabel, failedWhere, initials, isRunning, summary, tone, type ActivityItem } from './activity';
 
@@ -101,6 +102,14 @@
      * one with Ctrl held (a copy) (0.56.0). `copy` keeps the original; otherwise it moves.
      */
     onDropAcross?: (from: { root: string; path: string; folder: boolean }, toFolder: string, copy: boolean) => Promise<void>;
+    /**
+     * Deleted files that can come back (0.91.0, Metatrash 0.134.0), listed in red among the others
+     * while showDeleted is on; Restore puts one back. Spaces on the website only.
+     */
+    deleted?: DeletedFile[];
+    showDeleted?: boolean;
+    onToggleDeleted?: () => void;
+    onRestore?: (file: DeletedFile) => void;
   }
 
   let {
@@ -108,7 +117,23 @@
     descriptions = [], reveal = null, onOpenSpace, emptyFolders = [], editable = true, locked = [],
     onCreateFolder, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
     virtualFiles = {}, spaceName, onConvert, onUpload, onDropWhileReading, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName, onDropAcross,
+    deleted = [], showDeleted = false, onToggleDeleted, onRestore,
   }: Props = $props();
+
+  /** The deleted files shown, by path: only while asked for, and never one that is back. */
+  const deletedByPath = $derived.by(() => {
+    const map = new Map<string, DeletedFile>();
+    if (!showDeleted) return map;
+    const here = new Set(files);
+    for (const d of deleted) if (!here.has(d.path) && (showHidden || !isHiddenFile(d.path))) map.set(d.path, d);
+    return map;
+  });
+
+  function deletedTitle(d: DeletedFile): string {
+    const when = new Date(d.deleted);
+    const by = d.by?.name ? ` by ${d.by.name}` : '';
+    return `${d.path}\nDeleted ${isNaN(when.getTime()) ? d.deleted : when.toLocaleString()}${by}.${editable && onRestore ? ' Click Restore to put it back.' : ''}`;
+  }
 
   // ---- Activity --------------------------------------------------------------------
 
@@ -234,7 +259,7 @@
     return top.children;
   }
 
-  const tree = $derived(buildTree(files, emptyFolders, reversed));
+  const tree = $derived(buildTree(deletedByPath.size ? [...files, ...deletedByPath.keys()] : files, emptyFolders, reversed));
   let expanded = $state(new Set<string>());
 
   // Reveal the open document by expanding its folders.
@@ -676,6 +701,10 @@
       separate();
       items.push({ text: 'Show Hidden Fil&es', checked: showHidden, action: onToggleHidden });
     }
+    if (onToggleDeleted && !node) {
+      if (!onToggleHidden) separate();
+      items.push({ text: 'Show Dele&ted Files', checked: showDeleted, action: onToggleDeleted });
+    }
     if (onProperties && (!node || node.folder)) {
       separate();
       const which = node ? node.path : '';
@@ -718,6 +747,17 @@
           {:else}
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8s2.4-4.5 6.5-4.5c1.2 0 2.3.4 3.2.9M14.5 8s-2.4 4.5-6.5 4.5c-1.2 0-2.3-.4-3.2-.9M6.6 9.4a2 2 0 0 1 2.8-2.8M2.5 13.5l11-11" /></svg>
           {/if}
+        </button>
+      {/if}
+      {#if onToggleDeleted}
+        <button
+          class:on={showDeleted}
+          aria-pressed={showDeleted}
+          title={showDeleted ? 'Hide deleted files' : 'Show deleted files, in red, to put them back'}
+          aria-label={showDeleted ? 'Hide deleted files' : 'Show deleted files'}
+          onclick={onToggleDeleted}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v4.5M9.2 6.5v4.5" /></svg>
         </button>
       {/if}
       <!-- On the website the page is the space: there is nothing to go back to without it. -->
@@ -859,7 +899,15 @@
                   <ul class="children" style:--guide="{15 + depth * 14}px">{@render branch(node.children, depth + 1, node.path)}</ul>
                 {/if}
               {:else}
-{#if uploadAt(node.path)}
+{#if deletedByPath.has(node.path)}
+                {@const gone = deletedByPath.get(node.path)!}
+                <div class="deleted-line">
+                  <span class="row file deleted" style:padding-left="{22 + depth * 14}px" title={deletedTitle(gone)}><span class="label">{node.name}</span></span>
+                  {#if editable && onRestore}
+                    <button class="restore" title="Put {node.name} back as it was when it was deleted" onclick={() => onRestore(gone)}>Restore</button>
+                  {/if}
+                </div>
+              {:else if uploadAt(node.path)}
                 {@const up = uploadAt(node.path)!}
                 <button
                   class="row file uploading"
@@ -1029,4 +1077,12 @@
   .failed-why { display: block; color: var(--side-muted); overflow-wrap: anywhere; }
   .failed-mark { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; margin-left: 6px; border-radius: 50%; background: rgba(217, 48, 37, .14); color: #c5221f; font-size: 9px; font-weight: 700; }
   :global([data-theme="dark"]) .failed-mark { color: #f28b82; }
+  .deleted-line { display: flex; align-items: center; min-width: 0; }
+  .row.deleted { color: #d9534f; cursor: default; flex: 1; min-width: 0; }
+  .row.deleted .label { text-decoration: line-through; text-decoration-color: rgba(217, 83, 79, .55); }
+  .restore {
+    flex: none; margin-right: 6px; font: inherit; font-size: 11px; color: var(--side-fg); background: var(--side-input);
+    border: 1px solid var(--side-border); border-radius: 5px; padding: 0 6px; cursor: pointer;
+  }
+  .restore:hover { background: var(--side-hover); }
 </style>

@@ -248,6 +248,15 @@ export interface Backend {
      *  desktop app). */
     convertAgain?(file: string): Promise<ConvertStatus>;
     convertStatus?(file: string): Promise<ConvertStatus>;
+    /** Writes a converted page again from its original's newest conversion (Metatrash 0.134.0). A page
+     *  edited since it was converted is refused with an error whose `code` is 'page_edited' unless
+     *  `replace`. Absent on the desktop app. */
+    reconvert?(page: string, replace: boolean): Promise<void>;
+    /** Files deleted from the space at `root` (or from `folder`, relative, ending in /) that are not back
+     *  (Metatrash 0.134.0). Website only. */
+    deleted?(root: string, folder: string): Promise<DeletedList>;
+    /** Puts a deleted file back as it was before `revision` deleted it (Metatrash 0.134.0). */
+    restore?(root: string, relative: string, revision: string): Promise<void>;
     login(server: string | null): Promise<void>;
     cancelLogin(): Promise<void>;
     history(file: string, limit: number, offset: number): Promise<HistoryPage>;
@@ -349,3 +358,16 @@ export interface Backend {
   /** The website only: live editing with others (Metatrash 0.123.0). */
   live?: LiveFiles;
 }
+
+/** A deleted file that can come back (Metatrash 0.134.0). */
+export interface DeletedFile {
+  path: string;
+  id: string;
+  revision: string;
+  /** RFC 3339. */
+  deleted: string;
+  by?: { name?: string; kind?: string; app?: string };
+  bytes?: number;
+  virtual?: boolean;
+}
+export interface DeletedList { state: string; files: DeletedFile[]; truncated?: boolean }

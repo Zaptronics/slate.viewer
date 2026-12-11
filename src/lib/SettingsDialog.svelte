@@ -19,6 +19,7 @@
   import { brand, settingsAdditions, securityAdditions, spacePageAdditions } from '$edition';
   import ServicesPanel from './ServicesPanel.svelte';
   import DataSourcesPanel from './DataSourcesPanel.svelte';
+  import StorageHistoryPanel from './StorageHistoryPanel.svelte';
   import WorkflowSettings from './WorkflowSettings.svelte';
   import SharePanel from './SharePanel.svelte';
   import {
@@ -64,7 +65,7 @@
   /** An owned space's pages: …/spaces/<space>/<page>. */
   const SPACE_PAGES = [
     { id: 'general', label: 'General' }, { id: 'members', label: 'Members' }, { id: 'ownership', label: 'Ownership' },
-    { id: 'data', label: 'Data sources' },
+    { id: 'data', label: 'Data sources' }, { id: 'history', label: 'Storage & history' },
   ] as const;
   /** A space page an edition adds (0.47.0), such as an organisation's Access page; its id is the page. */
   type SpacePage = (typeof SPACE_PAGES)[number]['id'] | string;
@@ -139,8 +140,8 @@
   const selected = $derived(found?.space ?? null);
   const spacePage = $derived<SpacePage>(found?.page ?? 'general');
   /** The selected space's pages: the built-in ones, then the edition's that apply to it. */
-  // A Private space has nothing to share or hand over: only its General page.
-  const spacePages = $derived<{ id: string; label: string }[]>(selected?.privateSpace ? [SPACE_PAGES[0]] : [...SPACE_PAGES, ...(acct && selected ? spacePageAdditions.filter(p => p.visible(acct!, selected)) : [])]);
+  // A Private space has nothing to share or hand over: only its General page, and Storage & history (0.91.0).
+  const spacePages = $derived<{ id: string; label: string }[]>(selected?.privateSpace ? [SPACE_PAGES[0], SPACE_PAGES[4]] : [...SPACE_PAGES, ...(acct && selected ? spacePageAdditions.filter(p => p.visible(acct!, selected)) : [])]);
   const pageAddition = $derived(spacePageAdditions.find(p => p.id === spacePage) ?? null);
   /** An address under spaces that names nothing: a space that isn't yours, or was deleted. */
   const unknown = $derived(!!acct && rest.length > 0 && !spacesPage && rest[0] !== 'new' && !found);
@@ -386,7 +387,10 @@
             {/each}
           </div>
 
-          {#if spacePage === 'general' || selected.privateSpace}
+          {#if spacePage === 'history' && selected.space}
+            <StorageHistoryPanel space={selected.space} name={selected.name} />
+
+          {:else if spacePage === 'general' || selected.privateSpace}
           {#if selected.privateSpace}
           <h3>Only ever yours</h3>
           <p class="muted">This is your Private space. Nobody else can be invited to it, it can’t be made readable on the web, moved, given away or deleted, and it doesn’t count toward your space allowance. Your own connected apps, agents and folder actions work in it as in any space. To share something from it, copy it into another space. It goes when your account goes.</p>
