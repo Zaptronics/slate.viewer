@@ -1094,6 +1094,18 @@ export const backend: Backend = {
   },
 
   working,
+  // Settings kept with the account (Metatrash 0.139.0): an older server, or one without the table, answers 404.
+  accountSettings: {
+    get: async () => {
+      try {
+        return (await call<{ settings: Record<string, unknown> }>('GET', `${API}/settings`)).settings ?? {};
+      } catch (error) {
+        if (error instanceof SiteError && (error.status === 404 || error.status === 401)) return null;
+        throw error;
+      }
+    },
+    put: async (name, value) => { await call('PUT', `${API}/settings`, { name, value }); },
+  },
 
   live,
 

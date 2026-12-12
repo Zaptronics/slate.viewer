@@ -361,6 +361,15 @@ export interface Backend {
 
   /** The website only: live editing with others (Metatrash 0.123.0). */
   live?: LiveFiles;
+
+  /**
+   * The website only: small settings kept with the signed-in account (Metatrash 0.139.0), so every
+   * browser has them. get answers null where the server doesn't keep them (older, or not set up).
+   */
+  accountSettings?: {
+    get(): Promise<Record<string, unknown> | null>;
+    put(name: string, value: unknown): Promise<void>;
+  };
 }
 
 /** A deleted file that can come back (Metatrash 0.134.0). */

@@ -32,7 +32,7 @@
   import PinsSection from './lib/PinsSection.svelte';
   import { extractedText, mergedText, retargetLinks, suggestedNoteName } from './lib/compose';
   import { dropPinned, isPinned as pinIsPinned, movePin, movePinned, readPins, togglePin, writePins, type Pin } from './lib/pins';
-  import { defaultLayout, moveTool, setToolHidden, setToolLayoutPref, toolLayoutPref, toolsOn, type Dock } from './lib/toolLayout';
+  import { defaultLayout, moveTool, normaliseLayout, setToolHidden, setToolLayoutPref, toolLayoutPref, toolsOn, type Dock } from './lib/toolLayout';
   import FilesSection from './lib/FilesSection.svelte';
   import SearchSection from './lib/SearchSection.svelte';
   import OutlineSection from './lib/OutlineSection.svelte';
@@ -2205,6 +2205,29 @@
     if (next === toolLayout) return;
     toolLayout = next;
     setToolLayoutPref(next);
+    saveLayoutToAccount(next);
+  }
+
+  // The tool layout follows the account on the website (0.96.0, Metatrash 0.139.0): each change is kept with
+  // it, and signing in from another browser brings it there. Where the server doesn't keep settings, the
+  // browser keeps it as before. A layout the browser had before the account kept one becomes the account's.
+  let layoutFromAccount = false;
+  let layoutSaveTimer: ReturnType<typeof setTimeout> | undefined;
+  function saveLayoutToAccount(next: typeof toolLayout) {
+    if (!web || !signedIn || !layoutFromAccount || !backend.accountSettings) return;
+    clearTimeout(layoutSaveTimer);
+    layoutSaveTimer = setTimeout(() => void backend.accountSettings?.put('toolLayout', next).catch(console.error), 600);
+  }
+  async function loadLayoutFromAccount() {
+    const settings = await backend.accountSettings?.get().catch(() => null);
+    if (!settings) return;
+    layoutFromAccount = true;
+    if (settings.toolLayout !== undefined) {
+      const kept = normaliseLayout(settings.toolLayout);
+      if (JSON.stringify(kept) !== JSON.stringify(toolLayout)) { toolLayout = kept; setToolLayoutPref(kept); }
+    } else if (JSON.stringify(toolLayout) !== JSON.stringify(defaultLayout())) {
+      saveLayoutToAccount(toolLayout);
+    }
   }
 
   /** A tool dropped on a bar, or sent there from More tools: it moves there and shows. */
@@ -6968,6 +6991,7 @@
         account = typeof who?.account === 'string' ? who.account : '';
         rememberPlacesWhile(signedIn, account);
         if (signedIn) void pickerSession().then(found => { siteSession = found; }, () => {});
+        if (signedIn) void loadLayoutFromAccount();
       }, () => rememberPlacesWhile(false));
       const phone = matchMedia('(max-width: 800px)');
       const update = () => { narrow = phone.matches; drawer = null; };

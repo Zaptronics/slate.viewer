@@ -3,7 +3,8 @@
 // G; Dave 2026-12-07 and 2026-12-11). A tool is docked left (the bar beside Files), right (a bar at
 // the window's right edge) or bottom (a bar across the bottom, its panels side by side). A tool
 // whose icon is hidden is still one click away under More tools. One setting for every window,
-// kept on this computer, like the other sidebar settings.
+// kept on this computer, and on the website also with the account (0.96.0, Metatrash 0.139.0), so
+// another browser signed in to it has the same layout.
 
 import type { SectionId } from './prefs';
 
