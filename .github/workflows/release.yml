@@ -96,19 +96,101 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Publish
+    name: Sign and publish
     needs: [check, build]
     runs-on: ubuntu-latest
+    # The Windows setup is signed by ZAPTRONICS LIMITED with Azure Trusted
+    # Signing, like mtsync in davezap/metatrash: the app's updater runs only
+    # a setup carrying that signature. Azure trusts this repository's
+    # "release" environment (federated credential subject
+    # repo:davezap/slate.viewer:environment:release).
+    environment: release
     permissions:
       contents: write
+      id-token: write  # sign in to Azure with GitHub's OIDC token, no client secret
     env:
       VERSION: ${{ needs.check.outputs.version }}
+      SIGNING_ENDPOINT: https://eus.codesigning.azure.net/
+      SIGNING_ACCOUNT: zaptronicssigning
+      SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+      JSIGN_VERSION: '7.5'
+      JSIGN_SHA256: 602a51c3545a6dc4fb99bd2ea7152b26d1345916d0c93ddfbd5936cb735af91c
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
+      - name: Check signing settings
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: |
+          for v in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SIGNING_PROFILE; do
+            if [ -z "${!v}" ]; then
+              echo "::error::Variable $v is not set (Settings > Environments > release)"; exit 1
+            fi
+          done
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true  # the identity only has a role on the signing account
+      - name: Signing token
+        run: |
+          token=$(az account get-access-token --resource https://codesigning.azure.net --query accessToken -o tsv)
+          echo "::add-mask::$token"
+          echo "SIGNING_TOKEN=$token" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      # Jsign signs Windows files on Linux.
+      - name: Sign the Windows setup
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/jsign.jar"
+          downloaded=false
+          for source in \
+            "https://repo.maven.apache.org/maven2/net/jsign/jsign/$JSIGN_VERSION/jsign-$JSIGN_VERSION.jar" \
+            "https://github.com/ebourg/jsign/releases/download/$JSIGN_VERSION/jsign-$JSIGN_VERSION.jar"; do
+            if curl -fsSL --retry 4 --retry-connrefused --retry-delay 3 \
+              --retry-max-time 120 --connect-timeout 15 --max-time 60 \
+              -o "$jar.part" "$source"; then
+              # A checksum mismatch fails immediately; never try to work around it.
+              echo "$JSIGN_SHA256  $jar.part" | sha256sum -c -
+              mv -- "$jar.part" "$jar"
+              downloaded=true
+              break
+            fi
+            rm -f -- "$jar.part"
+            echo "::warning::Jsign download failed from $source after bounded retries."
+          done
+          if [[ "$downloaded" != true ]]; then
+            echo '::error::Neither Jsign source succeeded; signing and publication stopped.'
+            exit 1
+          fi
+          java -jar "$jar" --storetype TRUSTEDSIGNING \
+            --keystore "$SIGNING_ENDPOINT" --storepass env:SIGNING_TOKEN \
+            --alias "$SIGNING_ACCOUNT/$SIGNING_PROFILE" \
+            --tsaurl http://timestamp.acs.microsoft.com --tsmode RFC3161 \
+            --name "Slate Viewer" dist/SlateViewer-windows-x64-setup.exe
+          # Check the signature is there before anything is published.
+          # (the PE certificate table must be present and hold ZAPTRONICS LIMITED).
+          python3 - dist/SlateViewer-windows-x64-setup.exe <<'PY'
+          import struct, sys
+          data = open(sys.argv[1], 'rb').read()
+          pe = struct.unpack_from('<I', data, 0x3C)[0]
+          magic = struct.unpack_from('<H', data, pe + 24)[0]
+          dirs = pe + 24 + (96 if magic == 0x10B else 112)
+          offset, size = struct.unpack_from('<II', data, dirs + 4 * 8)
+          if size == 0 or b'ZAPTRONICS LIMITED' not in data[offset:offset + size]:
+              sys.exit('The Windows setup is not signed by ZAPTRONICS LIMITED')
+          print(f'Signed: certificate table {size} bytes')
+          PY
       - name: Checksums and slateviewer.json
         working-directory: dist
         run: |
