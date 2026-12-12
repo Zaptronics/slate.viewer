@@ -60,6 +60,7 @@ export const backend: Backend = {
       return { files: files.slice(0, limit), emptyFolders: listing.emptyFolders.filter(f => f.startsWith(prefix)), truncated: listing.truncated || files.length > limit };
     },
     search: (root, query, hidden, rank) => invoke(rank ? 'rank_folder' : 'search_folder', { root, query, hidden }),
+    times: (root, folder) => invoke('file_times', { root, folder }),
     // Finding (0.86.0): the same answers as Metatrash 0.129.0, read from the folder (src-tauri/src/links.rs).
     find: (root, query, near, hidden) => invoke('find_in_folder', { root, query, near, hidden }),
     links: (root, path, unlinked) => invoke('links_of_file', { root, path, unlinked }),

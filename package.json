@@ -1,7 +1,7 @@
 {
   "name": "slate-viewer",
   "private": true,
-  "version": "0.93.1",
+  "version": "0.94.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -23,6 +23,7 @@
     "release": "tauri build",
     "test:vault": "node --test tests/vault.test.mjs",
     "test:lens": "node --test tests/lens.test.mjs",
+    "test:tools": "node --experimental-strip-types --test tests/tools.test.mjs tests/pins.test.mjs tests/compose.test.mjs",
     "test:converted": "node --test tests/converted.test.mjs"
   },
   "dependencies": {

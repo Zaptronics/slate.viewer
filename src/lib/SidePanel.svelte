@@ -9,9 +9,11 @@
     weights: Record<SectionId, number>;
     section: Snippet<[SectionId]>;
     onWeightsChange: (weights: Record<SectionId, number>) => void;
+    /** The bottom panel (0.94.0): sections side by side, dividers between them move widths. */
+    across?: boolean;
   }
 
-  let { open, weights, section, onWeightsChange }: Props = $props();
+  let { open, weights, section, onWeightsChange, across = false }: Props = $props();
 
   const MIN_HEIGHT = 60;
   let panes: HTMLElement[] = $state([]);
@@ -23,15 +25,16 @@
     if (!above || !below) return;
     const a = open[index];
     const b = open[index + 1];
-    const startY = event.clientY;
-    const startAbove = above.getBoundingClientRect().height;
-    const startBelow = below.getBoundingClientRect().height;
+    const startY = across ? event.clientX : event.clientY;
+    const size = (el: HTMLElement) => (across ? el.getBoundingClientRect().width : el.getBoundingClientRect().height);
+    const startAbove = size(above);
+    const startBelow = size(below);
     const total = startAbove + startBelow;
     const pairWeight = weights[a] + weights[b];
     let next = weights;
 
     const move = (e: PointerEvent) => {
-      const height = Math.min(total - MIN_HEIGHT, Math.max(MIN_HEIGHT, startAbove + e.clientY - startY));
+      const height = Math.min(total - MIN_HEIGHT, Math.max(MIN_HEIGHT, startAbove + (across ? e.clientX : e.clientY) - startY));
       next = { ...weights, [a]: (pairWeight * height) / total, [b]: (pairWeight * (total - height)) / total };
       onWeightsChange(next);
     };
@@ -39,7 +42,7 @@
   }
 </script>
 
-<div class="panel">
+<div class="panel" class:across>
   {#each open as id, i (id)}
     {#if i > 0}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -61,4 +64,8 @@
   .divider { flex: none; height: 5px; margin: -2px 0; position: relative; z-index: 1; cursor: row-resize; }
   .divider::after { content: ''; position: absolute; left: 0; right: 0; top: 2px; border-top: 1px solid var(--side-border); }
   .divider:hover { background: var(--side-accent-soft); }
+  .panel.across { flex-direction: row; }
+  .across .pane { min-width: 120px; min-height: auto; height: 100%; }
+  .across .divider { width: 5px; height: auto; margin: 0 -2px; cursor: col-resize; }
+  .across .divider::after { left: 2px; right: auto; top: 0; bottom: 0; border-top: 0; border-left: 1px solid var(--side-border); }
 </style>

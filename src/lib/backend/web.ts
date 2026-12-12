@@ -575,6 +575,22 @@ export const backend: Backend = {
       listedRecords.set(root, records);
       return { ...shown, truncated: listing.truncated };
     },
+    // Files newest first (0.94.0, Metatrash 0.138.0): when what is directly in a folder last changed.
+    times: async (root, folder) => {
+      const { space } = locate(`${root}/x`);
+      try {
+        const answer = await call<{ times: Record<string, string> }>('GET', spaceUrl(space, 'times', { folder }));
+        const out: Record<string, number> = {};
+        for (const [p, when] of Object.entries(answer.times ?? {})) {
+          const ms = Date.parse(when);
+          if (!Number.isNaN(ms)) out[p] = ms;
+        }
+        return out;
+      } catch (error) {
+        if (error instanceof SiteError && (error.status === 404 || error.status === 405)) throw new Error('Sorting by date needs Metatrash 0.138.0 or later on this server.');
+        throw error;
+      }
+    },
     search: async (root, query, _hidden, rank) => {
       const { space } = locate(root);
       if (rank) {

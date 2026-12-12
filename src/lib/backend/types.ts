@@ -157,6 +157,10 @@ export interface Backend {
     /** `rank`: best matching notes by word, best first, each with its best lines (a note found
      *  by name alone has one match at line 0); otherwise every line holding the text. */
     search(root: string, query: string, hidden: boolean, rank?: boolean): Promise<{ matches: SearchMatch[]; truncated: boolean }>;
+    /** When each file and folder directly in `folder` (relative, "" or ending in /) last changed, in
+     *  milliseconds, keyed like the list ("notes/a.md", "notes/sub/"): Files newest first (0.94.0;
+     *  Metatrash 0.138.0 on the website, the files' own times on the desktop). */
+    times?(root: string, folder: string): Promise<Record<string, number>>;
     /** Makes `name` in `folder` with a `# title` heading; returns its full path. */
     createNote(folder: string, name: string, title: string): Promise<string>;
     /**

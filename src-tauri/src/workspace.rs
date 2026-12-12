@@ -216,6 +216,39 @@ pub async fn list_folder(app: AppHandle, root: String, hidden: Option<bool>) -> 
     .map_err(|e| e.to_string())?
 }
 
+/// When each file and folder directly in `folder` (relative to `root`, "" or ending in /) last
+/// changed, in milliseconds since 1970, keyed like the Files list ("notes/a.md", "notes/sub/"):
+/// Files sorted newest first (0.94.0, Obsidian release G). A folder's time is its own, which
+/// changes when something in it is added, removed or renamed.
+#[tauri::command]
+pub async fn file_times(root: String, folder: String) -> Result<std::collections::HashMap<String, u64>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(root);
+        crate::guard::check_read(&root)?;
+        let folder = folder.replace('\\', "/");
+        if folder.split('/').any(|part| part == "..") {
+            return Err("The folder must be inside the open folder.".into());
+        }
+        let dir = root.join(folder.trim_end_matches('/'));
+        let mut out = std::collections::HashMap::new();
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(_) => return Ok(out),
+        };
+        for entry in entries.flatten().take(5000) {
+            let Ok(meta) = entry.metadata() else { continue };
+            let Ok(modified) = meta.modified() else { continue };
+            let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH) else { continue };
+            let name = entry.file_name().to_string_lossy().to_string();
+            let key = if meta.is_dir() { format!("{folder}{name}/") } else { format!("{folder}{name}") };
+            out.insert(key, since.as_millis() as u64);
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Case-insensitive plain-text search through every Markdown file under `root` (with
 /// `hidden`, AGENTS.md and the other hidden text files too).
 #[tauri::command]

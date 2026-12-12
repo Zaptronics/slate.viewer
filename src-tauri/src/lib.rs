@@ -182,6 +182,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>, viewer_update_manif
             watcher::watch_document,
             watcher::watch_folder,
             workspace::list_folder,
+            workspace::file_times,
             workspace::search_folder,
             workspace::rank_folder,
             workspace::find_in_folder,

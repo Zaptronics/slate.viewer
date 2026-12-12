@@ -71,11 +71,12 @@ export function setSidebarWidthPref(width: number): void {
 
 // ---- Sidebar sections --------------------------------------------------------
 
-export type SectionId = 'files' | 'private' | 'search' | 'links' | 'tags' | 'outline' | 'history';
+export type SectionId = 'files' | 'private' | 'pins' | 'search' | 'links' | 'tags' | 'outline' | 'history';
 export type SectionState = Record<SectionId, boolean>;
 /** 'private' is the person's Private space beside the open one (the website, 0.55.0). */
 /** 'links' and 'tags' (0.86.0): the open note's links, and the folder's #tags. */
-export const SECTION_IDS: SectionId[] = ['files', 'private', 'search', 'links', 'tags', 'outline', 'history'];
+/** 'pins' (0.94.0): the person's pinned files, folders, headings and searches. */
+export const SECTION_IDS: SectionId[] = ['files', 'private', 'pins', 'search', 'links', 'tags', 'outline', 'history'];
 
 const SECTIONS_KEY = 'slate-viewer.sections';
 const WEIGHTS_KEY = 'slate-viewer.section-weights';
@@ -94,7 +95,7 @@ function readJson(key: string): Record<string, unknown> {
 export function sectionsPref(): SectionState {
   const stored = readJson(SECTIONS_KEY);
   const pick = (id: SectionId, fallback: boolean) => (typeof stored[id] === 'boolean' ? (stored[id] as boolean) : fallback);
-  return { files: pick('files', true), private: pick('private', false), search: pick('search', false), links: pick('links', false), tags: pick('tags', false), outline: pick('outline', true), history: pick('history', false) };
+  return { files: pick('files', true), private: pick('private', false), pins: pick('pins', false), search: pick('search', false), links: pick('links', false), tags: pick('tags', false), outline: pick('outline', true), history: pick('history', false) };
 }
 
 export function setSectionsPref(sections: SectionState): void {
@@ -108,7 +109,7 @@ export function sectionWeightsPref(): Record<SectionId, number> {
     const value = Number(stored[id]);
     return value > 0.05 && value < 20 ? value : 1;
   };
-  return { files: pick('files'), private: pick('private'), search: pick('search'), links: pick('links'), tags: pick('tags'), outline: pick('outline'), history: pick('history') };
+  return { files: pick('files'), private: pick('private'), pins: pick('pins'), search: pick('search'), links: pick('links'), tags: pick('tags'), outline: pick('outline'), history: pick('history') };
 }
 
 export function setSectionWeightsPref(weights: Record<SectionId, number>): void {
@@ -204,4 +205,20 @@ export function autosavePref(): boolean {
 
 export function setAutosavePref(on: boolean): void {
   write(AUTOSAVE_KEY, String(on));
+}
+
+// ---- Files order (0.94.0) ---------------------------------------------------------
+
+const FILES_SORT_KEY = 'slate-viewer.files-sort';
+
+/** Files in each folder by name (the folder's own A to Z or Z to A), or by when they last changed. */
+export type FilesSort = 'name' | 'newest' | 'oldest';
+
+export function filesSortPref(): FilesSort {
+  const value = read(FILES_SORT_KEY);
+  return value === 'newest' || value === 'oldest' ? value : 'name';
+}
+
+export function setFilesSortPref(sort: FilesSort): void {
+  write(FILES_SORT_KEY, sort);
 }

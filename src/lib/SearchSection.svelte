@@ -11,9 +11,12 @@
     /** `inPrivate`: the result is in the Private space, not the open space (0.55.0). */
     onOpen: (relative: string, options: OpenOptions, inPrivate: boolean) => void;
     onSearch: (query: string, rank: boolean) => Promise<{ matches: SearchMatch[]; truncated: boolean }>;
+    /** Pins the search in the box to the Pins tool (0.94.0). */
+    onPin?: (query: string) => void;
+    isPinned?: (query: string) => boolean;
   }
 
-  let { root, query = $bindable(), onOpen, onSearch }: Props = $props();
+  let { root, query = $bindable(), onOpen, onSearch, onPin, isPinned }: Props = $props();
 
   let results = $state<SearchMatch[]>([]);
   let resultsTruncated = $state(false);
@@ -140,6 +143,14 @@
 </script>
 
 <Section title="Search">
+  {#snippet actions()}
+    {#if onPin && root}
+      {@const on = !!query.trim() && (isPinned?.(query) ?? false)}
+      <button title={on ? 'Unpin this search' : 'Pin this search (Pins)'} aria-label={on ? 'Unpin this search' : 'Pin this search'} aria-pressed={on} disabled={!query.trim()} onclick={() => onPin(query.trim())}>
+        <svg viewBox="0 0 24 24" aria-hidden="true" style="width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6" /></svg>
+      </button>
+    {/if}
+  {/snippet}
   {#if !root}
     <p class="empty">Open a folder to search its notes.</p>
   {:else}

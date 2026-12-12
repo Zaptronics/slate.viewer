@@ -28,6 +28,11 @@
   import ActivityBar from './lib/ActivityBar.svelte';
   import { historyHidden } from './lib/publicView';
   import SidePanel from './lib/SidePanel.svelte';
+  import ToolsMenu from './lib/ToolsMenu.svelte';
+  import PinsSection from './lib/PinsSection.svelte';
+  import { extractedText, mergedText, retargetLinks, suggestedNoteName } from './lib/compose';
+  import { dropPinned, isPinned as pinIsPinned, movePin, movePinned, readPins, togglePin, writePins, type Pin } from './lib/pins';
+  import { defaultLayout, moveTool, setToolHidden, setToolLayoutPref, toolLayoutPref, toolsOn, type Dock } from './lib/toolLayout';
   import FilesSection from './lib/FilesSection.svelte';
   import SearchSection from './lib/SearchSection.svelte';
   import OutlineSection from './lib/OutlineSection.svelte';
@@ -185,6 +190,26 @@
     ? (drawer ? [drawer] : [])
     : SECTION_IDS.filter(id => sections[id] && !(id === 'outline' && (outlinePinned || !navShown)) && (id !== 'private' || !!privateSpace) && (id !== 'history' || !$historyHidden)));
   const shownSections = $derived(narrow ? { ...Object.fromEntries(SECTION_IDS.map(id => [id, id === drawer])) } as typeof sections : sections);
+  // Where the tools sit (0.94.0, Obsidian release G): left, right or bottom, in the person's order,
+  // some icons only under More tools. A phone-sized window keeps them all in the one drawer.
+  let toolLayout = $state(toolLayoutPref());
+  let toolsMenu = $state<{ x: number; y: number } | null>(null);
+  let draggingTool = $state<SectionId | null>(null);
+  let rightWidth = $state(sidePrefNumber('slate-viewer.right-width', 280, 160, 600));
+  let bottomHeight = $state(sidePrefNumber('slate-viewer.bottom-height', 220, 100, 700));
+  const availableTools = $derived(SECTION_IDS.filter(id => (id !== 'private' || !!privateSpace) && (id !== 'history' || !$historyHidden)));
+  const toolsLeft = $derived(narrow ? toolLayout.order.filter(id => availableTools.includes(id) && !toolLayout.hidden.includes(id)) : toolsOn(toolLayout, 'left', availableTools));
+  const toolsRight = $derived(narrow ? [] : toolsOn(toolLayout, 'right', availableTools));
+  const toolsBottom = $derived(narrow ? [] : toolsOn(toolLayout, 'bottom', availableTools));
+  const inDock = (id: SectionId, dock: Dock) => toolLayout.dock[id] === dock;
+  // Panels stack in the order of their icons.
+  const byLayout = (list: SectionId[]) => [...list].sort((a, b) => toolLayout.order.indexOf(a) - toolLayout.order.indexOf(b));
+  const openLeft = $derived(byLayout(narrow ? openSections : openSections.filter(id => inDock(id, 'left'))));
+  const openRight = $derived(narrow ? [] : byLayout(openSections.filter(id => inDock(id, 'right'))));
+  const openBottom = $derived(narrow ? [] : byLayout(openSections.filter(id => inDock(id, 'bottom'))));
+  // Pins (0.94.0): kept for each open folder or space.
+  let pins = $state<Pin[]>([]);
+  $effect(() => { const r = root; pins = r ? readPins(r) : []; });
   let theme = $state<ThemePref>(themePref());
   let showHidden = $state(showHiddenPref());
   let readOnly = $state(false);
@@ -1357,6 +1382,11 @@
     for (const entry of recentFileList.list()) {
       if (within(entry.path, from)) { recentFileList.forget(entry.path); recentFileList.remember(moved(entry.path)); }
     }
+    if (root && pins.length) {
+      const a = relativeIn(root, from);
+      const b = relativeIn(root, to);
+      if (a !== null && b !== null) savePins(movePinned(pins, a, b));
+    }
     recent = recentFileList.list();
     if (released && path) {
       path = moved(path);
@@ -1578,7 +1608,7 @@
     return found.filter((d): d is FolderDescription => d !== null);
   }
 
-  async function deleteEntry(relative: string, isFolder: boolean) {
+  async function deleteEntry(relative: string, isFolder: boolean, ask = true) {
     if (!root) return;
     if (!canManageFiles) { await refuseReadOnly(); return; }
     const lockedNote = lockedWhy(relative, isFolder);
@@ -1610,7 +1640,7 @@
         : `It goes to the ${trashName}, so you can get it back from there.${rootInSpace() ? ' It is deleted from the space too.' : ''}`,
     ];
     if (openInside && dirty) lines.push(`${name} has unsaved changes, which will be lost.`);
-    const choice = await message(lines.join('\n\n'), {
+    const choice = !ask ? 'Delete' : await message(lines.join('\n\n'), {
       title: 'Slate Viewer',
       kind: 'warning',
       buttons: { ok: 'Delete', cancel: 'Cancel' },
@@ -1627,10 +1657,60 @@
     history = history.filter(file => !within(file, target));
     forward = forward.filter(file => !within(file, target));
     for (const entry of recentFileList.list()) if (within(entry.path, target)) recentFileList.forget(entry.path);
+    if (root && pins.length) {
+      const gone = relativeIn(root, target);
+      if (gone !== null) savePins(dropPinned(pins, gone));
+    }
     recent = recentFileList.list();
     if (released) await leaveDeletedDocument();
     await refreshFolder();
     if (showDeleted) void loadDeleted();
+  }
+
+  /** Deletes several chosen files and folders (0.94.0): asks once, then each in turn. */
+  async function deleteMany(items: { path: string; folder: boolean }[]) {
+    if (!root || !items.length) return;
+    if (!canManageFiles) { await refuseReadOnly(); return; }
+    // Anything inside a chosen folder goes with it.
+    const top = items.filter(i => !items.some(o => o.folder && o !== i && i.path.startsWith(o.path + '/')));
+    if (top.length === 1) { await deleteEntry(top[0].path, top[0].folder); return; }
+    const folders = top.filter(i => i.folder).length;
+    const listed = top.slice(0, 8).map(i => `  ${i.path}${i.folder ? '/' : ''}`).join('\n') + (top.length > 8 ? `\n  and ${top.length - 8} more` : '');
+    const choice = await message([
+      `Delete these ${top.length} items${folders ? ` (${folders} folder${folders === 1 ? '' : 's'} with everything in ${folders === 1 ? 'it' : 'them'})` : ''}?\n\n${listed}`,
+      web ? "They are deleted from the space. Earlier versions stay in the space's history." : `They go to the ${trashName}, so you can get them back from there.`,
+    ].join('\n\n'), { title: 'Slate Viewer', kind: 'warning', buttons: { ok: 'Delete', cancel: 'Cancel' } });
+    if (choice !== 'Delete') return;
+    for (const i of top) await deleteEntry(i.path, i.folder, false);
+  }
+
+  /** The folders of the open folder or space (relative, ending in /), for a pick list. */
+  function folderChoices(): string[] {
+    return [...new Set([...emptyFolders.map(f => f.replace(/\/?$/, '/')), ...folderFiles.filter(f => f.includes('/')).map(f => f.slice(0, f.lastIndexOf('/') + 1))])]
+      .filter(f => !f.split('/').some(part => part.startsWith('.')))
+      .sort();
+  }
+
+  /** Moves several chosen files and folders (0.94.0): asks where, then moves each. */
+  async function moveMany(items: { path: string; folder: boolean }[]) {
+    if (!root || !items.length) return;
+    if (!canManageFiles) { await refuseReadOnly(); return; }
+    const top = items.filter(i => !items.some(o => o.folder && o !== i && i.path.startsWith(o.path + '/')));
+    const into = (f: string) => top.some(i => i.folder && (f === i.path + '/' || f.startsWith(i.path + '/')));
+    const go = async (folder: string) => {
+      for (const i of top) {
+        const parent = i.path.includes('/') ? i.path.slice(0, i.path.lastIndexOf('/')) : '';
+        if (parent === folder) continue;
+        await moveEntry(i.path, i.folder, folder);
+      }
+    };
+    palette = {
+      kind: 'pick', label: 'Move to a folder', placeholder: `Folder to move ${top.length} item${top.length === 1 ? '' : 's'} to…`, empty: 'No folders',
+      commands: [
+        { id: 'move-many/', title: 'The top of the space', group: '', enabled: true, run: () => void go('') },
+        ...folderChoices().filter(f => !into(f)).map(f => ({ id: `move-many/${f}`, title: f, group: '', enabled: true, run: () => void go(f.replace(/\/$/, '')) })),
+      ],
+    };
   }
 
   /** After the open document was deleted: back to the note before it, or an empty page. */
@@ -2089,6 +2169,119 @@
     trackDrag(event,
       e => { sidebarWidth = Math.min(600, Math.max(160, startWidth + e.clientX - startX)); },
       () => setSidebarWidthPref(sidebarWidth));
+  }
+
+  // ---- Tool layout (0.94.0) ------------------------------------------------------
+
+  function sidePrefNumber(key: string, fallback: number, min: number, max: number): number {
+    let value = NaN;
+    try { value = Number(localStorage.getItem(key)); } catch { /* storage blocked */ }
+    return value >= min && value <= max ? value : fallback;
+  }
+
+  function saveSideNumber(key: string, value: number) {
+    try { localStorage.setItem(key, String(Math.round(value))); } catch { /* storage blocked */ }
+  }
+
+  function changeLayout(next: typeof toolLayout) {
+    if (next === toolLayout) return;
+    toolLayout = next;
+    setToolLayoutPref(next);
+  }
+
+  /** A tool dropped on a bar, or sent there from More tools: it moves there and shows. */
+  function placeTool(id: SectionId, dock: Dock, before: SectionId | null) {
+    changeLayout(moveTool(toolLayout, id, dock, before));
+    draggingTool = null;
+    if (!sections[id]) setSection(id, true);
+  }
+
+  function hideTool(id: SectionId, hide: boolean) {
+    changeLayout(setToolHidden(toolLayout, id, hide, availableTools));
+  }
+
+  function resetTools() {
+    changeLayout(defaultLayout());
+  }
+
+  // ---- Pins (0.94.0) ----------------------------------------------------------------
+
+  function savePins(next: Pin[]) {
+    pins = next;
+    if (root) writePins(root, next);
+  }
+
+  /** Pins it, or unpins it if it is pinned; the first pin shows the Pins tool. */
+  function pinToggle(pin: Pin) {
+    if (!root) return;
+    const adding = !pinIsPinned(pins, pin);
+    savePins(togglePin(pins, pin));
+    if (adding && !sections.pins && pins.length === 1) setSection('pins', true);
+  }
+
+  function pinCurrent() {
+    if (currentRelative) pinToggle({ kind: 'file', path: currentRelative });
+  }
+
+  /** The heading's text in the open note, pinned or unpinned. */
+  function pinHeading(heading: SlateOutlineHeading) {
+    if (currentRelative) pinToggle({ kind: 'heading', path: currentRelative, heading: heading.title });
+  }
+
+  function findHeading(list: SlateOutlineHeading[], title: string): SlateOutlineHeading | null {
+    for (const h of list) {
+      if (h.title.trim().toLowerCase() === title.trim().toLowerCase()) return h;
+      const inner = findHeading(h.children, title);
+      if (inner) return inner;
+    }
+    return null;
+  }
+
+  async function openPin(pin: Pin, newWindow: boolean) {
+    if (!root) return;
+    if (pin.kind === 'search') {
+      revealSection('search');
+      await tick();
+      await searchSection?.searchBest(pin.query ?? '');
+      return;
+    }
+    const relative = (pin.path ?? '').replace(/\/+$/, '');
+    if (pin.kind === 'folder') {
+      revealSection('files');
+      revealFolder = null;
+      await tick();
+      revealFolder = relative;
+      return;
+    }
+    if (!folderFiles.some(f => f.toLowerCase() === relative.toLowerCase())) {
+      const choice = await message(`${relative} isn't in this folder any more. Unpin it?`, { title: 'Slate Viewer', kind: 'warning', buttons: { ok: 'Unpin', cancel: 'Keep' } });
+      if (choice === 'Unpin') savePins(pins.filter(p => p !== pin));
+      return;
+    }
+    await openFromFolder(relative, { newWindow });
+    if (pin.kind !== 'heading' || newWindow) return;
+    // The note's headings come with its outline, a moment after it opens.
+    for (let i = 0; i < 20; i++) {
+      const found = findHeading(outline?.headings ?? [], pin.heading ?? '');
+      if (found && currentRelative?.toLowerCase() === relative.toLowerCase()) { revealHeading(found); return; }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+
+  function startRightResize(event: PointerEvent) {
+    const startX = event.clientX;
+    const startWidth = rightWidth;
+    trackDrag(event,
+      e => { rightWidth = Math.min(600, Math.max(160, startWidth - (e.clientX - startX))); },
+      () => saveSideNumber('slate-viewer.right-width', rightWidth));
+  }
+
+  function startBottomResize(event: PointerEvent) {
+    const startY = event.clientY;
+    const startHeight = bottomHeight;
+    trackDrag(event,
+      e => { bottomHeight = Math.min(Math.max(100, window.innerHeight - 160), Math.max(100, startHeight - (e.clientY - startY))); },
+      () => saveSideNumber('slate-viewer.bottom-height', bottomHeight));
   }
 
   // ---- Wiki links ---------------------------------------------------------------
@@ -5560,7 +5753,7 @@
   // where there is no menu bar, the palette is how menu commands are reached by keyboard.
 
   /** Open: the command palette, or a picker (Insert Template, Daily Notes Folder) drawn the same way. */
-  let palette = $state<null | { kind: 'commands' } | { kind: 'pick'; label: string; placeholder: string; empty: string; commands: Command[] }>(null);
+  let palette = $state<null | { kind: 'commands' } | { kind: 'pick'; label: string; placeholder: string; empty: string; commands: Command[]; typed?: (query: string) => Command | null; initial?: string }>(null);
   let hotkeys = $state<Record<string, string>>(hotkeysPref());
 
   const DAILY_FOLDER_KEY = 'slate-viewer.daily-folder';
@@ -5708,9 +5901,7 @@
       return;
     }
     if (!canManageFiles) { await refuseReadOnly(); return; }
-    const folders = [...new Set([...emptyFolders.map(f => f.replace(/\/?$/, '/')), ...folderFiles.filter(f => f.includes('/')).map(f => f.slice(0, f.lastIndexOf('/') + 1))])]
-      .filter(f => !f.split('/').some(part => part.startsWith('.')))
-      .sort();
+    const folders = folderChoices();
     const own = relative.includes('/') ? relative.slice(0, relative.lastIndexOf('/') + 1) : '';
     palette = {
       kind: 'pick', label: 'Use template for a folder', placeholder: `Folder whose new notes start from ${templateLabel(relative)}…`, empty: 'No folders',
@@ -5909,6 +6100,101 @@
   let lensTarget = '';
 
   /** The name box's Enter for a lens: writes it in `relativeFolder` and opens it. */
+  // ---- Note composer (0.94.0, Obsidian release G) ----------------------------------
+
+  /** Extract Selection to a New Note: asks a name (the first line suggested), then moves it. */
+  function startExtract() {
+    if (!editor || !root || !currentRelative) return;
+    const [start, end] = editor.getSourceSelection();
+    const text = editor.getMarkdown().slice(Math.min(start, end), Math.max(start, end));
+    if (!text.trim()) {
+      void message('Select the text to move to a new note first.', { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    const folder = currentRelative.includes('/') ? currentRelative.slice(0, currentRelative.lastIndexOf('/') + 1) : '';
+    palette = {
+      kind: 'pick', label: 'Extract to a new note', placeholder: 'Name of the new note…', empty: 'Type a name for the new note',
+      initial: suggestedNoteName(text),
+      commands: [],
+      typed: query => ({ id: 'extract/new', title: `Make “${query.replace(/\.md$/i, '')}” in ${folder ? folder.replace(/\/$/, '') : 'the top folder'}`, group: 'New note', enabled: true, run: () => void extractTo(query, [Math.min(start, end), Math.max(start, end)], text) }),
+    };
+  }
+
+  async function extractTo(name: string, range: [number, number], text: string) {
+    const dir = root;
+    const here = currentRelative;
+    if (!dir || !here || !editor) return;
+    if (!canManageFiles) { await refuseReadOnly(); return; }
+    const title = name.trim().replace(/\.md$/i, '').trim();
+    if (!title || /[\\/]/.test(title)) { await message('A note name can\'t be empty or have / or \\ in it.', { title: 'Slate Viewer', kind: 'warning' }); return; }
+    const folder = here.includes('/') ? here.slice(0, here.lastIndexOf('/') + 1) : '';
+    const relative = `${folder}${title}.md`;
+    const problem = openedSpace ? spacePathProblem(relative) : null;
+    if (problem) { await message(problem, { title: 'Slate Viewer', kind: 'warning' }); return; }
+    if (folderFiles.some(f => f.toLowerCase() === relative.toLowerCase())) {
+      await message(`${title}.md is already there. Choose another name, or use Merge Into… instead.`, { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    // The text must still be where it was (nobody typed meanwhile).
+    if (editor.getMarkdown().slice(range[0], range[1]) !== text) {
+      await message('The selection changed. Select the text again.', { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    try {
+      await backend.files.write(joinPath(dir, relative), extractedText(text), false);
+    } catch (error) {
+      await showError(error);
+      return;
+    }
+    // A block stays a block: the link goes on its own line when the text was whole lines.
+    const whole = (range[0] === 0 || editor.getMarkdown()[range[0] - 1] === '\n') && /\n\s*$/.test(text);
+    editor.replaceRanges([[range[0], range[1], `[[${title}]]${whole ? '\n' : ''}`]]);
+    showMade(relative, 'file');
+    void refreshFolder();
+  }
+
+  /** Merge Into…: pick the note this one's text goes into. */
+  function startMerge() {
+    if (!root || !currentRelative) return;
+    const here = currentRelative;
+    const notes = folderFiles.filter(f => MARKDOWN_EXTENSIONS.includes(extname(f).toLowerCase()) && f.toLowerCase() !== here.toLowerCase());
+    palette = {
+      kind: 'pick', label: 'Merge into', placeholder: `Note that ${basename(here).replace(/\.md$/i, '')} goes into…`, empty: 'No other notes',
+      commands: notes.map(f => ({ id: `merge/${f}`, title: f.replace(/\.md$/i, ''), group: '', enabled: true, run: () => void mergeInto(f) })),
+    };
+  }
+
+  async function mergeInto(target: string) {
+    const dir = root;
+    const source = currentRelative;
+    if (!dir || !source) return;
+    if (!canManageFiles) { await refuseReadOnly(); return; }
+    const sourceName = basename(source).replace(/\.md$/i, '');
+    const targetName = basename(target).replace(/\.md$/i, '');
+    const choice = await message(`Merge ${sourceName} into ${targetName}?\n\nIts text goes to the end of ${targetName}, links to it point to ${targetName}, and ${sourceName} is deleted${web ? ' (it stays in the space\'s history)' : ` (to the ${trashName})`}.`, {
+      title: 'Slate Viewer', kind: 'warning', buttons: { ok: 'Merge', cancel: 'Cancel' },
+    });
+    if (choice !== 'Merge') return;
+    if (dirty && !(await save())) return;
+    try {
+      const sourceText = (await backend.files.read(joinPath(dir, source))).text;
+      const into = await backend.files.read(joinPath(dir, target));
+      await backend.files.write(joinPath(dir, target), retargetLinks(mergedText(into.text, sourceText), source, target), into.hasBom);
+      // Notes linking to the merged one now link to where its text went.
+      const info = await loadLinks(source, false).catch(() => null);
+      const others = (info?.linkedFrom ?? []).map(l => l.path).filter(p => p.toLowerCase() !== source.toLowerCase() && p.toLowerCase() !== target.toLowerCase());
+      for (const other of others) {
+        const doc = await backend.files.read(joinPath(dir, other));
+        const changed = retargetLinks(doc.text, source, target);
+        if (changed !== doc.text) await backend.files.write(joinPath(dir, other), changed, doc.hasBom);
+      }
+      await deleteEntry(source, false, false);
+      await openFromFolder(target);
+    } catch (error) {
+      await showError(error);
+    }
+  }
+
   async function createLens(name: string, relativeFolder: string): Promise<boolean> {
     const dir = root;
     if (!dir) return false;
@@ -5967,6 +6253,8 @@
           { text: 'Import Obsidian Vault (.&zip)…', enabled: root !== null && canManageFiles, action: () => void importObsidian() },
           { text: 'Chec&k Folder as Obsidian Vault', enabled: root !== null && canManageFiles, action: () => void checkVault() },
           { text: 'New Le&ns on This Folder', enabled: root !== null && canManageFiles, action: () => void newLens() },
+          { text: 'Extract Selection to a New Note…', enabled: root !== null && !!currentRelative && canManageFiles && workspaceMode !== 'preview', action: startExtract },
+          { text: 'Merge This Note Into…', enabled: root !== null && !!currentRelative && canManageFiles && MARKDOWN_EXTENSIONS.includes(extname(currentRelative ?? '').toLowerCase()), action: startMerge },
           { text: '&Open…', keys: 'Ctrl+O', action: () => void chooseAndOpen() },
           { text: 'Open &Folder…', keys: 'Ctrl+Alt+O', action: () => void chooseFolder() },
           { text: 'Open Metatrash S&pace…', keys: 'Ctrl+Alt+M', action: () => { spaceDialog = true; } },
@@ -6013,13 +6301,17 @@
           { text: 'Read Only (&Checklist Mode)', keys: 'Ctrl+Shift+R', checked: readOnly, action: () => void toggleReadOnly() },
           { text: '&Files', keys: 'Ctrl+Shift+E', checked: sections.files, action: () => toggleSection('files') },
           ...(privateSpace ? [{ text: 'Private &Space', checked: sections.private, action: () => toggleSection('private') }] : []),
+          { text: 'P&ins', keys: 'Ctrl+Shift+B', checked: sections.pins, action: () => toggleSection('pins') },
           { text: 'Searc&h', checked: sections.search, action: () => toggleSection('search') },
           { text: 'Lin&ks', keys: 'Ctrl+Shift+L', checked: sections.links, action: () => toggleSection('links') },
           { text: 'Ta&gs', keys: 'Ctrl+Shift+G', checked: sections.tags, action: () => toggleSection('tags') },
           { text: 'Document &Navigation', keys: 'Ctrl+Shift+O', checked: sections.outline, action: toggleOutline },
-          { text: 'Pin Document Navi&gation', checked: outlinePinned, action: toggleOutlinePinned },
+          { text: 'Document Navigation Beside the Document', checked: outlinePinned, action: toggleOutlinePinned },
           ...($historyHidden ? [] : [{ text: 'Version Histor&y', keys: 'Ctrl+Shift+H', checked: sections.history, action: () => toggleSection('history') }]),
           { text: 'Sidebar &Labels', checked: activityLabels, action: toggleActivityLabels },
+          { text: '&More Tools…', enabled: !narrow, action: () => { toolsMenu = { x: 56, y: 80 }; } },
+          { text: 'Reset Tool Layout', action: resetTools },
+          { text: 'Pin the Open &Note', enabled: !!root && !!currentRelative, checked: !!currentRelative && pinIsPinned(pins, { kind: 'file', path: currentRelative }), action: pinCurrent },
           { text: 'Show Hidden Fil&es', checked: showHidden, action: toggleShowHidden },
           ...(canShowDeleted ? [{ text: 'Show Dele&ted Files', checked: showDeleted, action: toggleShowDeleted }] : []),
           separator,
@@ -6467,6 +6759,19 @@
       items.push({ text: '&Copy', keys: 'Ctrl+C', action: () => void navigator.clipboard.writeText(selected).catch(showError) });
       if (editable) items.push({ text: '&Paste', keys: 'Ctrl+V', action: () => void pasteText() });
       separate();
+      if (editable) {
+        // Formatting (0.94.0): the same as the toolbar's buttons, on the selection.
+        separate();
+        const format = (kind: string) => () => { editor?.focus(); host.querySelector<HTMLButtonElement>(`[data-format="${kind}"]`)?.click(); };
+        items.push({ text: '&Bold', keys: 'Ctrl+B', action: format('bold') });
+        items.push({ text: '&Italic', keys: 'Ctrl+I', action: format('italic') });
+        items.push({ text: '&Highlight', action: format('highlight') });
+        items.push({ text: 'Strike&through', action: format('strike') });
+        items.push({ text: '&Link…', keys: 'Ctrl+K', action: format('link') });
+        separate();
+      }
+      if (editable && root && currentRelative && canManageFiles) items.push({ text: 'E&xtract to a New Note…', action: startExtract });
+      separate();
       if (root) items.push({ text: `&Find ${quoted(find)} in Folder`, keys: 'Ctrl+Shift+F', action: () => void findInFolder(find) });
       items.push({ text: `Find ${quoted(find)} in &Document`, keys: 'Ctrl+F', action: () => void findBar?.open(find) });
     }
@@ -6586,6 +6891,7 @@
     if (key === 'e' && shift) { handle(() => toggleSection('files')); return; }
     if (key === 'l' && shift) { handle(() => toggleSection('links')); return; }
     if (key === 'g' && shift) { handle(() => toggleSection('tags')); return; }
+    if (key === 'b' && shift) { handle(() => toggleSection('pins')); return; }
     if (key === 'h' && shift && !$historyHidden) { handle(() => toggleSection('history')); return; }
     if (key === 'd' && shift) { handle(toggleChanges); return; }
     // Inside the editor Slate handles Ctrl+Shift+O itself and tells us with slate:outline-toggle.
@@ -6816,6 +7122,149 @@
 
 <svelte:window onkeydown={onKeydown} onmouseup={onMouseUp} ondragover={onWindowDragOver} ondrop={event => void onWindowDrop(event)} />
 
+{#snippet toolSection(id: SectionId)}
+    {#if id === 'files'}
+      <FilesSection
+        bind:this={filesSection}
+        {root}
+        spaceName={openSpaceName}
+        files={sidebarFiles}
+        {virtualFiles}
+        onConvert={openedSpace ? (relative => void convertToMarkdown(relative)) : undefined}
+        onUpload={uploadFiles}
+        onDropWhileReading={web && openedSpace ? dropWhileReading : undefined}
+        activity={shownActivity}
+        onDismissUpload={relative => void dismissUpload(relative)}
+        {emptyFolders}
+        truncated={folderTruncated}
+        current={currentRelative}
+        {recentFolders}
+        {rootKind}
+        onOpen={(relative, options) => void openFromFolder(relative, options)}
+        onFolderOpen={relative => void openFolderHome(relative)}
+        onCreate={createNoteFromSidebar}
+        templatesFor={openedSpace ? templatesFor : undefined}
+        suggestName={openedSpace ? suggestTemplateName : undefined}
+        editable={canManageFiles}
+        locked={lockedFiles}
+        onCreateFolder={createFolder}
+        onCreateLens={createLens}
+        onPin={(relative, isFolder) => pinToggle({ kind: isFolder ? 'folder' : 'file', path: relative })}
+        isPinned={(relative, isFolder) => pinIsPinned(pins, { kind: isFolder ? 'folder' : 'file', path: relative })}
+        onRename={renameEntry}
+        onMove={moveEntry}
+        onDuplicate={relative => void duplicateEntry(relative)}
+        onDelete={(relative, isFolder) => void deleteEntry(relative, isFolder)}
+        onMoveMany={moveMany}
+        onDeleteMany={deleteMany}
+        onProperties={openedSpace ? (relative => { propertiesPage = 'general'; propertiesInPrivate = false; propertiesFor = relative; }) : undefined}
+        onDropAcross={web && root ? ((from, toFolder, copy) => dropAcross(from, root, toFolder, copy)) : undefined}
+        {showHidden}
+        onToggleHidden={toggleShowHidden}
+        deleted={deletedFiles}
+        {showDeleted}
+        onToggleDeleted={canShowDeleted ? toggleShowDeleted : undefined}
+        onRestore={canManageFiles && backend.sync.restore ? (file => void restoreDeleted(file)) : undefined}
+        unread={unreadFiles}
+        toReview={policies?.toReview ?? []}
+        toFix={policies?.toFix ?? []}
+        approved={policies?.approved ?? []}
+        onPublish={openedSpace ? (relative => void publishFolder(relative)) : undefined}
+        onCloseFolder={closeFolder}
+        onChooseFolder={() => void chooseFolder()}
+        onOpenFolder={dir => void openFolder(dir)}
+        {descriptions}
+        reveal={revealFolder}
+        onOpenSpace={() => (spaceDialog = true)}
+      />
+    {:else if id === 'private'}
+      {#if inPrivateSpace}
+        <p class="side-note">This is your Private space: its files are in Files.</p>
+      {:else if privateProblem && privateFiles.length === 0}
+        <p class="side-note">Your Private space couldn't be listed: {privateProblem}</p>
+      {:else}
+        {#if acrossBusy}<p class="side-note">{acrossBusy}</p>{/if}
+        <FilesSection
+          root={privateRoot}
+          spaceName={privateSpace?.name}
+          files={privateSidebarFiles}
+          virtualFiles={privateVirtual}
+          emptyFolders={privateEmptyFolders}
+          truncated={privateTruncated}
+          current={besideRelative}
+          recentFolders={[]}
+          rootKind="space"
+          onOpen={(relative, options) => void openFromFolder(relative, options, privateRoot)}
+          onCreate={privateCreate}
+          templatesFor={privateTemplates}
+          suggestName={privateSuggestName}
+          editable={editing}
+          locked={[...Object.keys(privateRecords), ...privateFiles.filter(isSpaceFolderFile)]}
+          onCreateFolder={privateCreateFolder}
+          onRename={privateRename}
+          onMove={(relative, isFolder, toFolder) => privateRelocate(relative, isFolder, toFolder ? `${toFolder}/${basename(relative)}` : basename(relative))}
+          onDuplicate={relative => void privateDuplicate(relative)}
+          onDelete={(relative, isFolder) => void privateDelete(relative, isFolder)}
+          onProperties={relative => { propertiesPage = 'general'; propertiesInPrivate = true; propertiesFor = relative; }}
+          onUpload={privateUpload}
+          onDropWhileReading={(folder, files) => dropWhileReading(folder, files, true)}
+          onDropAcross={(from, toFolder, copy) => dropAcross(from, privateRoot, toFolder, copy)}
+          descriptions={privateDescriptions}
+          {showHidden}
+          onToggleHidden={toggleShowHidden}
+          unread={unreadTasks}
+          onCloseFolder={() => {}}
+          onChooseFolder={() => {}}
+          onOpenFolder={() => {}}
+        />
+      {/if}
+    {:else if id === 'search'}
+      <SearchSection
+        bind:this={searchSection}
+        bind:query={searchQuery}
+        {root}
+        onOpen={openSearchResult}
+        onSearch={searchFolder}
+        onPin={query => pinToggle({ kind: 'search', query })}
+        isPinned={query => pinIsPinned(pins, { kind: 'search', query })}
+      />
+    {:else if id === 'links'}
+      <LinksSection
+        current={currentRelative && MARKDOWN_EXTENSIONS.includes(extname(currentRelative).toLowerCase()) ? currentRelative : null}
+        load={loadLinks}
+        stamp={[folderFiles, linksStamp]}
+        onOpen={(relative, options) => void openFromFolder(relative, options)}
+        onCreate={name => void followWikiLink(name, false)}
+      />
+    {:else if id === 'pins'}
+      <PinsSection
+        {pins}
+        current={root ? currentRelative : null}
+        onOpen={(pin, newWindow) => void openPin(pin, newWindow)}
+        onUnpin={pin => savePins(pins.filter(p => p !== pin))}
+        onMove={(from, to) => savePins(movePin(pins, from, to))}
+        onPinCurrent={pinCurrent}
+      />
+    {:else if id === 'tags'}
+      <TagsSection {root} load={loadTags} stamp={[folderFiles, linksStamp, showHidden]} onPick={tag => void findTag(tag)} />
+    {:else if id === 'history'}
+      <HistoryPanel
+        file={historyFile}
+        stamp={historyStamp}
+        comparing={historyRevision}
+        from={changesFrom}
+        to={changesTo}
+        onPick={(entry, how, before) => void pickVersion(entry, how, before)}
+        onMerge={entry => void compareWithRevision(entry)}
+        onClear={() => editor?.hideChanges()}
+      />
+    {:else}
+      <OutlineSection {outline} active={activeHeading} onReveal={revealHeading} onTogglePin={toggleOutlinePinned}
+        onPinHeading={root && currentRelative ? pinHeading : undefined}
+        isPinned={heading => !!currentRelative && pinIsPinned(pins, { kind: 'heading', path: currentRelative, heading: heading.title })} />
+    {/if}
+{/snippet}
+
 <div class="shell">
 <TitleBar
   bind:this={titleBar}
@@ -6856,142 +7305,21 @@
   newer={newer && draftMode() ? { by: newer.by, at: newer.at } : null}
 />
 <div class="layout" class:narrow>
-  <ActivityBar hideHistory={$historyHidden} sections={shownSections} expanded={activityLabels && !narrow} onToggle={toggleSection} onToggleExpanded={toggleActivityLabels}
+  <ActivityBar sections={shownSections} tools={toolsLeft} side="left" expanded={activityLabels && !narrow} onToggle={toggleSection} onToggleExpanded={toggleActivityLabels}
     privateSpace={privateSpace ? { name: privateSpace.name, dot: tasksUnread } : null}
+    onToolsMenu={narrow ? undefined : at => { toolsMenu = toolsMenu ? null : at; }}
+    onDropTool={narrow ? undefined : placeTool}
+    onDragTool={id => { draggingTool = id; }}
+    dropping={!!draggingTool}
   />
-  {#if openSections.length}
+  {#if openLeft.length}
     <div class="side" style:width="{sidebarWidth}px">
       <SidePanel
-        open={openSections}
+        open={openLeft}
         weights={sectionWeights}
         onWeightsChange={weights => { sectionWeights = weights; setSectionWeightsPref(weights); }}
-      >
-        {#snippet section(id: SectionId)}
-          {#if id === 'files'}
-            <FilesSection
-              bind:this={filesSection}
-              {root}
-              spaceName={openSpaceName}
-              files={sidebarFiles}
-              {virtualFiles}
-              onConvert={openedSpace ? (relative => void convertToMarkdown(relative)) : undefined}
-              onUpload={uploadFiles}
-              onDropWhileReading={web && openedSpace ? dropWhileReading : undefined}
-              activity={shownActivity}
-              onDismissUpload={relative => void dismissUpload(relative)}
-              {emptyFolders}
-              truncated={folderTruncated}
-              current={currentRelative}
-              {recentFolders}
-              {rootKind}
-              onOpen={(relative, options) => void openFromFolder(relative, options)}
-              onFolderOpen={relative => void openFolderHome(relative)}
-              onCreate={createNoteFromSidebar}
-              templatesFor={openedSpace ? templatesFor : undefined}
-              suggestName={openedSpace ? suggestTemplateName : undefined}
-              editable={canManageFiles}
-              locked={lockedFiles}
-              onCreateFolder={createFolder}
-              onCreateLens={createLens}
-              onRename={renameEntry}
-              onMove={moveEntry}
-              onDuplicate={relative => void duplicateEntry(relative)}
-              onDelete={(relative, isFolder) => void deleteEntry(relative, isFolder)}
-              onProperties={openedSpace ? (relative => { propertiesPage = 'general'; propertiesInPrivate = false; propertiesFor = relative; }) : undefined}
-              onDropAcross={web && root ? ((from, toFolder, copy) => dropAcross(from, root, toFolder, copy)) : undefined}
-              {showHidden}
-              onToggleHidden={toggleShowHidden}
-              deleted={deletedFiles}
-              {showDeleted}
-              onToggleDeleted={canShowDeleted ? toggleShowDeleted : undefined}
-              onRestore={canManageFiles && backend.sync.restore ? (file => void restoreDeleted(file)) : undefined}
-              unread={unreadFiles}
-              toReview={policies?.toReview ?? []}
-              toFix={policies?.toFix ?? []}
-              approved={policies?.approved ?? []}
-              onPublish={openedSpace ? (relative => void publishFolder(relative)) : undefined}
-              onCloseFolder={closeFolder}
-              onChooseFolder={() => void chooseFolder()}
-              onOpenFolder={dir => void openFolder(dir)}
-              {descriptions}
-              reveal={revealFolder}
-              onOpenSpace={() => (spaceDialog = true)}
-            />
-          {:else if id === 'private'}
-            {#if inPrivateSpace}
-              <p class="side-note">This is your Private space: its files are in Files.</p>
-            {:else if privateProblem && privateFiles.length === 0}
-              <p class="side-note">Your Private space couldn't be listed: {privateProblem}</p>
-            {:else}
-              {#if acrossBusy}<p class="side-note">{acrossBusy}</p>{/if}
-              <FilesSection
-                root={privateRoot}
-                spaceName={privateSpace?.name}
-                files={privateSidebarFiles}
-                virtualFiles={privateVirtual}
-                emptyFolders={privateEmptyFolders}
-                truncated={privateTruncated}
-                current={besideRelative}
-                recentFolders={[]}
-                rootKind="space"
-                onOpen={(relative, options) => void openFromFolder(relative, options, privateRoot)}
-                onCreate={privateCreate}
-                templatesFor={privateTemplates}
-                suggestName={privateSuggestName}
-                editable={editing}
-                locked={[...Object.keys(privateRecords), ...privateFiles.filter(isSpaceFolderFile)]}
-                onCreateFolder={privateCreateFolder}
-                onRename={privateRename}
-                onMove={(relative, isFolder, toFolder) => privateRelocate(relative, isFolder, toFolder ? `${toFolder}/${basename(relative)}` : basename(relative))}
-                onDuplicate={relative => void privateDuplicate(relative)}
-                onDelete={(relative, isFolder) => void privateDelete(relative, isFolder)}
-                onProperties={relative => { propertiesPage = 'general'; propertiesInPrivate = true; propertiesFor = relative; }}
-                onUpload={privateUpload}
-                onDropWhileReading={(folder, files) => dropWhileReading(folder, files, true)}
-                onDropAcross={(from, toFolder, copy) => dropAcross(from, privateRoot, toFolder, copy)}
-                descriptions={privateDescriptions}
-                {showHidden}
-                onToggleHidden={toggleShowHidden}
-                unread={unreadTasks}
-                onCloseFolder={() => {}}
-                onChooseFolder={() => {}}
-                onOpenFolder={() => {}}
-              />
-            {/if}
-          {:else if id === 'search'}
-            <SearchSection
-              bind:this={searchSection}
-              bind:query={searchQuery}
-              {root}
-              onOpen={openSearchResult}
-              onSearch={searchFolder}
-            />
-          {:else if id === 'links'}
-            <LinksSection
-              current={currentRelative && MARKDOWN_EXTENSIONS.includes(extname(currentRelative).toLowerCase()) ? currentRelative : null}
-              load={loadLinks}
-              stamp={[folderFiles, linksStamp]}
-              onOpen={(relative, options) => void openFromFolder(relative, options)}
-              onCreate={name => void followWikiLink(name, false)}
-            />
-          {:else if id === 'tags'}
-            <TagsSection {root} load={loadTags} stamp={[folderFiles, linksStamp, showHidden]} onPick={tag => void findTag(tag)} />
-          {:else if id === 'history'}
-            <HistoryPanel
-              file={historyFile}
-              stamp={historyStamp}
-              comparing={historyRevision}
-              from={changesFrom}
-              to={changesTo}
-              onPick={(entry, how, before) => void pickVersion(entry, how, before)}
-              onMerge={entry => void compareWithRevision(entry)}
-              onClear={() => editor?.hideChanges()}
-            />
-          {:else}
-            <OutlineSection {outline} active={activeHeading} onReveal={revealHeading} onTogglePin={toggleOutlinePinned} />
-          {/if}
-        {/snippet}
-      </SidePanel>
+        section={toolSection}
+      />
     </div>
     {#if narrow}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -7010,6 +7338,8 @@
           onReveal={revealHeading}
           pinned
           onTogglePin={toggleOutlinePinned}
+          onPinHeading={root && currentRelative ? pinHeading : undefined}
+          isPinned={heading => !!currentRelative && pinIsPinned(pins, { kind: 'heading', path: currentRelative, heading: heading.title })}
           onCollapse={() => { if (navUseful) setSection('outline', false); else navAnyway = false; }}
         />
       </div>
@@ -7130,8 +7460,49 @@
     {/if}
     <FindBar bind:this={findBar} getHost={() => host} getEditor={() => editor} inEditor={() => !!editor && (editor.getWorkspaceMode() !== 'preview' || editor.isPlainText())} canReplace={() => !!editor && !readOnly && editor.getWorkspaceMode() !== 'preview'} />
   </div>
+  {#if openRight.length}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="resizer right" onpointerdown={startRightResize}></div>
+    <div class="side side-right" style:width="{rightWidth}px">
+      <SidePanel open={openRight} weights={sectionWeights} onWeightsChange={weights => { sectionWeights = weights; setSectionWeightsPref(weights); }} section={toolSection} />
+    </div>
+  {/if}
+  {#if toolsRight.length || draggingTool}
+    <ActivityBar sections={shownSections} tools={toolsRight} side="right" expanded={false} onToggle={toggleSection}
+      privateSpace={privateSpace ? { name: privateSpace.name, dot: tasksUnread } : null}
+      onToolsMenu={at => { toolsMenu = toolsMenu ? null : at; }} onDropTool={placeTool} onDragTool={id => { draggingTool = id; }} dropping={!!draggingTool}
+    />
+  {/if}
 </div>
+{#if openBottom.length}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="resizer bottom" onpointerdown={startBottomResize}></div>
+  <div class="side-bottom" style:height="{bottomHeight}px">
+    <SidePanel across open={openBottom} weights={sectionWeights} onWeightsChange={weights => { sectionWeights = weights; setSectionWeightsPref(weights); }} section={toolSection} />
+  </div>
+{/if}
+{#if toolsBottom.length || draggingTool}
+  <ActivityBar sections={shownSections} tools={toolsBottom} side="bottom" expanded={false} onToggle={toggleSection}
+    privateSpace={privateSpace ? { name: privateSpace.name, dot: tasksUnread } : null}
+    onToolsMenu={at => { toolsMenu = toolsMenu ? null : at; }} onDropTool={placeTool} onDragTool={id => { draggingTool = id; }} dropping={!!draggingTool}
+  />
+{/if}
 </div>
+
+{#if toolsMenu}
+  <ToolsMenu
+    at={toolsMenu}
+    layout={toolLayout}
+    available={availableTools}
+    sections={shownSections}
+    privateName={privateSpace?.name ?? null}
+    onToggle={toggleSection}
+    onHide={hideTool}
+    onDock={(id, dock) => placeTool(id, dock, null)}
+    onReset={resetTools}
+    onClose={() => (toolsMenu = null)}
+  />
+{/if}
 
 {#if linkCheck}
   <div class="web-dialog-backdrop">
@@ -7274,6 +7645,8 @@
       label={palette.label}
       placeholder={palette.placeholder}
       empty={palette.empty}
+      typed={palette.typed ?? null}
+      initial={palette.initial ?? ''}
       onRun={command => { palette = null; void tick().then(() => command.run()); }}
       onClose={() => (palette = null)}
     />
@@ -7303,6 +7676,10 @@
   .drawer-backdrop { position: absolute; z-index: 19; inset: 0 0 0 44px; background: rgba(0, 0, 0, .25); }
   .resizer { flex: none; width: 5px; margin-left: -3px; cursor: col-resize; z-index: 1; }
   .resizer:hover { background: var(--side-accent-soft); }
+  .resizer.right { margin-left: 0; margin-right: -3px; }
+  .resizer.bottom { width: auto; height: 5px; margin: 0 0 -3px; cursor: row-resize; }
+  .side-right { border-right: 0; border-left: 1px solid var(--side-border); }
+  .side-bottom { flex: none; min-height: 0; border-top: 1px solid var(--side-border); }
   .editor { position: relative; flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; }
   .pinned-nav {
     flex: none; height: 100%; min-width: 0; border-right: 1px solid var(--side-border);

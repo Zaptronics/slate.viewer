@@ -19,11 +19,15 @@
     onRun: (command: Command) => void;
     onSetHotkey?: (id: string, keys: string | null) => void;
     onClose: () => void;
+    /** A row made from what is typed, first (0.94.0: the name of a note to make). */
+    typed?: ((query: string) => Command | null) | null;
+    /** Text the box starts with, selected. */
+    initial?: string;
   }
 
   let {
     commands, hotkeys = null, recent = [], web = false, placeholder = 'Type a command…', label = 'Command palette',
-    empty = 'No matching commands', onRun, onSetHotkey, onClose,
+    empty = 'No matching commands', onRun, onSetHotkey, onClose, typed = null, initial = '',
   }: Props = $props();
 
   let query = $state('');
@@ -34,7 +38,11 @@
   let recording = $state<string | null>(null);
   let problem = $state('');
 
-  const rows = $derived(rankCommands(commands, query, recent));
+  const rows = $derived.by(() => {
+    const ranked = rankCommands(commands, query, recent);
+    const own = typed && query.trim() ? typed(query.trim()) : null;
+    return own ? [own, ...ranked] : ranked;
+  });
   const keysOf = (c: Command) => hotkeys?.[c.id] ?? c.keys ?? '';
   const takenBy = (keys: string, id: string) => commands.find(c => c.id !== id && (hotkeys?.[c.id] === keys || (!hotkeys?.[c.id] && c.keys === keys)));
 
@@ -88,7 +96,11 @@
     else if (event.key === 'Enter') { event.preventDefault(); choose(rows[selected]); }
   }
 
-  onMount(() => input.focus());
+  onMount(() => {
+    if (initial) query = initial;
+    input.focus();
+    if (initial) void tick().then(() => input.select());
+  });
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->

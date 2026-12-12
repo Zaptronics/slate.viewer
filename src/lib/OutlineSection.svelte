@@ -12,9 +12,12 @@
     onTogglePin?: () => void;
     /** Pinned only: folds the column away to a thin strip. */
     onCollapse?: () => void;
+    /** Pins a heading to the Pins tool (0.94.0); `isPinned` says which are already. */
+    onPinHeading?: (heading: SlateOutlineHeading) => void;
+    isPinned?: (heading: SlateOutlineHeading) => boolean;
   }
 
-  let { outline, active, onReveal, pinned = false, onTogglePin, onCollapse }: Props = $props();
+  let { outline, active, onReveal, pinned = false, onTogglePin, onCollapse, onPinHeading, isPinned }: Props = $props();
 
   const count = $derived.by(() => {
     let n = 0;
@@ -36,8 +39,8 @@
     {#if onTogglePin}
       <button
         class:pinned
-        title={pinned ? 'Unpin: back to the sidebar' : 'Pin to the left of the document'}
-        aria-label={pinned ? 'Unpin Document Nav' : 'Pin Document Nav'}
+        title={pinned ? 'Back to the sidebar' : 'Keep beside the document, on its left'}
+        aria-label={pinned ? 'Put Document Nav back in the sidebar' : 'Keep Document Nav beside the document'}
         aria-pressed={pinned}
         onclick={onTogglePin}
       >
@@ -57,7 +60,7 @@
       {#snippet list(headings: SlateOutlineHeading[])}
         <ul>
           {#each headings as heading (heading.id)}
-            <li>
+            <li class="row">
               <button
                 class="link"
                 class:active={heading.id === active}
@@ -73,6 +76,12 @@
                 {/if}
                 <span class="title">{heading.title}</span>
               </button>
+              {#if onPinHeading}
+                {@const on = isPinned?.(heading) ?? false}
+                <button class="pin-heading" class:on title={on ? 'Unpin this heading' : 'Pin this heading (Pins)'} aria-label="{on ? 'Unpin' : 'Pin'} {heading.title}" aria-pressed={on} onclick={() => onPinHeading(heading)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6" /></svg>
+                </button>
+              {/if}
               {#if heading.children.length}{@render list(heading.children)}{/if}
             </li>
           {/each}
@@ -92,6 +101,15 @@
     font: inherit; color: inherit; text-align: left; background: none; border: 0; border-radius: 4px; cursor: pointer;
   }
   .link:hover { background: var(--side-hover); }
+  .row { position: relative; }
+  .pin-heading {
+    position: absolute; right: 2px; top: 2px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px;
+    background: var(--side-bg); color: var(--side-muted); cursor: pointer; visibility: hidden;
+  }
+  .row:hover > .pin-heading, .pin-heading:focus-visible, .pin-heading.on { visibility: visible; }
+  .pin-heading.on { color: var(--side-accent); background: none; }
+  .pin-heading:hover { background: var(--side-hover); color: var(--side-fg); }
+  .pin-heading svg { width: 14px; height: 14px; }
   .link.active { background: var(--side-accent-soft); color: var(--side-accent); font-weight: 600; }
   .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .status {

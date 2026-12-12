@@ -19,6 +19,7 @@
   import type { MenuEntry } from './menu';
   import type { RecentEntry } from './recent';
   import type { DeletedFile } from './backend/types';
+  import { filesSortPref, setFilesSortPref, type FilesSort } from './prefs';
   import { displayName, fileClickOptions, isHiddenFile, type OpenOptions } from './types';
   import { chipLabel, chipTitle, failedLabel, failedWhere, initials, isRunning, summary, tone, type ActivityItem } from './activity';
 
@@ -112,6 +113,12 @@
     showDeleted?: boolean;
     onToggleDeleted?: () => void;
     onRestore?: (file: DeletedFile) => void;
+    /** Pins (0.94.0): pin or unpin a file or folder; `isPinned` says which are. */
+    onPin?: (path: string, folder: boolean) => void;
+    isPinned?: (path: string, folder: boolean) => boolean;
+    /** Several files and folders chosen with Alt+click (0.94.0): Move to… asks where, Delete asks once. */
+    onMoveMany?: (items: { path: string; folder: boolean }[]) => Promise<void>;
+    onDeleteMany?: (items: { path: string; folder: boolean }[]) => Promise<void>;
   }
 
   let {
@@ -119,7 +126,7 @@
     descriptions = [], reveal = null, onOpenSpace, emptyFolders = [], editable = true, locked = [],
     onCreateFolder, onCreateLens, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
     virtualFiles = {}, spaceName, onConvert, onUpload, onDropWhileReading, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName, onDropAcross,
-    deleted = [], showDeleted = false, onToggleDeleted, onRestore,
+    deleted = [], showDeleted = false, onToggleDeleted, onRestore, onPin, isPinned, onMoveMany, onDeleteMany,
   }: Props = $props();
 
   /** The deleted files shown, by path: only while asked for, and never one that is back. */
@@ -233,7 +240,55 @@
   /** Folders listed Z to A (sort "z-a" in their settings, Metatrash 0.101.0), as "" or "notes/". */
   const reversed = $derived(new Set(descriptions.filter(d => d.sort === 'z-a').map(d => d.folder)));
 
-  function buildTree(list: string[], folders: string[], zToA: Set<string>): Node[] {
+  // Newest or oldest first (0.94.0, Obsidian release G): a personal choice, kept on this computer.
+  // The times come for the open folders only, as they open.
+  let sortBy = $state<FilesSort>(filesSortPref());
+  let times = $state<Record<string, number>>({});
+  /** Why the dates can't be had (a space that doesn't share its history with this person, an older server). */
+  let timesProblem = $state<string | null>(null);
+  const timesAsked = new Map<string, string>();
+  $effect(() => {
+    const by = sortBy;
+    const r = root;
+    const stamp = `${files.length}:${emptyFolders.length}:${files[0] ?? ''}:${files[files.length - 1] ?? ''}`;
+    const open = ['', ...[...expanded].map(f => `${f}/`)];
+    if (by === 'name' || !r || !backend.files.times) return;
+    untrack(() => {
+      for (const folder of open) {
+        const key = `${r}\u0000${folder}`;
+        if (timesAsked.get(key) === stamp) continue;
+        timesAsked.set(key, stamp);
+        backend.files.times!(r, folder).then(got => { if (root === r) { times = { ...times, ...got }; timesProblem = null; } }, error => {
+          if (root !== r) return;
+          timesProblem = (error as { code?: string })?.code === 'history_hidden'
+            ? 'This space doesn’t share when its files changed, so they stay in name order.'
+            : `Files stay in name order: ${error instanceof Error ? error.message : String(error)}`;
+        });
+      }
+    });
+  });
+
+  function chooseSort(next: FilesSort) {
+    // Asked afresh each time, so notes changed since show where they now belong.
+    timesAsked.clear();
+    timesProblem = null;
+    sortBy = next;
+    setFilesSortPref(next);
+  }
+
+  function showSortMenu(event: MouseEvent) {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    menu = {
+      x: box.left, y: box.bottom + 2,
+      items: [
+        { text: 'By &Name (the Folder’s Order)', checked: sortBy === 'name', action: () => chooseSort('name') },
+        { text: '&Newest First', checked: sortBy === 'newest', enabled: !!backend.files.times, action: () => chooseSort('newest') },
+        { text: '&Oldest First', checked: sortBy === 'oldest', enabled: !!backend.files.times, action: () => chooseSort('oldest') },
+      ],
+    };
+  }
+
+  function buildTree(list: string[], folders: string[], zToA: Set<string>, by: FilesSort = 'name', when: Record<string, number> = {}): Node[] {
     const top: Node = { name: '', path: '', folder: true, children: [] };
     const add = (entry: string, lastIsFolder: boolean) => {
       const parts = entry.split('/');
@@ -252,16 +307,24 @@
     for (const file of list) add(file, false);
     for (const folder of folders) add(folder, true);
     // Folders first, then names A to Z, or Z to A where the folder asks (newest first for dated names).
+    const timeOf = (n: Node) => when[n.folder ? `${n.path}/` : n.path] ?? 0;
     const sort = (nodes: Node[], folder: string) => {
       const direction = zToA.has(folder) ? -1 : 1;
-      nodes.sort((a, b) => Number(b.folder) - Number(a.folder) || direction * a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
+      // By date: unknown times last, either way; equal times by name.
+      const byDate = (a: Node, b: Node) => {
+        if (by === 'name') return 0;
+        const ta = timeOf(a), tb = timeOf(b);
+        if (!ta || !tb) return Number(!ta) - Number(!tb);
+        return by === 'newest' ? tb - ta : ta - tb;
+      };
+      nodes.sort((a, b) => Number(b.folder) - Number(a.folder) || byDate(a, b) || direction * a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
       nodes.forEach(n => sort(n.children, n.path + '/'));
     };
     sort(top.children, '');
     return top.children;
   }
 
-  const tree = $derived(buildTree(deletedByPath.size ? [...files, ...deletedByPath.keys()] : files, emptyFolders, reversed));
+  const tree = $derived(buildTree(deletedByPath.size ? [...files, ...deletedByPath.keys()] : files, emptyFolders, reversed, sortBy, times));
   let expanded = $state(new Set<string>());
 
   // Reveal the open document by expanding its folders.
@@ -501,6 +564,11 @@
       onProperties(node.path);
       return;
     }
+    if (event.key === 'Delete' && selected.size > 1 && selected.has(keyOf(node)) && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+      void deleteSelected();
+      return;
+    }
     if (!canChange(node)) return;
     if (event.key === 'F2') {
       event.preventDefault();
@@ -511,10 +579,101 @@
     }
   }
 
+  // ---- Choosing several (0.94.0) -------------------------------------------------
+  // Alt+click adds or takes away a file or folder; Shift+click, once something is chosen, takes in
+  // every row between (otherwise Shift+click still opens a new window). A plain click starts over.
+
+  let selected = $state<Set<string>>(new Set());
+  let anchor: string | null = null;
+  let treeEl = $state<HTMLElement>();
+  const itemOf = (key: string) => ({ path: key.replace(/\/$/, ''), folder: key.endsWith('/') });
+  const selectedItems = $derived([...selected].map(itemOf));
+
+  /** Every file and folder there is, by keyOf: a chosen one that went away (moved, deleted) drops out. */
+  const existingKeys = $derived.by(() => {
+    const keys = new Set<string>();
+    for (const f of files) {
+      keys.add(f);
+      for (let i = f.indexOf('/'); i > 0; i = f.indexOf('/', i + 1)) keys.add(f.slice(0, i + 1));
+    }
+    for (const f of emptyFolders) {
+      const clean = f.replace(/\/$/, '');
+      for (let i = clean.indexOf('/'); i > 0; i = clean.indexOf('/', i + 1)) keys.add(clean.slice(0, i + 1));
+      keys.add(clean + '/');
+    }
+    return keys;
+  });
+  $effect(() => {
+    const keys = existingKeys;
+    const kept = [...untrack(() => selected)].filter(k => keys.has(k));
+    if (kept.length !== untrack(() => selected).size) selected = new Set(kept);
+  });
+  $effect(() => { void root; selected = new Set(); anchor = null; });
+
+  /** The rows on screen, top to bottom, by keyOf. */
+  const visibleKeys = () => Array.from(treeEl?.querySelectorAll<HTMLElement>('[data-key]') ?? []).map(e => e.dataset.key!);
+
+  function toggleSelected(key: string) {
+    const next = new Set(selected);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    selected = next;
+    anchor = key;
+  }
+
+  function clearSelection() {
+    selected = new Set();
+    anchor = null;
+  }
+
+  /** Alt or Shift on a row's click chooses it; true when the click was taken for that. */
+  function selectClick(event: MouseEvent, node: Node): boolean {
+    const key = keyOf(node);
+    if (event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      toggleSelected(key);
+      return true;
+    }
+    if (event.shiftKey && selected.size && anchor) {
+      event.preventDefault();
+      const keys = visibleKeys();
+      const a = keys.indexOf(anchor), b = keys.indexOf(key);
+      if (a < 0 || b < 0) { toggleSelected(key); return true; }
+      selected = new Set([...selected, ...keys.slice(Math.min(a, b), Math.max(a, b) + 1)]);
+      return true;
+    }
+    if (selected.size) clearSelection();
+    return false;
+  }
+
+  /** The chosen ones that can be changed: not locked, in an editable list. */
+  const changeable = $derived(selectedItems.filter(i => editable && !(!i.folder && locked.includes(i.path))));
+
+  function pinSelected() {
+    if (!onPin) return;
+    const unpinned = selectedItems.filter(i => !isPinned?.(i.path, i.folder));
+    for (const i of unpinned.length ? unpinned : selectedItems) onPin(i.path, i.folder);
+  }
+
+  async function moveSelected() {
+    if (!changeable.length || !onMoveMany) return;
+    await onMoveMany(changeable);
+  }
+
+  async function deleteSelected() {
+    if (!changeable.length || !onDeleteMany) return;
+    await onDeleteMany(changeable);
+  }
+
+  /** Escape lets go of the chosen ones; Delete deletes them all (asking once). */
+  function onListKeydown(event: KeyboardEvent) {
+    if (!selected.size) return;
+    if (event.key === 'Escape') { event.preventDefault(); clearSelection(); }
+  }
+
   // ---- Drag and drop to move -------------------------------------------------------
 
   /** What is being dragged, and the folder ("" = root) it would land in. */
-  let dragging = $state<{ path: string; folder: boolean } | null>(null);
+  let dragging = $state<{ path: string; folder: boolean; many?: { path: string; folder: boolean }[] } | null>(null);
   let dropTarget = $state<string | null>(null);
   let expandTimer: ReturnType<typeof setTimeout> | undefined;
   const DRAG_TYPE = 'application/x-slate-viewer-path';
@@ -522,10 +681,24 @@
   function onDragStart(event: DragEvent, node: Node) {
     if (!event.dataTransfer || !root || (!canChange(node) && !onDropAcross) || (!onMove && !onDropAcross)) { event.preventDefault(); return; }
     // A locked file can still be copied out (with Ctrl), never moved.
+    // Dragging one of several chosen moves them all (0.94.0), within this list only.
+    const many = selected.size > 1 && selected.has(keyOf(node)) ? changeable : null;
+    if (many && many.length > 1 && onMove) {
+      dragging = { path: node.path, folder: node.folder, many };
+      draggedAcross = null;
+      event.dataTransfer.setData(DRAG_TYPE, node.path);
+      event.dataTransfer.effectAllowed = 'move';
+      return;
+    }
     if (canChange(node) && onMove) dragging = { path: node.path, folder: node.folder };
     draggedAcross = { root, path: node.path, folder: node.folder };
     // Only our own type, so dropping on the document doesn't paste the path into it.
     event.dataTransfer.setData(DRAG_TYPE, node.path);
+    // Drag a file out of the page onto the computer to save it (Chrome and Edge, 0.94.0).
+    if (!node.folder && capabilities.kind === 'web') {
+      const href = location.origin + siteAddress(joinPath(root, node.path)) + '?download';
+      event.dataTransfer.setData('DownloadURL', `application/octet-stream:${node.name}:${href}`);
+    }
     event.dataTransfer.effectAllowed = canChange(node) ? 'copyMove' : 'copy';
   }
 
@@ -549,8 +722,10 @@
   /** Whether the dragged item can move into `folder`: not where it already is, nor into itself. */
   function canDropInto(folder: string): boolean {
     if (!dragging) return false;
+    const into = (d: { path: string; folder: boolean }) => d.folder && (folder === d.path || folder.startsWith(d.path + '/'));
+    if (dragging.many) return !dragging.many.some(into) && dragging.many.some(d => parentOf(d.path) !== folder);
     if (parentOf(dragging.path) === folder) return false;
-    return !(dragging.folder && (folder === dragging.path || folder.startsWith(dragging.path + '/')));
+    return !into(dragging);
   }
 
   /** Files dragged in from outside (Explorer, Finder, the desktop): they are uploaded where they drop. */
@@ -611,6 +786,18 @@
       return;
     }
     if (!moving || folder === null) return;
+    if (moving.many) {
+      // Folders last, so a file chosen inside a chosen folder moves on its own first.
+      const order = [...moving.many].filter(d => parentOf(d.path) !== folder).sort((a, b) => Number(a.folder) - Number(b.folder));
+      for (const d of order) {
+        if (order.some(o => o.folder && o !== d && d.path.startsWith(o.path + '/'))) continue;
+        const went = await onMove?.(d.path, d.folder, folder);
+        if (went != null && d.folder) followFolder(d.path, went);
+      }
+      clearSelection();
+      expandTo(folder);
+      return;
+    }
     const moved = await onMove?.(moving.path, moving.folder, folder);
     if (moved == null) return;
     expandTo(folder);
@@ -659,6 +846,17 @@
     event.preventDefault();
     event.stopPropagation();
     const at = { x: event.clientX, y: event.clientY };
+    if (node && selected.size > 1 && selected.has(keyOf(node))) {
+      const n = selected.size;
+      const items: MenuEntry[] = [];
+      if (changeable.length && onMoveMany) items.push({ text: `&Move ${changeable.length} Items To…`, action: () => void moveSelected() });
+      if (onPin) items.push({ text: `&Pin ${n} Items`, action: pinSelected });
+      if (changeable.length && onDeleteMany) items.push({ text: `&Delete ${changeable.length} Items…`, keys: 'Del', action: () => void deleteSelected() });
+      if (items.length) items.push({ separator: true });
+      items.push({ text: '&Clear the Choice', keys: 'Esc', action: clearSelection });
+      menu = { x: at.x, y: at.y, items };
+      return;
+    }
     const menuFolder = node ? (node.folder ? node.path : parentOf(node.path)) : '';
     const offered = editable && templatesFor ? await templatesFor(menuFolder).catch(() => null) : null;
     const items: MenuEntry[] = [];
@@ -695,6 +893,12 @@
       // Every virtual file has it (0.57.0): one Docling can't read says so when clicked.
       if (v && onConvert && editable) items.push({ text: 'Convert to &Markdown', action: () => onConvert(node.path) });
     }
+    if (node && onPin) {
+      if (node.folder) separate();
+      const on = isPinned?.(node.path, node.folder) ?? false;
+      items.push({ text: on ? 'Un&pin' : '&Pin', action: () => onPin(node.path, node.folder) });
+    }
+    if (node) items.push({ text: selected.has(keyOf(node)) ? 'U&nchoose' : 'C&hoose', keys: 'Alt+Click', action: () => toggleSelected(keyOf(node)) });
     if (node && canChange(node)) {
       separate();
       if (onRename) items.push({ text: 'Ren&ame…', keys: 'F2', action: () => void startRename(node) });
@@ -761,6 +965,11 @@
           </button>
         {/if}
       {/if}
+      {#if backend.files.times}
+        <button class:on={sortBy !== 'name'} aria-pressed={sortBy !== 'name'} title={sortBy === 'name' ? 'Sort: by name. Click for newest or oldest first' : sortBy === 'newest' ? 'Sort: newest first' : 'Sort: oldest first'} aria-label="Sort files" onclick={showSortMenu}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.5v11M2 11l2.5 2.5L7 11M9 4h5M9 7.5h3.5M9 11h2" /></svg>
+        </button>
+      {/if}
       {#if onToggleHidden}
         <button
           class:on={showHidden}
@@ -796,6 +1005,7 @@
   <div
     class="scroll"
     class:drop-root={dropTarget === ''}
+    onkeydown={onListKeydown}
     oncontextmenu={event => showMenu(event, null)}
     ondragover={event => onDragOver(event, '')}
     ondragleave={onDragLeave}
@@ -843,7 +1053,17 @@
       {#if files.length === 0 && emptyFolders.length === 0}
         <p class="empty">No Markdown files in this folder yet.</p>
       {/if}
-      <ul class="tree">
+      {#if timesProblem && sortBy !== 'name'}<p class="sort-note" role="status">{timesProblem}</p>{/if}
+      {#if selected.size}
+        <div class="chosen" role="toolbar" aria-label="Chosen files">
+          <span class="count">{selected.size} chosen</span>
+          {#if changeable.length && onMoveMany}<button title="Move them all to another folder" onclick={() => void moveSelected()}>Move to…</button>{/if}
+          {#if onPin}<button title="Pin them all" onclick={pinSelected}>Pin</button>{/if}
+          {#if changeable.length && onDeleteMany}<button class="danger" title="Delete them all (Del)" onclick={() => void deleteSelected()}>Delete</button>{/if}
+          <button class="clear" title="Clear the choice (Escape)" aria-label="Clear the choice" onclick={clearSelection}>×</button>
+        </div>
+      {/if}
+      <ul class="tree" bind:this={treeEl}>
         {#snippet chips(path: string)}
           {#each activityByPath.get(path) ?? [] as item, i (i)}
             {#if item.kind === 'presence'}
@@ -899,12 +1119,15 @@
                 <button
                   class="row"
                   class:drop={dropTarget === node.path}
-                  class:dragged={dragging?.path === node.path}
+                  class:dragged={dragging?.path === node.path || (!!dragging?.many && selected.has(keyOf(node)))}
+                  class:chosen-row={selected.has(keyOf(node))}
+                  aria-pressed={selected.size ? selected.has(keyOf(node)) : undefined}
                   style:padding-left="{8 + depth * 14}px"
                   data-folder={node.path}
+                  data-key={keyOf(node)}
                   title={describe(node.path, true) ?? undefined}
                   draggable={(canChange(node) && !!onMove) || !!onDropAcross}
-                  onclick={() => openOrClose(node.path)}
+                  onclick={event => { if (!selectClick(event, node)) openOrClose(node.path); }}
                   oncontextmenu={event => showMenu(event, node)}
                   onkeydown={event => onRowKeydown(event, node)}
                   ondragstart={event => onDragStart(event, node)}
@@ -952,11 +1175,14 @@
                   style:padding-left="{22 + depth * 14}px"
                   class:conflict={conflictOriginal(node.name) !== null}
                   class:hidden-file={isHiddenFile(node.path) && !virtualFiles[node.path]}
-                  class:dragged={dragging?.path === node.path}
+                  class:dragged={dragging?.path === node.path || (!!dragging?.many && selected.has(keyOf(node)))}
+                  class:chosen-row={selected.has(keyOf(node))}
+                  aria-pressed={selected.size ? selected.has(keyOf(node)) : undefined}
+                  data-key={keyOf(node)}
                   class:to-read={todoSet.has(node.path)}
                   title={todoSet.has(node.path) ? `${fileTitle(node)}\n${fileTodo(node.path)}` : fileTitle(node)}
                   draggable={(canChange(node) && !!onMove) || !!onDropAcross}
-                  onclick={event => onOpen(node.path, fileClickOptions(event))}
+                  onclick={event => { if (!selectClick(event, node)) onOpen(node.path, fileClickOptions(event)); }}
                   onauxclick={event => { if (event.button === 1) onOpen(node.path, { newWindow: true }); }}
                   oncontextmenu={event => showMenu(event, node)}
                   onkeydown={event => onRowKeydown(event, node)}
@@ -1022,6 +1248,13 @@
   .row.current { background: var(--side-accent-soft); color: var(--side-accent); font-weight: 600; }
   .row.drop, .scroll.drop-root { background: var(--side-accent-soft); box-shadow: inset 0 0 0 1px var(--side-accent); }
   .row.dragged { opacity: .5; }
+  .row.chosen-row, .folder-line.with-more:hover .row.chosen-row { background: var(--side-accent-soft); box-shadow: inset 3px 0 0 var(--side-accent); }
+  .chosen { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; white-space: nowrap; margin: 0 6px 4px; padding: 4px 6px; border-radius: 6px; background: var(--side-accent-soft); font-size: 12px; }
+  .sort-note { margin: 2px 14px 6px; font-size: 12px; color: var(--side-muted); }
+  .chosen .count { flex: 1 1 auto; font-weight: 600; color: var(--side-accent); }
+  .chosen button { padding: 2px 6px; border-radius: 4px; }
+  .chosen button:hover { background: var(--side-hover); }
+  .chosen button.danger { color: var(--danger, #c0392b); }
   .field.rename { display: block; margin: 1px 0; padding: 2px 6px; }
   .badge {
     margin-left: 6px; padding: 0 5px; font-size: 10px; border-radius: 3px;
