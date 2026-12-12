@@ -148,6 +148,48 @@ async fn get_json<T: for<'de> Deserialize<'de>>(url: &str) -> Result<T, String> 
     response.json().await.map_err(|e| format!("Unexpected answer from {url}: {e}"))
 }
 
+async fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
+    let response = client()?.get(url).send().await.map_err(|e| format!("Could not reach {url}: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("{url} answered {}", response.status()));
+    }
+    response.bytes().await.map(|b| b.to_vec()).map_err(|e| format!("Unexpected answer from {url}: {e}"))
+}
+
+/// Public keys (base64 Ed25519) of the Metatrash release workflow's manifest key, secret
+/// MTSYNC_MANIFEST_KEY in the "release" environment (scripts/manifest-sign in Metatrash). mtsync
+/// is installed only from an `mtsync.json` one of them signed (`mtsync.json.sig`), on every
+/// platform: on macOS and Linux nothing else says who made the program (security audit 2026-12-03,
+/// F-03). A second key can be listed while the key is being changed.
+const MANIFEST_KEYS: &[&str] = &[];
+
+/// Checks `sig` (base64, as in `mtsync.json.sig`) against `body` with any of `keys`.
+fn manifest_signed(body: &[u8], sig: &str, keys: &[&str]) -> bool {
+    use base64::Engine;
+    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let Ok(sig) = b64.decode(sig.trim()) else { return false };
+    let Ok(sig) = Signature::from_slice(&sig) else { return false };
+    keys.iter().any(|key| {
+        b64.decode(key)
+            .ok()
+            .and_then(|k| <[u8; 32]>::try_from(k.as_slice()).ok())
+            .and_then(|k| VerifyingKey::from_bytes(&k).ok())
+            .is_some_and(|k| k.verify(body, &sig).is_ok())
+    })
+}
+
+/// The mtsync manifest, read only when its signature checks out.
+async fn signed_mtsync_manifest() -> Result<Manifest, String> {
+    let body = get_bytes(MTSYNC_MANIFEST).await?;
+    let sig = get_text(&format!("{MTSYNC_MANIFEST}.sig")).await
+        .map_err(|e| format!("The mtsync release isn't signed, so it wasn't installed ({e})."))?;
+    if !manifest_signed(&body, &sig, MANIFEST_KEYS) {
+        return Err("The mtsync release's signature doesn't check out, so nothing was installed.".into());
+    }
+    serde_json::from_slice(&body).map_err(|e| format!("Unexpected mtsync.json: {e}"))
+}
+
 /// Who signs the Windows release files (Azure Artifact Signing, see the release workflows).
 const PUBLISHER: &str = "ZAPTRONICS LIMITED";
 
@@ -274,7 +316,7 @@ fn installed_mtsync() -> Option<Version> {
 /// Installs mtsync from the latest Metatrash release, or replaces the one this computer has, and
 /// makes sure its service runs. Returns the version now installed.
 async fn install_mtsync() -> Result<String, String> {
-    let manifest: Manifest = get_json(MTSYNC_MANIFEST).await?;
+    let manifest = signed_mtsync_manifest().await?;
     let platform = mtsync_platform().ok_or("There's no mtsync build for this computer.")?;
     let asset = manifest.files.get(&platform).ok_or_else(|| format!("The mtsync release has no {platform} build."))?;
     let bytes = download(asset).await?;
@@ -657,6 +699,26 @@ mod tests {
         assert!(!publisher_ok("Valid|CN=Someone Else, O=ZAPTRONICS LIMITED"));
         assert!(!publisher_ok("Valid|CN=ZAPTRONICS LIMITED EVIL"));
         assert!(!publisher_ok(""));
+    }
+
+    #[test]
+    fn manifest_signatures() {
+        use base64::Engine;
+        use ed25519_dalek::{Signer, SigningKey};
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let public = b64.encode(key.verifying_key().to_bytes());
+        let other = b64.encode(SigningKey::from_bytes(&[8u8; 32]).verifying_key().to_bytes());
+        let body = br#"{"version":"0.136.0","files":{}}"#;
+        let sig = b64.encode(key.sign(body).to_bytes());
+        assert!(manifest_signed(body, &format!("{sig}\n"), &[public.as_str()]));
+        assert!(manifest_signed(body, &sig, &[other.as_str(), public.as_str()]));
+        assert!(!manifest_signed(body, &sig, &[other.as_str()]));
+        assert!(!manifest_signed(br#"{"version":"0.136.1","files":{}}"#, &sig, &[public.as_str()]));
+        assert!(!manifest_signed(body, "not base64!", &[public.as_str()]));
+        assert!(!manifest_signed(body, &sig, &[]));
+        // The Metatrash tool's format: base64 of the 64-byte signature, then a newline.
+        assert_eq!(b64.decode(sig.trim()).unwrap().len(), 64);
     }
 
     #[test]

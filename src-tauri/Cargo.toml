@@ -27,6 +27,9 @@ tauri-plugin-window-state = "2"
 # Update checks and setting up mtsync (updates.rs).
 reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "system-proxy"] }
 sha2 = "0.10"
+# mtsync.json is signed by the Metatrash release workflow (updates.rs, security audit F-03).
+ed25519-dalek = "2"
+base64 = "0.22"
 
 # Smaller, faster installer builds. Debug builds are unaffected.
 [profile.release]
