@@ -29,10 +29,23 @@ const RUNNABLE: &[&str] = &[
     "xlsm", "xltm", "pptm", "potm", "sh", "bash", "zsh", "csh", "ksh", "fish", "command", "tool",
     "app", "pkg", "dmg", "workflow", "scpt", "applescript", "plist", "desktop", "service", "timer",
     "deb", "rpm", "appimage", "run", "bin", "elf", "so", "dylib", "py", "pyw", "pl", "rb", "php",
+    // Security sweep 2026-12-10 (SW-11): more types Windows or macOS open by running something.
+    "msc", "diagcab", "cab", "iso", "img", "vhd", "vhdx", "wsb", "theme", "themepack", "ps2",
+    "psc2", "webloc", "inetloc", "fileloc", "terminal",
 ];
 
 /// Folders under the home folder that hold keys and sign-ins: never read or written.
-const SECRET_HOME_FOLDERS: &[&str] = &[".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".git-credentials", ".npmrc", ".pypirc"];
+const SECRET_HOME_FOLDERS: &[&str] = &[".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".git-credentials", ".npmrc", ".pypirc", ".mozilla", ".password-store", ".terraform.d"];
+
+/// Under the user's config folders (AppData\Roaming, AppData\Local, Library/Application Support,
+/// ~/.config, ~/.local/share): browser profiles (saved passwords, cookies), key stores and cloud
+/// sign-ins. Never read or written (security sweep 2026-12-10, SW-11).
+const SECRET_CONFIG_FOLDERS: &[&str] = &[
+    "metatrash", "gh", "gcloud", "Google/Chrome", "Google/Chrome Beta", "google-chrome", "chromium", "Chromium",
+    "Microsoft/Edge", "microsoft-edge", "BraveSoftware", "Mozilla", "Firefox", "Vivaldi", "vivaldi",
+    "Opera Software", "Microsoft/Credentials", "Microsoft/Protect", "Microsoft/Vault", "keyrings",
+    "1Password", "Bitwarden",
+];
 
 /// The places a check compares against. `Places::here()` reads them from this computer; tests
 /// build their own.
@@ -80,9 +93,22 @@ impl Places {
         } else {
             env("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")))
         };
-        if let Some(config) = config {
-            secret.push(config.join("metatrash"));
-            secret.push(config.join("gh"));
+        let mut configs: Vec<PathBuf> = config.into_iter().collect();
+        if cfg!(windows) {
+            configs.extend(env("LOCALAPPDATA"));
+        } else if let Some(home) = &home {
+            configs.push(home.join(".local").join("share"));
+        }
+        for config in &configs {
+            for name in SECRET_CONFIG_FOLDERS {
+                secret.push(name.split('/').fold(config.clone(), |p, part| p.join(part)));
+            }
+        }
+        if let Some(home) = &home {
+            if cfg!(target_os = "macos") {
+                secret.push(home.join("Library").join("Keychains"));
+                secret.push(home.join("Library").join("Cookies"));
+            }
         }
         Places { home, no_write, secret, temp: Some(std::env::temp_dir()) }
     }
@@ -290,11 +316,28 @@ mod tests {
     }
 
     #[test]
+    fn browser_profiles_and_key_stores_are_secret() {
+        let p = Places::here();
+        let Some(home) = p.home.clone() else { return };
+        let config = if cfg!(windows) {
+            PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
+        } else if cfg!(target_os = "macos") {
+            home.join("Library").join("Application Support")
+        } else {
+            std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".config"))
+        };
+        for inside in [config.join("Google").join("Chrome").join("Default").join("Login Data"), config.join("BraveSoftware").join("x"), home.join(".mozilla").join("firefox").join("logins.json")] {
+            assert!(check_read_in(&inside, &p).is_err(), "{}", inside.display());
+        }
+        assert!(check_read_in(&home.join("Documents").join("Chrome notes.md"), &p).is_ok());
+    }
+
+    #[test]
     fn runnable_files_are_never_written() {
         let r = root();
         let p = places(&r);
         let docs = r.join("home").join("Documents");
-        for name in ["run.cmd", "RUN.BAT", "a.ps1", "x.vbs", "x.js", "x.hta", "setup.exe", "link.lnk", "site.url", "x.desktop", "x.sh", "x.command", "x.reg", "x.scr", "trick.md.cmd", "trailing.cmd.", "trailing.cmd "] {
+        for name in ["run.cmd", "RUN.BAT", "a.ps1", "x.vbs", "x.js", "x.hta", "setup.exe", "link.lnk", "site.url", "x.desktop", "x.sh", "x.command", "x.reg", "x.scr", "x.msc", "disk.iso", "x.vhdx", "x.webloc", "x.diagcab", "trick.md.cmd", "trailing.cmd.", "trailing.cmd "] {
             assert!(check_write_in(&docs.join(name), &p).is_err(), "{name}");
         }
         for name in ["notes.md", "a.markdown", "t.txt", "d.csv", "p.png", "cmd", ".cmd-notes.md", "report.pdf"] {

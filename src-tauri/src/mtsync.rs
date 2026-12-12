@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{Emitter, EventTarget, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, State, WebviewWindow};
 
 /// The oldest mtsync with everything the app relies on (windowless `mtsync start`).
 pub(crate) const MIN_VERSION: (u32, u32, u32) = (0, 37, 2);
@@ -268,14 +268,79 @@ pub async fn mtsync_list() -> Result<Vec<Registration>, String> {
 
 /// Registers `folder` for `space`. The result's stdout says what happened ("Added …",
 /// "already syncs …", or that the service isn't running); failures come back as Err.
+/// The servers, besides the default, the person has said Slate Viewer may sign in to and sync
+/// with (`servers.json` in the app's config folder), lower case, without a trailing slash.
+fn trusted_servers_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("servers.json"))
+}
+
+fn trusted_servers(app: &AppHandle) -> Vec<String> {
+    trusted_servers_path(app)
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// The server as it is compared and remembered, or why it can't be used: https only (plain
+/// http only to this computer), no user name or password, no path.
+pub(crate) fn normal_server(server: &str) -> Result<String, String> {
+    let s = server.trim().trim_end_matches('/').to_ascii_lowercase();
+    let rest = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://").filter(|r| r.starts_with("localhost") || r.starts_with("127.0.0.1")))
+        .ok_or_else(|| format!("{server} is not an https:// server address."))?;
+    if rest.is_empty() || rest.contains(['/', '@', '?', '#', '\\', ' ']) {
+        return Err(format!("{server} is not a server address (https://name, nothing after it)."));
+    }
+    Ok(s)
+}
+
+/// Another server than the default needs the person's yes in the app's own dialog, which a
+/// page can't answer for them, before mtsync signs in to it or syncs a folder with it: a
+/// document that got script running could otherwise send a folder to a server of its choosing
+/// (security audit 2026-12-03, sweep 2026-12-10). Once allowed, it is remembered.
+pub(crate) async fn check_server(app: &AppHandle, server: Option<&str>) -> Result<(), String> {
+    let Some(server) = server.filter(|s| !s.trim().is_empty()) else { return Ok(()) };
+    let server = normal_server(server)?;
+    if [DEFAULT_SERVER, MOVED_SERVER].contains(&server.as_str()) || trusted_servers(app).contains(&server) {
+        return Ok(());
+    }
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog()
+        .message(format!(
+            "Slate Viewer is about to sign in to {server} and sync folders on this computer with it.\n\nOnly continue if you set this server up yourself or your organisation gave you its address."
+        ))
+        .title("Use another server?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom("Use this server".into(), "Cancel".into()))
+        .show(move |yes| {
+            let _ = tx.send(yes);
+        });
+    let yes = tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(false)).await.unwrap_or(false);
+    if !yes {
+        return Err(format!("{server} wasn't allowed."));
+    }
+    let mut list = trusted_servers(app);
+    list.push(server);
+    if let (Some(path), Ok(json)) = (trusted_servers_path(app), serde_json::to_vec_pretty(&list)) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, json);
+    }
+    Ok(())
+}
+
 #[tauri::command]
-pub async fn mtsync_add(space: String, folder: String, server: Option<String>) -> Result<Output, String> {
+pub async fn mtsync_add(app: AppHandle, space: String, folder: String, server: Option<String>) -> Result<Output, String> {
     // The page chooses the folder: it must be one files may be synced into (not the home folder,
     // a drive, AppData, ...), and neither value may pass for one of mtsync's options.
     crate::guard::check_sync_folder(std::path::Path::new(&folder))?;
     if space.starts_with('-') || space.trim().is_empty() {
         return Err(format!("{space} is not a space name."));
     }
+    check_server(&app, server.as_deref()).await?;
     let out = run(server, vec!["add".into(), space, folder]).await?;
     if !out.ok {
         return Err(out.message());
@@ -658,7 +723,8 @@ fn history_error(out: &Output) -> String {
 const LOGIN_CANCELLED: &str = "Sign-in was cancelled.";
 
 #[tauri::command]
-pub async fn mtsync_login(window: WebviewWindow, state: State<'_, Mtsync>, server: Option<String>) -> Result<(), String> {
+pub async fn mtsync_login(app: AppHandle, window: WebviewWindow, state: State<'_, Mtsync>, server: Option<String>) -> Result<(), String> {
+    check_server(&app, server.as_deref()).await?;
     let binary = find_binary().ok_or("mtsync isn't installed on this computer.")?;
     let mut child = command(&binary, server.as_deref(), &["login"])
         .stdout(Stdio::piped())
@@ -723,6 +789,15 @@ pub fn mtsync_cancel_login(state: State<'_, Mtsync>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_addresses() {
+        assert_eq!(normal_server("https://Collumii.com/").unwrap(), "https://collumii.com");
+        assert_eq!(normal_server("http://localhost:8080").unwrap(), "http://localhost:8080");
+        for bad in ["http://evil.example", "https://", "https://a.b/c", "https://u@evil.example", "ftp://x", "https://x?y", "evil.example", "https://a b"] {
+            assert!(normal_server(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn parses_spaces() {
