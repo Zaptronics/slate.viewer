@@ -143,14 +143,6 @@
 </script>
 
 <Section title="Search">
-  {#snippet actions()}
-    {#if onPin && root}
-      {@const on = !!query.trim() && (isPinned?.(query) ?? false)}
-      <button title={on ? 'Unpin this search' : 'Pin this search (Pins)'} aria-label={on ? 'Unpin this search' : 'Pin this search'} aria-pressed={on} disabled={!query.trim()} onclick={() => onPin(query.trim())}>
-        <svg viewBox="0 0 24 24" aria-hidden="true" style="width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6" /></svg>
-      </button>
-    {/if}
-  {/snippet}
   {#if !root}
     <p class="empty">Open a folder to search its notes.</p>
   {:else}
@@ -171,6 +163,13 @@
         title={mode === 'exact' ? 'Exact text is on: every line holding the exact text. Click for best matches by words.' : 'Best matches by words, in any order, best first. "Quotes" keep words together; tag:name, path:folder and file:name narrow the notes. Click to search for the exact text.'}
         onclick={() => setMode(mode === 'exact' ? 'best' : 'exact')}
       ><span class="track"><span class="knob"></span></span>Exact</button>
+      <!-- Pins the search typed here (0.94.0); beside the box since 0.96.0 (the title bar is for the tool's own actions). -->
+      {#if onPin}
+        {@const on = !!query.trim() && (isPinned?.(query) ?? false)}
+        <button class="pin" class:on title={on ? 'Unpin this search' : 'Pin this search (Pins)'} aria-label={on ? 'Unpin this search' : 'Pin this search'} aria-pressed={on} disabled={!query.trim()} onclick={() => onPin(query.trim())}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6" /></svg>
+        </button>
+      {/if}
     </div>
     <div class="scroll">
       {#if searching && results.length === 0}
@@ -214,6 +213,12 @@
   .mode.on .track { background: var(--side-accent); }
   .mode.on .knob { left: 12px; }
   .mode:focus-visible { outline: 1px solid var(--side-accent); border-radius: 4px; }
+  .pin { flex: none; display: flex; padding: 3px; border-radius: 4px; color: var(--side-muted); }
+  .pin svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .pin:hover:not(:disabled), .pin.on { color: var(--side-fg); background: var(--side-hover); }
+  .pin.on svg { fill: currentColor; }
+  .pin:disabled { opacity: .4; cursor: default; }
+  .pin:focus-visible { outline: 1px solid var(--side-accent); }
   .row {
     display: block; width: 100%; text-align: left; padding: 3px 10px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

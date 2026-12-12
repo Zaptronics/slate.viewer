@@ -6194,20 +6194,19 @@
     void refreshFolder();
   }
 
-  /** Merge Into…: pick the note this one's text goes into. */
-  function startMerge() {
-    if (!root || !currentRelative) return;
-    const here = currentRelative;
+  /** Merge Into…: pick the note this one's (or, from Files' right-click, that one's: 0.96.0) text goes into. */
+  function startMerge(source: string | null = currentRelative) {
+    if (!root || !source) return;
+    const here = source;
     const notes = folderFiles.filter(f => MARKDOWN_EXTENSIONS.includes(extname(f).toLowerCase()) && f.toLowerCase() !== here.toLowerCase());
     palette = {
       kind: 'pick', label: 'Merge into', placeholder: `Note that ${basename(here).replace(/\.md$/i, '')} goes into…`, empty: 'No other notes',
-      commands: notes.map(f => ({ id: `merge/${f}`, title: f.replace(/\.md$/i, ''), group: '', enabled: true, run: () => void mergeInto(f) })),
+      commands: notes.map(f => ({ id: `merge/${f}`, title: f.replace(/\.md$/i, ''), group: '', enabled: true, run: () => void mergeInto(f, here) })),
     };
   }
 
-  async function mergeInto(target: string) {
+  async function mergeInto(target: string, source: string | null = currentRelative) {
     const dir = root;
-    const source = currentRelative;
     if (!dir || !source) return;
     if (!canManageFiles) { await refuseReadOnly(); return; }
     const sourceName = basename(source).replace(/\.md$/i, '');
@@ -6295,7 +6294,7 @@
           { text: 'Chec&k Folder as Obsidian Vault', enabled: root !== null && canManageFiles, action: () => void checkVault() },
           { text: 'New Le&ns on This Folder', enabled: root !== null && canManageFiles, action: () => void newLens() },
           { text: 'Extract Selection to a New Note…', enabled: root !== null && !!currentRelative && canManageFiles && workspaceMode !== 'preview', action: startExtract },
-          { text: 'Merge This Note Into…', enabled: root !== null && !!currentRelative && canManageFiles && MARKDOWN_EXTENSIONS.includes(extname(currentRelative ?? '').toLowerCase()), action: startMerge },
+          { text: 'Merge This Note Into…', enabled: root !== null && !!currentRelative && canManageFiles && MARKDOWN_EXTENSIONS.includes(extname(currentRelative ?? '').toLowerCase()), action: () => startMerge() },
           { text: '&Open…', keys: 'Ctrl+O', action: () => void chooseAndOpen() },
           { text: 'Open &Folder…', keys: 'Ctrl+Alt+O', action: () => void chooseFolder() },
           { text: 'Open Metatrash S&pace…', keys: 'Ctrl+Alt+M', action: () => { spaceDialog = true; } },
@@ -6785,7 +6784,14 @@
   function onHostContextMenu(event: MouseEvent) {
     if (!editor) return;
     const selection = window.getSelection();
-    const selected = selection && !selection.isCollapsed && host.contains(selection.anchorNode) ? selection.toString() : '';
+    let selected = selection && !selection.isCollapsed && host.contains(selection.anchorNode) ? selection.toString() : '';
+    // In the editor the page's selection can be empty while text is selected (0.96.0): Chrome and Edge give the
+    // editor its own text input (EditContext), so the selection lives in the editor only. Without this the
+    // right-click showed the browser's menu, with no Cut, Copy, formatting or Extract.
+    if (!selected && (event.target as Element).closest?.('.cm-content')) {
+      const [a, b] = editor.getSourceSelection();
+      selected = editor.getMarkdown().slice(Math.min(a, b), Math.max(a, b));
+    }
     // Search works line by line, so a selection over several lines finds its first line.
     const find = selected.split(/\r?\n/).map(line => line.trim()).find(Boolean)?.slice(0, 200) ?? '';
     const link = linkFromEvent(event);
@@ -6796,7 +6802,16 @@
     const items: MenuEntry[] = [];
     const separate = () => { if (items.length && !('separator' in items[items.length - 1])) items.push({ separator: true }); };
     if (find) {
-      if (editable) items.push({ text: 'Cu&t', keys: 'Ctrl+X', action: () => { editor?.focus(); document.execCommand('cut'); } });
+      if (editable) items.push({ text: 'Cu&t', keys: 'Ctrl+X', action: () => {
+        // The editor's own selection (see above), cut through the editor, which works with EditContext too.
+        if (!editor) return;
+        const [a, b] = editor.getSourceSelection();
+        if (a === b) { editor.focus(); document.execCommand('cut'); return; }
+        void navigator.clipboard.writeText(editor.getMarkdown().slice(Math.min(a, b), Math.max(a, b))).then(() => {
+          editor?.replaceRanges([[Math.min(a, b), Math.max(a, b), '']]);
+          editor?.focus();
+        }, showError);
+      } });
       items.push({ text: '&Copy', keys: 'Ctrl+C', action: () => void navigator.clipboard.writeText(selected).catch(showError) });
       if (editable) items.push({ text: '&Paste', keys: 'Ctrl+V', action: () => void pasteText() });
       separate();
@@ -6811,7 +6826,7 @@
         items.push({ text: '&Link…', keys: 'Ctrl+K', action: format('link') });
         separate();
       }
-      if (editable && root && currentRelative && canManageFiles) items.push({ text: 'E&xtract to a New Note…', action: startExtract });
+      if (editable && root && currentRelative && canManageFiles) items.push({ text: 'E&xtract Selection to a New Note…', action: startExtract });
       separate();
       if (root) items.push({ text: `&Find ${quoted(find)} in Folder`, keys: 'Ctrl+Shift+F', action: () => void findInFolder(find) });
       items.push({ text: `Find ${quoted(find)} in &Document`, keys: 'Ctrl+F', action: () => void findBar?.open(find) });
@@ -7202,6 +7217,7 @@
         onCreateFolder={createFolder}
         onCreateLens={createLens}
         onPin={(relative, isFolder) => pinToggle({ kind: isFolder ? 'folder' : 'file', path: relative })}
+        onMerge={relative => startMerge(relative)}
         isPinned={(relative, isFolder) => pinIsPinned(pins, { kind: isFolder ? 'folder' : 'file', path: relative })}
         onRename={renameEntry}
         onMove={moveEntry}

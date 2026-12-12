@@ -115,6 +115,8 @@
     onRestore?: (file: DeletedFile) => void;
     /** Pins (0.94.0): pin or unpin a file or folder; `isPinned` says which are. */
     onPin?: (path: string, folder: boolean) => void;
+    /** Merge This Note Into… for a note (0.96.0): the website has no menu bar, so it is here too. */
+    onMerge?: (path: string) => void;
     isPinned?: (path: string, folder: boolean) => boolean;
     /** Several files and folders chosen with Alt+click (0.94.0): Move to… asks where, Delete asks once. */
     onMoveMany?: (items: { path: string; folder: boolean }[]) => Promise<void>;
@@ -126,7 +128,7 @@
     descriptions = [], reveal = null, onOpenSpace, emptyFolders = [], editable = true, locked = [],
     onCreateFolder, onCreateLens, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
     virtualFiles = {}, spaceName, onConvert, onUpload, onDropWhileReading, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName, onDropAcross,
-    deleted = [], showDeleted = false, onToggleDeleted, onRestore, onPin, isPinned, onMoveMany, onDeleteMany,
+    deleted = [], showDeleted = false, onToggleDeleted, onRestore, onPin, isPinned, onMerge, onMoveMany, onDeleteMany,
   }: Props = $props();
 
   /** The deleted files shown, by path: only while asked for, and never one that is back. */
@@ -928,6 +930,7 @@
       separate();
       if (onRename) items.push({ text: 'Ren&ame…', keys: 'F2', action: () => void startRename(node) });
       if (!node.folder && onDuplicate) items.push({ text: 'D&uplicate', action: () => onDuplicate(node.path) });
+      if (!node.folder && onMerge && /\.(md|markdown)$/i.test(node.path)) items.push({ text: 'M&erge This Note Into…', action: () => onMerge(node.path) });
       if (onDelete) items.push({ text: '&Delete', keys: 'Del', action: () => onDelete(node.path, node.folder) });
     }
     if (node) {
