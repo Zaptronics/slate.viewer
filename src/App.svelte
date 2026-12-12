@@ -1058,7 +1058,10 @@
       [f, await backend.files.read(joinPath(dir, f + SETTINGS_FILE)).then(d => d.text, () => null)] as const)));
     const found = templatesOf(texts, folder);
     const exists = (p: string) => folderTruncated || folderFiles.includes(p);
-    return { templates: found.templates.filter(exists), defaultTemplate: found.defaultTemplate && exists(found.defaultTemplate) ? found.defaultTemplate : '' };
+    // A template being moved (or a move rewriting the settings that name it) is offered from where it is going.
+    const templates = [...new Set(found.templates.map(afterMoves))].filter(exists);
+    const defaultTemplate = found.defaultTemplate ? afterMoves(found.defaultTemplate) : '';
+    return { templates, defaultTemplate: defaultTemplate && exists(defaultTemplate) ? defaultTemplate : '' };
   }
 
   /** The name a template's newName gives a file made now, or "". */
@@ -1306,6 +1309,18 @@
   /** While a rename or move looks for links to what it moves: what, and how to stop waiting. */
   let linkCheck = $state<{ what: string; cancel: () => void } | null>(null);
 
+  /** Renames and moves the server is still making: from -> to, relative to the root (0.96.0). */
+  const movesUnderWay = new Map<string, string>();
+
+  /** Where a path is once the moves under way land: a folder's settings can still name the old place. */
+  function afterMoves(relative: string): string {
+    for (const [from, to] of movesUnderWay) {
+      if (relative === from) return to;
+      if (relative.startsWith(from + '/')) return to + relative.slice(from.length);
+    }
+    return relative;
+  }
+
   /** The Files list shows a rename or move at once, before the listing behind it comes back (0.68.1). */
   function showMoved(relative: string, target: string) {
     const moved = (f: string) => (f === relative || f.startsWith(relative + '/') ? target + f.slice(relative.length) : f);
@@ -1366,26 +1381,29 @@
     const updateLinks = await askUpdateLinks(from, relative, isFolder);
     if (updateLinks === null) return null;
     const released = await releaseDocument(from);
-    // The new name shows while the server moves it (0.68.1), and goes back if the move fails.
+    // The new name shows while the server moves it (0.68.1), and goes back if the move fails. Pins follow
+    // at once too, and a folder's templates are looked for at the new place meanwhile (0.96.0): both
+    // waited for the server, which on a big space took seconds after Files already showed the move.
     showMoved(relative, target);
+    const pinsBefore = pins;
+    if (pins.length) savePins(movePinned(pins, relative, target));
+    movesUnderWay.set(relative, target);
     try {
       await backend.files.rename(from, to, updateLinks);
     } catch (error) {
       showMoved(target, relative);
+      if (root && pins !== pinsBefore) savePins(movePinned(pins, target, relative));
       if (released && path) watch(path);
       await showError(error);
       return null;
+    } finally {
+      movesUnderWay.delete(relative);
     }
     const moved = (file: string) => (within(file, from) ? to + file.slice(from.length) : file);
     history = history.map(moved);
     forward = forward.map(moved);
     for (const entry of recentFileList.list()) {
       if (within(entry.path, from)) { recentFileList.forget(entry.path); recentFileList.remember(moved(entry.path)); }
-    }
-    if (root && pins.length) {
-      const a = relativeIn(root, from);
-      const b = relativeIn(root, to);
-      if (a !== null && b !== null) savePins(movePinned(pins, a, b));
     }
     recent = recentFileList.list();
     if (released && path) {
@@ -6846,6 +6864,16 @@
       else if (event.shiftKey) findBar.previous();
       else findBar.next();
       return;
+    }
+    // F2 renames in Files even when the keyboard focus isn't on its row (0.96.0): a row with the focus
+    // handles it itself; from the document or the page it renames the open file. Not in a box being typed in.
+    if (event.key === 'F2' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && filesSection && !event.defaultPrevented) {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest?.('input, textarea, select, .row')) {
+        event.preventDefault();
+        void filesSection.renameCurrent();
+        return;
+      }
     }
     // Picking a suggestion from a list (a datalist) sends a keydown with no key (0.56.1).
     const key = (event.key ?? '').toLowerCase();

@@ -693,10 +693,20 @@ export const backend: Backend = {
     rename: async (from, to, updateLinks) => {
       const a = locate(from), b = locate(to);
       let out: Mutation & { folder?: { path: string }; links?: { updated?: string[] } };
+      const spaceState = async () => (await call<ListResult>('GET', spaceUrl(a.space, 'files', { limit: 1 }))).state;
+      const move = (state: string) => call<Mutation & { folder?: { path: string }; links?: { updated?: string[] } }>('POST', spaceUrl(a.space, 'move'),
+        { from: a.rel, to: b.rel, ifInState: state, strict: false, ...(updateLinks ? { updateLinks: true } : {}) });
       try {
-        const state = relinked.has(from) ? (await call<ListResult>('GET', spaceUrl(a.space, 'files', { limit: 1 }))).state : await stateFor(from);
-        const body = { from: a.rel, to: b.rel, ifInState: state, strict: false, ...(updateLinks ? { updateLinks: true } : {}) };
-        out = await call<Mutation & { folder?: { path: string }; links?: { updated?: string[] } }>('POST', spaceUrl(a.space, 'move'), body);
+        try {
+          out = await move(relinked.has(from) ? await spaceState() : await stateFor(from));
+        } catch (error) {
+          // A move keeps the file's text whatever it is, so a file that changed since this page read it
+          // moves as it is now (0.96.0). Mostly the change was this person's own: autosave and live editing
+          // write the open note to the space as they type, after the state this page holds for it, and
+          // moving a note just edited was refused as "changed in the space".
+          if (!(error instanceof SiteError && error.code === 'state_mismatch')) throw error;
+          out = await move(await spaceState());
+        }
       } catch (error) {
         if (error instanceof SiteError && error.status === 404 && await folderAt(from)) throw new Error('This server can\'t rename or move folders yet. Move the files in it instead.');
         if (error instanceof SiteError && error.code === 'state_mismatch') {

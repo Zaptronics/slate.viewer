@@ -539,6 +539,24 @@
     input?.select();
   }
 
+  /**
+   * F2 when the keyboard focus isn't on a row (0.96.0): renames the row clicked last, or else the open file.
+   * The row itself handles F2 when it has the focus; this is for when the focus went elsewhere (the document, the
+   * page), so F2 still does what the menu says. False when there is nothing here to rename.
+   */
+  export async function renameCurrent(): Promise<boolean> {
+    if (!onRename) return false;
+    const key = lastClicked && existingKeys.has(lastClicked) ? lastClicked : current;
+    if (!key) return false;
+    const { path, folder } = itemOf(key);
+    const node: Node = { name: path.split('/').pop() ?? path, path, folder, children: [] };
+    if (!canChange(node)) return false;
+    expandTo(parentOf(path));
+    await tick();
+    await startRename(node);
+    return renaming !== null;
+  }
+
   /** After a folder moved: keeps it (and the folders in it) open at the new place. */
   function followFolder(from: string, to: string) {
     const next = new Set<string>();
@@ -580,11 +598,14 @@
   }
 
   // ---- Choosing several (0.94.0) -------------------------------------------------
-  // Alt+click adds or takes away a file or folder; Shift+click, once something is chosen, takes in
-  // every row between (otherwise Shift+click still opens a new window). A plain click starts over.
+  // Alt+click adds or takes away a file or folder; Shift+click chooses every row from the last one clicked
+  // (or the open file) to this one, as Explorer does (0.96.0; before, Shift+click opened a new window unless
+  // something was already chosen). A plain click starts over. A new window: middle-click or right-click.
 
   let selected = $state<Set<string>>(new Set());
   let anchor: string | null = null;
+  /** The row clicked last without Shift or Alt: where a Shift+click range starts when nothing is chosen. */
+  let lastClicked: string | null = null;
   let treeEl = $state<HTMLElement>();
   const itemOf = (key: string) => ({ path: key.replace(/\/$/, ''), folder: key.endsWith('/') });
   const selectedItems = $derived([...selected].map(itemOf));
@@ -608,7 +629,7 @@
     const kept = [...untrack(() => selected)].filter(k => keys.has(k));
     if (kept.length !== untrack(() => selected).size) selected = new Set(kept);
   });
-  $effect(() => { void root; selected = new Set(); anchor = null; });
+  $effect(() => { void root; selected = new Set(); anchor = null; lastClicked = null; });
 
   /** The rows on screen, top to bottom, by keyOf. */
   const visibleKeys = () => Array.from(treeEl?.querySelectorAll<HTMLElement>('[data-key]') ?? []).map(e => e.dataset.key!);
@@ -633,15 +654,19 @@
       toggleSelected(key);
       return true;
     }
-    if (event.shiftKey && selected.size && anchor) {
+    if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       const keys = visibleKeys();
-      const a = keys.indexOf(anchor), b = keys.indexOf(key);
-      if (a < 0 || b < 0) { toggleSelected(key); return true; }
-      selected = new Set([...selected, ...keys.slice(Math.min(a, b), Math.max(a, b) + 1)]);
+      const from = [anchor, lastClicked, current].find(k => k && keys.includes(k)) ?? key;
+      const a = keys.indexOf(from), b = keys.indexOf(key);
+      if (b < 0) { toggleSelected(key); return true; }
+      // Explorer: the range replaces what was chosen, and its start stays put for the next Shift+click.
+      selected = new Set(keys.slice(Math.min(a, b), Math.max(a, b) + 1));
+      anchor = from;
       return true;
     }
     if (selected.size) clearSelection();
+    lastClicked = key;
     return false;
   }
 
