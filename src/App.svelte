@@ -6728,6 +6728,8 @@
         showReadyToast: false,
         attachmentHandler: handleAttachments,
         resolveUrl,
+        // Collumii's own pictures and videos load at once; any other site's wait for a click (Slate 0.37.1).
+        trustedOrigins: [DEFAULT_SERVER],
         wikiHost,
         slashHost,
         outlinePanel: false,
