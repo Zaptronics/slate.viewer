@@ -4,8 +4,8 @@
   import { backend, capabilities } from './backend';
   import MenuBar from './MenuBar.svelte';
   import SpacePicker from './SpacePicker.svelte';
-  import { pickerSession } from './siteSpaces';
-  import { forgetPlace, goingHome } from './site';
+  import { pickerSession, type OtherAccount } from './siteSpaces';
+  import { forgetAccountPlace, forgetAllPlaces, goingHome, placeAfterSwitch } from './site';
   import { customTitleBar, type MenuItem } from './menu';
   import type { ThemePref } from './prefs';
   import type { WorkingFile } from './backend';
@@ -126,17 +126,90 @@
     picker = picker ? null : (event.currentTarget as HTMLElement).getBoundingClientRect();
   }
 
-  /** Signs this browser out (POST /api/v1/site/logout with the session's token), then home. */
+  /**
+   * Signs this browser out of every account signed in here (POST /api/v1/site/logout with the
+   * session's token; Metatrash 0.137.0 signs them all out, like Google), then home.
+   */
   async function signOut() {
     accountOpen = false;
     try {
       const { csrf } = await pickerSession();
       const res = await fetch('/api/v1/site/logout', { method: 'POST', headers: csrf ? { 'X-Metatrash-CSRF': csrf } : {}, credentials: 'same-origin' });
-      if (res.ok) forgetPlace();
+      if (res.ok) forgetAllPlaces();
       location.href = res.ok ? '/' : '/account';
     } catch {
       location.href = '/account';
     }
+  }
+
+  // ---- Several accounts in one browser (0.95.0, Metatrash 0.137.0) -------------------------------
+
+  /** The browser's other signed-in accounts, read each time the menu opens; null until known. */
+  let others = $state<OtherAccount[] | null>(null);
+  let maxAccounts = $state(5);
+  /** The account being switched to or signed out, while the request is out. */
+  let busy = $state('');
+  let accountError = $state('');
+
+  async function loadAccounts() {
+    accountError = '';
+    try {
+      const found = await pickerSession();
+      others = found.accounts ?? [];
+      if (found.maxAccounts) maxAccounts = found.maxAccounts;
+    } catch {
+      others = [];
+    }
+  }
+
+  /** POST /api/v1/site/accounts/<action> for one account of this browser. */
+  async function accountAction(action: 'switch' | 'signout', name: string): Promise<{ signedIn: boolean; account?: string } | null> {
+    busy = name;
+    accountError = '';
+    try {
+      const { csrf } = await pickerSession();
+      const res = await fetch(`/api/v1/site/accounts/${action}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-Metatrash-CSRF': csrf } : {}) },
+        body: JSON.stringify({ account: name }),
+      });
+      if (!res.ok) {
+        const problem = await res.json().catch(() => null);
+        accountError = problem?.detail ?? problem?.title ?? `The site answered ${res.status}.`;
+        if (res.status === 404) void loadAccounts();
+        return null;
+      }
+      return await res.json();
+    } catch {
+      accountError = "Couldn't reach the site. Try again in a moment.";
+      return null;
+    } finally {
+      busy = '';
+    }
+  }
+
+  /**
+   * Uses another account: the server swaps which session the pages use, then the page that
+   * account had open last opens, as signing in does (Dave 2026-12-12), or the home page.
+   */
+  async function switchTo(name: string) {
+    if (busy) return;
+    const done = await accountAction('switch', name);
+    if (!done) return;
+    accountOpen = false;
+    location.href = placeAfterSwitch(name);
+  }
+
+  /** Signs one account out of this browser; signing out the one in use hands over to the last used. */
+  async function signOutOne(name: string) {
+    if (busy) return;
+    const done = await accountAction('signout', name);
+    if (!done) return;
+    forgetAccountPlace(name);
+    if (name !== account) { void loadAccounts(); return; }
+    accountOpen = false;
+    location.href = done.signedIn && done.account ? placeAfterSwitch(done.account) : '/';
   }
 
   function closeAccount(event: PointerEvent) {
@@ -364,7 +437,7 @@
             aria-label={todo ? `Your account, ${todo} waiting for you` : 'Your account'}
             aria-haspopup="menu"
             aria-expanded={accountOpen}
-            onclick={() => { picker = null; themeOpen = false; accountOpen = !accountOpen; }}
+            onclick={() => { picker = null; themeOpen = false; accountOpen = !accountOpen; if (accountOpen) void loadAccounts(); }}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8a4 4 0 0 0 0 8zM4 20a8 8 0 0 1 16 0" /></svg>
             {#if todo}<span class="count" aria-hidden="true">{todo > 99 ? '99+' : todo}</span>{/if}
@@ -374,6 +447,28 @@
               {#if account}
                 <div class="signed"><span class="dropdown-sub">Signed in as</span><strong>{account}</strong></div>
               {/if}
+              {#if others && others.length}
+                <div class="dropdown-label">Switch account</div>
+                {#each others as other (other.account)}
+                  <div class="other-account">
+                    <button role="menuitem" class="dropdown-row" disabled={!!busy} title={`Use ${other.account}: opens the page it was on last`} onclick={() => void switchTo(other.account)}>
+                      <span class="dropdown-tick menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8a4 4 0 0 0 0 8zM4 20a8 8 0 0 1 16 0" /></svg></span>
+                      <span class="dropdown-what"><span>{busy === other.account ? 'Switching…' : other.account}</span><span class="dropdown-sub">{other.email}</span></span>
+                    </button>
+                    <button class="signout-one" disabled={!!busy} title={`Sign out of ${other.account} in this browser`} aria-label={`Sign out of ${other.account}`} onclick={() => void signOutOne(other.account)}>Sign out</button>
+                  </div>
+                {/each}
+              {/if}
+              {#if accountError}<p class="account-error" role="alert">{accountError}</p>{/if}
+              {#if others && others.length + 1 < maxAccounts}
+                <a role="menuitem" class="dropdown-row" href="/login/another" title="Sign in to another account too; this one stays signed in" onclick={() => (accountOpen = false)}>
+                  <span class="dropdown-tick menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 12a4 4 0 1 0 0-8a4 4 0 0 0 0 8zM2 20a8 8 0 0 1 13-6.2M19 14v6M16 17h6" /></svg></span>
+                  <span class="dropdown-what"><span>Add another account</span><span class="dropdown-sub">Stay signed in to both</span></span>
+                </a>
+              {:else if others}
+                <div class="dropdown-row full"><span class="dropdown-tick"></span><span class="dropdown-sub">{maxAccounts} accounts signed in, the most one browser holds. Sign one out to add another.</span></div>
+              {/if}
+              <hr />
               {#if todo && todoSpaces.length}
                 <div class="dropdown-label">Waiting for you</div>
                 <div class="waiting-list">
@@ -399,8 +494,13 @@
                 <span class="dropdown-tick menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6a3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3a1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8a1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg></span><span class="dropdown-what"><span>Settings</span><span class="dropdown-sub">Your spaces, sharing and account</span></span>
               </a>
               <hr />
+              {#if others && others.length}
+                <button role="menuitem" class="dropdown-row" disabled={!!busy} title={`Sign out of ${account} only; ${others[0].account} takes over`} onclick={() => void signOutOne(account)}>
+                  <span class="dropdown-tick"></span><span class="dropdown-what">Sign out of {account}</span>
+                </button>
+              {/if}
               <button role="menuitem" class="dropdown-row" onclick={() => void signOut()}>
-                <span class="dropdown-tick"></span><span class="dropdown-what">Sign out</span>
+                <span class="dropdown-tick"></span><span class="dropdown-what">{others && others.length ? 'Sign out of all accounts' : 'Sign out'}</span>
               </button>
             </div>
           {/if}
@@ -533,6 +633,17 @@
   .account-menu a.waiting { cursor: pointer; }
   .red-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #d93025; vertical-align: 1px; }
   .account-menu div.waiting:hover { background: none; }
+  /* Several accounts (0.95.0): each other account, with its own Sign out beside it. */
+  .other-account { display: flex; align-items: center; gap: 4px; }
+  .other-account > .dropdown-row { flex: 1; min-width: 0; }
+  .signout-one {
+    flex: none; height: 24px; padding: 0 8px; margin-right: 6px; font: inherit; font-size: 11px; cursor: pointer;
+    color: var(--side-fg); background: none; border: 1px solid var(--side-border); border-radius: 12px;
+  }
+  .signout-one:hover:not(:disabled) { background: var(--side-hover); }
+  .account-error { margin: 4px 10px; color: #d93025; font-size: 12px; }
+  .account-menu .full { cursor: default; white-space: normal; }
+  .account-menu .full:hover { background: none; }
   .who { position: relative; }
   .count {
     position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box;

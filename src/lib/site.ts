@@ -95,18 +95,28 @@ const placeAddress = (address: string) => address === '/' || /^\/(spaces|docs)\/
  */
 let remembering: boolean | null = null;
 let waitingPlace: string | null = null;
+/**
+ * The signed-in account (0.95.0): each account of the browser also keeps its own last place, so
+ * switching accounts opens the page that account was on, as signing in does.
+ */
+let placeAccount = '';
+const accountPlace = (account: string) => `${LAST_PLACE}:${account}`;
 
 /** Notes the address of the open file, so metatrash.com opens it again next time. */
 function rememberPlace(address: string) {
   if (!placeAddress(address)) return;
   if (remembering === null) { waitingPlace = address; return; }
   if (!remembering) return;
-  try { localStorage.setItem(LAST_PLACE, address); } catch { /* private window: nothing remembered */ }
+  try {
+    localStorage.setItem(LAST_PLACE, address);
+    if (placeAccount) localStorage.setItem(accountPlace(placeAccount), address);
+  } catch { /* private window: nothing remembered */ }
 }
 
-/** The page found out whether it is signed in: remember places from now on only if it is. */
-export function rememberPlacesWhile(signedIn: boolean) {
+/** The page found out whether it is signed in, and as whom: remember places from now on only if it is. */
+export function rememberPlacesWhile(signedIn: boolean, account = '') {
   remembering = signedIn;
+  placeAccount = signedIn ? account : '';
   const waiting = waitingPlace;
   waitingPlace = null;
   if (waiting) rememberPlace(waiting);
@@ -115,6 +125,35 @@ export function rememberPlacesWhile(signedIn: boolean) {
 /** Forgets the last place (signing out: the next person on this browser starts at the home page). */
 export function forgetPlace() {
   try { localStorage.removeItem(LAST_PLACE); } catch { /* nothing remembered */ }
+}
+
+/** Signing out of every account: forgets each account's own last place too (0.95.0). */
+export function forgetAllPlaces() {
+  try {
+    for (const key of Object.keys(localStorage)) if (key === LAST_PLACE || key.startsWith(`${LAST_PLACE}:`)) localStorage.removeItem(key);
+  } catch { /* nothing remembered */ }
+}
+
+/** Signing out of one account of several: forgets that account's last place (0.95.0). */
+export function forgetAccountPlace(account: string) {
+  try { localStorage.removeItem(accountPlace(account)); } catch { /* nothing remembered */ }
+}
+
+/**
+ * Switched to another account (0.95.0): where to go now, the page that account had open last
+ * (signing in opens it the same way), or the home page. The browser-wide last place becomes that
+ * account's, so the home page doesn't send it to the page of the account it left.
+ */
+export function placeAfterSwitch(account: string): string {
+  try {
+    const last = localStorage.getItem(accountPlace(account));
+    if (last && placeAddress(last) && last !== '/') {
+      localStorage.setItem(LAST_PLACE, last);
+      return last;
+    }
+    localStorage.removeItem(LAST_PLACE);
+  } catch { /* nothing remembered */ }
+  return '/';
 }
 
 /** The home page link was clicked: show the home page this once instead of the last place. */

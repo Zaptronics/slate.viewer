@@ -6938,7 +6938,7 @@
         const who = text ? JSON.parse(text) : null;
         signedIn = who?.signedIn === true;
         account = typeof who?.account === 'string' ? who.account : '';
-        rememberPlacesWhile(signedIn);
+        rememberPlacesWhile(signedIn, account);
         if (signedIn) void pickerSession().then(found => { siteSession = found; }, () => {});
       }, () => rememberPlacesWhile(false));
       const phone = matchMedia('(max-width: 800px)');

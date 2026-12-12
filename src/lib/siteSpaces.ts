@@ -26,7 +26,16 @@ export interface PickerSession {
   docs?: string;
   /** The docs' space (owner/slug, Metatrash 0.111.1): listed under Help only, never as visited. */
   docsSpace?: string;
+  /**
+   * The other accounts signed in in this browser (Metatrash 0.137.0), which the account menu
+   * switches to, and how many accounts one browser may hold, the one in use included.
+   */
+  accounts?: OtherAccount[];
+  maxAccounts?: number;
 }
+
+/** Another account signed in in this browser (Metatrash 0.137.0). */
+export interface OtherAccount { account: string; email: string }
 
 export async function pickerSession(): Promise<PickerSession> {
   const res = await fetch('/api/v1/site/session', { credentials: 'same-origin' });
