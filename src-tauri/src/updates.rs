@@ -161,7 +161,7 @@ async fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
 /// is installed only from an `mtsync.json` one of them signed (`mtsync.json.sig`), on every
 /// platform: on macOS and Linux nothing else says who made the program (security audit 2026-12-03,
 /// F-03). A second key can be listed while the key is being changed.
-const MANIFEST_KEYS: &[&str] = &[];
+const MANIFEST_KEYS: &[&str] = &["qwg0gl36wDNHlJ1cHciqG+YU5SP0kt5t+SU3AFD76jk="];
 
 /// Checks `sig` (base64, as in `mtsync.json.sig`) against `body` with any of `keys`.
 fn manifest_signed(body: &[u8], sig: &str, keys: &[&str]) -> bool {
