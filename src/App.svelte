@@ -71,7 +71,7 @@
     answerKeyName, answerKeyText, clearDraft, fetchAccountTodo, fetchReceipt, fetchReceipts, loadDraft, parseFiledCopy, reusableAnswers, reviewCopy,
     saveDraft, submitForm, todoWords, type AccountReceipt, type AccountTodo, type FiledCopy, type FormDraft, type Receipt, type Review, needsInfo } from './lib/forms';
   import ReviewBanner from './lib/ReviewBanner.svelte';
-  import { fillTemplate, formatTemplateDate, isFormTemplate, localClock, newFileText, stripTemplateKeys, suggestedName, templateLabel, templatesOf } from './lib/templates';
+  import { fillTemplate, formatTemplateDate, isFormTemplate, localClock, newFileText, stripTemplateKeys, suggestedName, templateLabel, templatesOf, useTemplateIn } from './lib/templates';
   import { SETTINGS_FILE, effectiveSettings, folderChain, frozenKeys, pageFooter, parseObject, printImage, publishText, toSavedVersion } from './lib/folderSettings';
   import { renderFooter } from './lib/footer';
   import { fadeTheme } from './lib/themeFade';
@@ -5696,6 +5696,54 @@
     },
   };
 
+  /**
+   * A template's "Use for a Folder…" (0.93.0): pick a folder; its new notes then start from the
+   * template (full path `template`) and its notes show the template's fields.
+   */
+  async function pickTemplateFolder(template: string | null) {
+    const dir = root;
+    const relative = dir && template ? relativeIn(dir, template) : null;
+    if (!dir || relative === null) {
+      await message('Open the template from a folder or a space first: its folders are the ones it can be used for.', { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    if (!canManageFiles) { await refuseReadOnly(); return; }
+    const folders = [...new Set([...emptyFolders.map(f => f.replace(/\/?$/, '/')), ...folderFiles.filter(f => f.includes('/')).map(f => f.slice(0, f.lastIndexOf('/') + 1))])]
+      .filter(f => !f.split('/').some(part => part.startsWith('.')))
+      .sort();
+    const own = relative.includes('/') ? relative.slice(0, relative.lastIndexOf('/') + 1) : '';
+    palette = {
+      kind: 'pick', label: 'Use template for a folder', placeholder: `Folder whose new notes start from ${templateLabel(relative)}…`, empty: 'No folders',
+      commands: [
+        ...folders.map(f => ({ id: `use-template/${f}`, title: f, group: f === own ? 'now' : '', enabled: true, run: () => void useTemplateFor(f, relative) })),
+        { id: 'use-template/', title: 'The top of the space', group: '', enabled: true, run: () => void useTemplateFor('', relative) },
+      ],
+    };
+  }
+
+  /** Makes `template` (relative) the template of `folder` (relative, "" or ending in /): its settings get defaultTemplate and templates. */
+  async function useTemplateFor(folder: string, template: string) {
+    const dir = root;
+    if (!dir) return;
+    try {
+      // The folder's settings file: .mt.json, or an older .metatrash.json still there (desktop).
+      let path = joinPath(dir, folder + SETTINGS_FILE);
+      let text = await backend.files.read(path).then(d => d.text, () => null);
+      if (text === null) {
+        const older = joinPath(dir, folder + '.metatrash.json');
+        const old = await backend.files.read(older).then(d => d.text, () => null);
+        if (old !== null) { path = older; text = old; }
+      }
+      await backend.files.write(path, useTemplateIn(text, template, folder === ''), false);
+      void loadDescriptions();
+      void refreshFolder();
+      const where = folder ? folder.replace(/\/$/, '') : 'the top of the space';
+      await message(`New notes in ${where} now start from ${templateLabel(template)}, and its notes show the template's fields.`, { title: 'Slate Viewer', kind: 'info' });
+    } catch (error) {
+      await showError(error);
+    }
+  }
+
   /** Daily Notes Folder: where Today's note goes, picked from the folders there or typed. */
   function pickDailyFolder() {
     const folders = [...new Set([DEFAULT_DAILY_FOLDER, ...emptyFolders.map(f => f.replace(/\/?$/, '/')), ...folderFiles.filter(f => f.includes('/')).map(f => f.slice(0, f.lastIndexOf('/') + 1))])]
@@ -5841,17 +5889,51 @@
     if (!dir) { await message('Open a folder or a space first.', { title: 'Slate Viewer', kind: 'info' }); return; }
     if (!canManageFiles) { await refuseReadOnly(); return; }
     const folder = docFolder() ?? '';
-    const full = joinPath(dir, lensPlace(folder).path);
+    const place = lensPlace(folder);
+    const full = joinPath(dir, place.path);
     try {
-      if (!(await backend.files.read(full).then(() => true, () => false))) {
-        // Columns from the folder's templates and what its notes use; without an answer, just names.
-        const info = await (backend.sync.properties?.(folder ? joinPath(dir, folder) : dir) ?? Promise.resolve(null)).catch(() => null);
-        await backend.files.write(full, lensText(folder, info), false);
-        await refreshFolder();
-      }
-      await openDocument(full);
+      // The folder's lens is already there: open it rather than make another.
+      if (await backend.files.read(full).then(() => true, () => false)) { await openDocument(full); return; }
+      // Otherwise the name box, like New File's, where the lens goes (0.93.0).
+      lensTarget = folder;
+      revealSection('files');
+      await tick();
+      const at = place.path.includes('/') ? place.path.slice(0, place.path.lastIndexOf('/')) : '';
+      await filesSection?.startLens(at, place.title, folder ? `${folder.replace(/\/+$/, '')}/` : 'the top of the space');
     } catch (error) {
       await showError(error);
+    }
+  }
+
+  /** The folder (relative) the lens being named will show. */
+  let lensTarget = '';
+
+  /** The name box's Enter for a lens: writes it in `relativeFolder` and opens it. */
+  async function createLens(name: string, relativeFolder: string): Promise<boolean> {
+    const dir = root;
+    if (!dir) return false;
+    const title = name.trim().replace(/\.md$/i, '').trim();
+    if (!title) return false;
+    if (/[\\/]/.test(title)) { await message('A lens name can\'t have / or \\ in it.', { title: 'Slate Viewer', kind: 'warning' }); return false; }
+    const relative = (relativeFolder ? `${relativeFolder}/` : '') + `${title}.md`;
+    const problem = openedSpace ? spacePathProblem(relative) : null;
+    if (problem) { await message(problem, { title: 'Slate Viewer', kind: 'warning' }); return false; }
+    const full = joinPath(dir, relative);
+    try {
+      if (await backend.files.read(full).then(() => true, () => false)) {
+        await message(`${title}.md is already in ${relativeFolder ? `${relativeFolder}/` : 'the top of the space'}. Choose another name.`, { title: 'Slate Viewer', kind: 'info' });
+        return false;
+      }
+      const folder = lensTarget;
+      // Columns from the folder's templates and what its notes use; without an answer, just names.
+      const info = await (backend.sync.properties?.(folder ? joinPath(dir, folder) : dir) ?? Promise.resolve(null)).catch(() => null);
+      await backend.files.write(full, lensText(folder, info, title), false);
+      showMade(relative, 'file');
+      await openDocument(full);
+      return true;
+    } catch (error) {
+      await showError(error);
+      return false;
     }
   }
 
@@ -6655,6 +6737,7 @@
           person: () => cardPerson,
           open: relative => { void openFromFolder(relative).catch(showError); },
           changed: () => { kickActivity(); void refreshFolder(); },
+          useTemplate: () => { void pickTemplateFolder(path); },
         }),
         outlineOpen: sections.outline,
       });
@@ -6807,6 +6890,7 @@
               editable={canManageFiles}
               locked={lockedFiles}
               onCreateFolder={createFolder}
+              onCreateLens={createLens}
               onRename={renameEntry}
               onMove={moveEntry}
               onDuplicate={relative => void duplicateEntry(relative)}

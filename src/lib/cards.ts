@@ -5,7 +5,7 @@
 
 import { backend } from './backend';
 import { dirname, joinPath } from './paths';
-import { changeNoteProperties } from './lens';
+import { changeNoteProperties, oneAtATime } from './lens';
 import type { SlateCardHost, SlateCardQuery, SlateCardQueryResult, SlateNoticeStatus, SlatePropertyInfo, SlatePropertyValue, SlateProperties } from '../../public/slate/slate-editor';
 
 export type { SlateCardQuery as CardQuery, SlateCardQueryResult as CardQueryResult, SlateNoticeStatus as NoticeStatus };
@@ -24,6 +24,8 @@ export interface CardHostContext {
   open(relative: string): void;
   /** A lens changed this note (a full path): the app refreshes what it shows of it. */
   changed?(full: string): void;
+  /** The open note is a template: "Use for a Folder…" (0.93.0) asks which folder uses it. */
+  useTemplate?(): void;
 }
 
 /** A card's file as a full path, refused when it would leave the open folder. */
@@ -91,21 +93,24 @@ export function cardHost(ctx: CardHostContext): SlateCardHost {
     open(relative: string) {
       ctx.open(relative);
     },
+    ...(ctx.useTemplate ? { useTemplate: () => ctx.useTemplate!() } : {}),
     // Typed properties (0.89.0, Slate 0.36.0, Metatrash 0.132.0): for the open note's panel ('./')
     // and a lens grid's folder.
     async properties(source: string): Promise<SlatePropertyInfo | null> {
       if (!sync.properties || !ctx.dashboard() || !ctx.root()) return null;
       return sync.properties(resolve(ctx, source));
     },
+    // Changes to one note go one after another (0.93.0): quick clicks on a lens used to save
+    // from the same reading and the second was refused as "changed on the server".
     async setProperties(file: string, set: Record<string, SlatePropertyValue>, remove?: string[]) {
       const full = rowFile(ctx, file);
       const open = ctx.dashboard();
       if (open && samePath(open, full)) throw new Error('This note is open here: change its properties in its own Properties panel.');
-      await changeNoteProperties(full, set, remove ?? [], {
+      await oneAtATime(full, () => changeNoteProperties(full, set, remove ?? [], {
         read: path => backend.files.read(path),
         write: (path, text, hasBom) => backend.files.write(path, text, hasBom),
         recheck: backend.capabilities.kind === 'desktop',
-      }, slateProperties());
+      }, slateProperties()));
       ctx.changed?.(full);
     },
   };

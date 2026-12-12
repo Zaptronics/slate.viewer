@@ -47,8 +47,10 @@ export function lensColumns(info: LensInfo | null): string[] {
 }
 
 /** The lens note's text. */
-export function lensText(folder: string, info: LensInfo | null): string {
+export function lensText(folder: string, info: LensInfo | null, name?: string): string {
   const place = lensPlace(folder);
+  // A name chosen in the name box (0.93.0) titles the note and its card.
+  if (name?.trim()) place.title = name.trim();
   const where = folder.replace(/\/+$/, '') || 'the top of this space';
   const columns = lensColumns(info);
   return [
@@ -85,10 +87,37 @@ export async function changeNoteProperties(
   io: { read(path: string): Promise<{ text: string; hasBom: boolean }>; write(path: string, text: string, hasBom: boolean): Promise<void>; recheck: boolean },
   helpers: { set(text: string, set?: Record<string, PropertyValue>, remove?: string[]): string },
 ): Promise<boolean> {
-  const doc = await io.read(full);
-  const text = helpers.set(doc.text, set, remove);
-  if (text === doc.text) return false;
-  if (io.recheck && (await io.read(full)).text !== doc.text) throw new Error('That note changed while it was being saved. Try again.');
-  await io.write(full, text, doc.hasBom);
-  return true;
+  // Only the keys asked for change, so when the note changed meanwhile (someone else saved it,
+  // 0.93.0) the change is made again on the newer text once, instead of refused.
+  for (let attempt = 0; ; attempt++) {
+    const doc = await io.read(full);
+    const text = helpers.set(doc.text, set, remove);
+    if (text === doc.text) return false;
+    try {
+      if (io.recheck && (await io.read(full)).text !== doc.text) {
+        const changed = new Error('That note changed while it was being saved. Try again.');
+        changed.name = 'SaveConflict';
+        throw changed;
+      }
+      await io.write(full, text, doc.hasBom);
+      return true;
+    } catch (error) {
+      if (attempt === 0 && error instanceof Error && error.name === 'SaveConflict') continue;
+      throw error;
+    }
+  }
+}
+
+/** Each note's last property change, so the next one waits for it (keyed by lower-case path). */
+const pendingChanges = new Map<string, Promise<unknown>>();
+
+/** Runs `job` after any earlier job for the same note has finished, whether or not it worked. */
+export function oneAtATime<T>(full: string, job: () => Promise<T>): Promise<T> {
+  const key = full.replace(/\\/g, '/').toLowerCase();
+  const before = pendingChanges.get(key) ?? Promise.resolve();
+  const run = before.catch(() => undefined).then(job);
+  const settled = run.catch(() => undefined);
+  pendingChanges.set(key, settled);
+  settled.then(() => { if (pendingChanges.get(key) === settled) pendingChanges.delete(key); });
+  return run;
 }

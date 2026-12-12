@@ -60,12 +60,45 @@ test('changeNoteProperties: writes the rewrite, keeps the BOM, skips no-ops, ref
   assert.deepEqual(writes, [['/s/Jobs/a.md', '---\nstatus: done\n---\n# A\n', true]]);
   assert.equal(await lens.changeNoteProperties('/s/Jobs/a.md', { status: 'done' }, [], io(true), helpers), false, 'no change, no write');
   assert.equal(writes.length, 1);
-  // The desktop reads again before writing: a note changed meanwhile is refused.
+  // The desktop reads again before writing: a note changed meanwhile gets the change made again
+  // on its newer text once (0.93.0); changing again during that second try is refused.
   const racing = io(true);
   const read = racing.read;
   let n = 0;
   racing.read = async p => (++n === 2 ? { text: 'changed', hasBom: false } : read(p));
-  await assert.rejects(lens.changeNoteProperties('/s/Jobs/a.md', { status: 'open' }, [], racing, helpers), /changed while/);
-  assert.equal(writes.length, 1);
+  assert.equal(await lens.changeNoteProperties('/s/Jobs/a.md', { status: 'open' }, [], racing, helpers), true);
+  assert.equal(writes.length, 2);
+  assert.equal(files.get('/s/Jobs/a.md').text, '---\nstatus: open\n---\n# A\n');
+  const busy = io(true);
+  const busyRead = busy.read;
+  let m = 0;
+  busy.read = async p => (++m % 2 === 0 ? { text: 'changed', hasBom: false } : busyRead(p));
+  await assert.rejects(lens.changeNoteProperties('/s/Jobs/a.md', { status: 'done' }, [], busy, helpers), /changed while/);
+  assert.equal(writes.length, 2);
+  // The website's refused save (a 409 from ifInState) is retried the same way.
+  let refusals = 1;
+  const web = io(false);
+  const webWrite = web.write;
+  web.write = async (p, text, hasBom) => {
+    if (refusals-- > 0) { const e = new Error('a.md changed on the server while you were editing.'); e.name = 'SaveConflict'; throw e; }
+    return webWrite(p, text, hasBom);
+  };
+  assert.equal(await lens.changeNoteProperties('/s/Jobs/a.md', { status: 'done' }, [], web, helpers), true);
+  assert.equal(writes.length, 3);
   assert.ok(reads > 0);
+});
+
+test('oneAtATime: changes to one note wait for each other, other notes do not', async () => {
+  const order = [];
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const a1 = lens.oneAtATime('/s/Jobs/A.md', async () => { order.push('a1 start'); await gate; order.push('a1 end'); throw new Error('a1 failed'); });
+  const a2 = lens.oneAtATime('/s/jobs/a.md', async () => { order.push('a2'); return 2; });
+  const b = lens.oneAtATime('/s/Jobs/b.md', async () => { order.push('b'); return 'b'; });
+  assert.equal(await b, 'b');
+  assert.deepEqual(order, ['a1 start', 'b'], 'b runs at once; a2 waits for a1 (same note, any case)');
+  release();
+  await assert.rejects(a1, /a1 failed/);
+  assert.equal(await a2, 2, 'a2 still runs after a1 failed');
+  assert.deepEqual(order, ['a1 start', 'b', 'a1 end', 'a2']);
 });

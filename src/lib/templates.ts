@@ -256,3 +256,27 @@ export function localClock(at = new Date()): { today: string; now: string } {
 
 /** A template's name in menus: its file name without .md. */
 export const templateLabel = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
+
+/**
+ * A folder's settings text with `template` (a space path) as the template its new notes start from
+ * and one of its templates (0.93.0, a template's "Use for a Folder…"). `text` is the folder's
+ * settings file, or null when it has none yet (`isRoot`: the top of the space). Other settings stay.
+ */
+export function useTemplateIn(text: string | null, template: string, isRoot: boolean): string {
+  let s: Record<string, unknown> = {};
+  if (text !== null) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) s = parsed as Record<string, unknown>;
+    } catch {
+      throw new Error("This folder's settings file isn't valid JSON, so the template can't be added. Fix it in Folder Properties first.");
+    }
+  } else if (!isRoot) {
+    s = { inherit: true };
+  }
+  const path = '/' + template.replace(/^\/+/, '');
+  const listed = Array.isArray(s.templates) ? (s.templates as unknown[]).filter((e): e is string => typeof e === 'string') : [];
+  const same = (e: string) => e.replace(/^\/+/, '').toLowerCase() === path.slice(1).toLowerCase();
+  const templates = listed.some(same) ? listed : [...listed, path].slice(-20);
+  return JSON.stringify({ ...s, templates, defaultTemplate: path }, null, 2) + '\n';
+}

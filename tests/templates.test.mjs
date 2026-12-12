@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isFormTemplate, newFileText, newNameOf, resolveTemplate, stripTemplateKeys, suggestedName, templateFileName, templatesOf } from '../src/lib/templates.ts';
+import { isFormTemplate, newFileText, newNameOf, resolveTemplate, stripTemplateKeys, suggestedName, templateFileName, templatesOf, useTemplateIn } from '../src/lib/templates.ts';
 
 // The same cases as Metatrash's templates_test.go: the two must agree.
 test('resolveTemplate', () => {
@@ -48,4 +48,13 @@ test('filling a template', () => {
   assert.equal(isFormTemplate('---\nform: leave\nsubmitTo: done/\n---\n'), true);
   assert.equal(isFormTemplate('---\nform: leave\nsubmittedAt: x\n---\n'), false);
   assert.equal(isFormTemplate('# Notes\n'), false);
+});
+
+// "Use for a Folder…" (0.93.0): the folder's settings get the template as default and in the list.
+test('useTemplateIn', () => {
+  assert.deepEqual(JSON.parse(useTemplateIn(null, 'Templates/Job.md', false)), { inherit: true, templates: ['/Templates/Job.md'], defaultTemplate: '/Templates/Job.md' });
+  assert.deepEqual(JSON.parse(useTemplateIn(null, '/Templates/Job.md', true)), { templates: ['/Templates/Job.md'], defaultTemplate: '/Templates/Job.md' });
+  const kept = JSON.parse(useTemplateIn('{"title":"Jobs","templates":["/templates/job.md","Other.md"]}', 'Templates/Job.md', false));
+  assert.deepEqual(kept, { title: 'Jobs', templates: ['/templates/job.md', 'Other.md'], defaultTemplate: '/Templates/Job.md' });
+  assert.throws(() => useTemplateIn('{oops', 'a.md', false), /isn't valid JSON/);
 });

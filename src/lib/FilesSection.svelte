@@ -59,6 +59,8 @@
     locked?: string[];
     /** Creates a folder called `name` in `folder`; resolves to its relative path, or null. */
     onCreateFolder?: (name: string, folder: string) => Promise<string | null>;
+    /** Makes a lens note called `name` in `folder` (relative) and opens it; true when made (0.93.0). */
+    onCreateLens?: (name: string, folder: string) => Promise<boolean>;
     /** Renames a file or folder; resolves to its new relative path, or null when it didn't. */
     onRename?: (path: string, folder: boolean, name: string) => Promise<string | null>;
     /** Moves a file or folder into `toFolder` ("" for the root); resolves like onRename. */
@@ -115,7 +117,7 @@
   let {
     root, files, truncated, current, recentFolders, rootKind = 'folder', onOpen, onCreate, onCloseFolder, onChooseFolder, onOpenFolder,
     descriptions = [], reveal = null, onOpenSpace, emptyFolders = [], editable = true, locked = [],
-    onCreateFolder, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
+    onCreateFolder, onCreateLens, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
     virtualFiles = {}, spaceName, onConvert, onUpload, onDropWhileReading, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName, onDropAcross,
     deleted = [], showDeleted = false, onToggleDeleted, onRestore,
   }: Props = $props();
@@ -326,8 +328,10 @@
   let creating = $state(false);
   /** The template the new file starts from (a space path), or null for a blank one. */
   let createTemplate = $state<string | null>(null);
-  /** What the name box makes: a note or a folder. */
-  let createKind = $state<'file' | 'folder'>('file');
+  /** What the name box makes: a note, a folder, or a lens on a folder (0.93.0). */
+  let createKind = $state<'file' | 'folder' | 'lens'>('file');
+  /** For a lens: the folder it shows, as the box's tooltip says. */
+  let lensOf = $state('');
   /** Where the new file goes: a folder relative to root, "" for the root. */
   let createIn = $state('');
   let newName = $state('');
@@ -395,6 +399,25 @@
     }
   }
 
+  /**
+   * New Lens on This Folder (0.93.0): the name box, like New File's, where the lens goes (`folder`,
+   * relative), filled with `suggested` and selected, so you see where it lands and can name it.
+   */
+  export async function startLens(folder: string, suggested: string, shows: string) {
+    if (!editable || !onCreateLens) return;
+    renaming = null;
+    createIn = folder;
+    createKind = 'lens';
+    createTemplate = null;
+    lensOf = shows;
+    expandTo(folder);
+    creating = true;
+    newName = suggested;
+    await tick();
+    newInput?.focus();
+    newInput?.select();
+  }
+
   async function finishCreate(event: KeyboardEvent) {
     if (createBusy) { event.preventDefault(); return; }
     if (event.key === 'Escape') { creating = false; return; }
@@ -410,6 +433,10 @@
   }
 
   async function makeEntry() {
+    if (createKind === 'lens') {
+      if (await onCreateLens?.(newName, createIn)) creating = false;
+      return;
+    }
     if (createKind === 'file') {
       // Every folder of a space already has its settings file: naming a new file that opens the
       // folder's settings instead of making ".metatrash.json.md" (0.33.0) or ".mt.json.md" (0.76.0).
@@ -834,9 +861,11 @@
               style:width="calc(100% - {(createKind === 'folder' ? 18 : 32) + depth * 14}px)"
               bind:this={newInput}
               bind:value={newName}
-              placeholder={createKind === 'folder' ? 'New folder name' : createTemplate ? `New file name (from ${createTemplate.slice(createTemplate.lastIndexOf('/') + 1).replace(/\.md$/i, '')})` : 'New file name'}
+              placeholder={createKind === 'folder' ? 'New folder name' : createKind === 'lens' ? 'Lens name' : createTemplate ? `New file name (from ${createTemplate.slice(createTemplate.lastIndexOf('/') + 1).replace(/\.md$/i, '')})` : 'New file name'}
               title={createKind === 'folder'
                 ? `A name for the new folder in ${folderLabel(createIn)}. Enter makes it, Escape cancels.`
+                : createKind === 'lens'
+                ? `A name for the lens on ${lensOf || 'this folder'}, a note in ${folderLabel(createIn)} (.md is added). Enter makes it, Escape cancels.`
                 : `A name for the new Markdown file in ${folderLabel(createIn)} (.md is added). Enter makes it, Escape cancels.`}
               readonly={createBusy}
               aria-busy={createBusy}
@@ -844,7 +873,7 @@
               onkeydown={finishCreate}
               onblur={() => { if (!createBusy) creating = false; }}
             />
-            {#if createBusy}<span class="creating" role="status">{createKind === 'folder' ? 'Making folder…' : 'Making file…'}</span>{/if}
+            {#if createBusy}<span class="creating" role="status">{createKind === 'folder' ? 'Making folder…' : createKind === 'lens' ? 'Making lens…' : 'Making file…'}</span>{/if}
           </li>
         {/snippet}
         {#snippet branch(nodes: Node[], depth: number, parent: string)}
