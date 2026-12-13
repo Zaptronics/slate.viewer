@@ -1,8 +1,8 @@
-# Slate Viewer 0.97.1: pinned searches remember Exact; pins follow the account
+# Slate Viewer 0.97.1: pinned searches remember Exact; pins follow the account; pinned Document Nav on the right
 
 Prepared 2026-12-13 by Claude (thread "Fix findings from the 0.96.126 test run"), from Dave's testing of Company
 0.96.128 on testserver. Tier: Core (how one person works on their own notes). On top of 0.97.0; Core stays 0.139.1;
-in Company 0.96.129. Previous guide: [release-0.97.0.md](released/release-0.97.0.md).
+with Core 0.140.0 (no tags from heading links) in Company 0.96.129. Previous guide: [release-0.97.0.md](released/release-0.97.0.md).
 
 ## What changes
 
@@ -17,8 +17,16 @@ in Company 0.96.129. Previous guide: [release-0.97.0.md](released/release-0.97.0
   before; a place the account has no list for yet uploads the browser's. The server keeps at most 16 KiB a setting:
   the places changed longest ago go first, and a single list too long keeps its first pins. The desktop app keeps
   pins on the computer.
+- **A pinned Document Nav stays on its side** (`App.svelte` `pinnedNavBlock`, `navOnRight`, `startPinnedResize`): with
+  Document Nav docked on the right tool bar, pinning it puts the panel between the editor and the right side panel,
+  with its resize handle on its left (dragging left widens it); docked left it stays left of the editor, as before.
+  On a narrow window it shows as before.
+- **Desktop app: no tags from heading links** (`src-tauri/src/notes.rs` `tag_at`, the twin of Core 0.140.0's
+  `tagAt`): a link to a heading, `[text](#anchor)`, or a reference definition, `[r]: #anchor`, no longer adds a tag
+  to the Tags panel or `tag:` searches.
 
-**Tested**: svelte-check 0 errors; every `npm run test:*` (pins: exact searches, the account setting, trimming); both
+**Tested**: svelte-check 0 errors; the Rust `notes` tests (`finder_tags_and_operators` fails on the old `tag_at`); every `npm run test:*` (pins: exact searches, the account setting, trimming); both
 builds; browser checks against a scratch server (Core 0.139.0 + this Viewer): pin an exact search, switch off, open
 the pin (Exact back on, "Exact search"), the account's setting holds the pins, a new browser has them; and 0.97.0's
-pin checks (mark, drag to pin, F2 on a pin) and the layout in a second browser again.
+pin checks (mark, drag to pin, F2 on a pin) and the layout in a second browser again; Document Nav docked right and
+pinned sits right of the editor.

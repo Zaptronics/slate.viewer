@@ -2024,7 +2024,7 @@
     setActivityLabelsPref(activityLabels);
   }
 
-  /** Pinning moves Document Nav out of the sidebar's stack to a column left of the document; unpinning puts it back. */
+  /** Pinning moves Document Nav out of the sidebar's stack to a column beside the document (left, or right when its icon is on the right bar); unpinning puts it back. */
   function toggleOutlinePinned() {
     outlinePinned = !outlinePinned;
     setOutlinePinnedPref(outlinePinned);
@@ -2032,11 +2032,14 @@
     trackActiveHeading();
   }
 
-  function startPinnedResize(event: PointerEvent) {
+  /** Document Nav docked on the right sits right of the document when pinned (0.97.1; it stayed on the left). */
+  const navOnRight = $derived(!narrow && toolLayout.dock.outline === 'right');
+
+  function startPinnedResize(event: PointerEvent, right = false) {
     const startX = event.clientX;
     const startWidth = pinnedOutlineWidth;
     trackDrag(event,
-      e => { pinnedOutlineWidth = Math.min(500, Math.max(140, startWidth + e.clientX - startX)); },
+      e => { pinnedOutlineWidth = Math.min(500, Math.max(140, startWidth + (right ? startX - e.clientX : e.clientX - startX))); },
       () => setPinnedOutlineWidthPref(pinnedOutlineWidth));
   }
 
@@ -7437,6 +7440,37 @@
   live={liveStatus ? [...new Set(liveStatus.people.map(person => person.name))] : null}
   newer={newer && draftMode() ? { by: newer.by, at: newer.at } : null}
 />
+{#snippet pinnedNavBlock(right: boolean)}
+  <!-- Document Nav beside the document (0.97.1): on the side its icon is docked, left or right. -->
+    {#if sections.outline && navShown}
+      {#if right}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="resizer right" onpointerdown={event => startPinnedResize(event, true)}></div>
+      {/if}
+      <div class="pinned-nav" class:right style:width="{pinnedOutlineWidth}px">
+        <OutlineSection
+          {outline}
+          active={activeHeading}
+          onReveal={revealHeading}
+          pinned
+          onTogglePin={toggleOutlinePinned}
+          onPinHeading={root && currentRelative ? pinHeading : undefined}
+          isPinned={heading => !!currentRelative && pinIsPinned(pins, { kind: 'heading', path: currentRelative, heading: heading.title })}
+          onCollapse={() => { if (navUseful) setSection('outline', false); else navAnyway = false; }}
+        />
+      </div>
+      {#if !right}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="resizer" onpointerdown={event => startPinnedResize(event, false)}></div>
+      {/if}
+    {:else}
+      <button class="nav-strip" class:right title="Show Document Nav (Ctrl+Shift+O)" aria-label="Show Document Nav" onclick={() => { navAnyway = true; setSection('outline', true); }}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={right ? 'M14 7l-5 5 5 5' : 'M10 7l5 5-5 5'} /></svg>
+        <span>Document Nav</span>
+      </button>
+    {/if}
+{/snippet}
+
 <div class="layout" class:narrow>
   <ActivityBar sections={shownSections} tools={toolsLeft} side="left" expanded={activityLabels && !narrow} onToggle={toggleSection} onToggleExpanded={toggleActivityLabels}
     privateSpace={privateSpace ? { name: privateSpace.name, dot: tasksUnread } : null}
@@ -7462,29 +7496,7 @@
       <div class="resizer" onpointerdown={startResize}></div>
     {/if}
   {/if}
-  {#if outlinePinned && !narrow}
-    {#if sections.outline && navShown}
-      <div class="pinned-nav" style:width="{pinnedOutlineWidth}px">
-        <OutlineSection
-          {outline}
-          active={activeHeading}
-          onReveal={revealHeading}
-          pinned
-          onTogglePin={toggleOutlinePinned}
-          onPinHeading={root && currentRelative ? pinHeading : undefined}
-          isPinned={heading => !!currentRelative && pinIsPinned(pins, { kind: 'heading', path: currentRelative, heading: heading.title })}
-          onCollapse={() => { if (navUseful) setSection('outline', false); else navAnyway = false; }}
-        />
-      </div>
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="resizer" onpointerdown={startPinnedResize}></div>
-    {:else}
-      <button class="nav-strip" title="Show Document Nav (Ctrl+Shift+O)" aria-label="Show Document Nav" onclick={() => { navAnyway = true; setSection('outline', true); }}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 7l5 5-5 5" /></svg>
-        <span>Document Nav</span>
-      </button>
-    {/if}
-  {/if}
+  {#if outlinePinned && !narrow && !navOnRight}{@render pinnedNavBlock(false)}{/if}
   <div class="editor">
     {#if currentPolicy}
       <PolicyBanner
@@ -7593,6 +7605,7 @@
     {/if}
     <FindBar bind:this={findBar} getHost={() => host} getEditor={() => editor} inEditor={() => !!editor && (editor.getWorkspaceMode() !== 'preview' || editor.isPlainText())} canReplace={() => !!editor && !readOnly && editor.getWorkspaceMode() !== 'preview'} />
   </div>
+  {#if outlinePinned && !narrow && navOnRight}{@render pinnedNavBlock(true)}{/if}
   {#if openRight.length}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="resizer right" onpointerdown={startRightResize}></div>
@@ -7823,6 +7836,7 @@
     border: 0; border-right: 1px solid var(--side-border); background: var(--side-bg); color: var(--side-muted);
     font: 11px/1 Inter, "Segoe UI", system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; cursor: pointer;
   }
+  .pinned-nav.right, .nav-strip.right { border-right: 0; border-left: 1px solid var(--side-border); }
   .nav-strip:hover { color: var(--side-fg); background: var(--side-hover); }
   .nav-strip span { writing-mode: vertical-rl; }
   .nav-strip svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }

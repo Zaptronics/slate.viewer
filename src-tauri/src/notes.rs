@@ -66,6 +66,14 @@ pub fn tag_at(line: &str, i: usize) -> Option<String> {
         if !(before.is_whitespace() || before == '(') {
             return None;
         }
+        // A link to a heading, [text](#anchor), or a reference [r]: #anchor, is not a tag.
+        if before == '(' && line[..i - 1].ends_with(']') {
+            return None;
+        }
+        let lead = line[..i].trim();
+        if lead.starts_with('[') && lead.ends_with("]:") {
+            return None;
+        }
     }
     let body: String = line[i + 1..].chars().take_while(|&c| is_tag_char(c)).take(255).collect();
     if body.is_empty() || body.starts_with('/') || body.chars().all(|c| c.is_ascii_digit()) {
@@ -956,6 +964,9 @@ mod tests {
         assert_eq!(f.text.len(), 2);
         assert!(f.text[0].line.unwrap() > 0);
         assert_eq!(tags(&texts), [TagCount { tag: "ann".into(), count: 1 }, TagCount { tag: "home".into(), count: 2 }, TagCount { tag: "home/garden".into(), count: 1 }]);
+        let mut linked = texts.clone();
+        linked.insert("links.md".into(), "See [tools](#garden-tools) and [the list][r].\n\n[r]: #shopping-list\n".into());
+        assert_eq!(tags(&linked).len(), 3);
         let o = parse_search_operators(r#"path:"my notes" file:x tag:#a "two words" rest"#);
         assert_eq!((o.paths[0].as_str(), o.files[0].as_str(), o.tags[0].as_str(), o.phrases[0].as_str(), o.rest.as_str()), ("my notes", "x", "a", "two words", "two words rest"));
         let o = parse_search_operators("tag:home/garden");
