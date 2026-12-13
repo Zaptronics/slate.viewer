@@ -30,6 +30,8 @@ sees, arranges and presents their own notes). On top of 0.97.1, with Slate 0.39.
   writes it (tabs, a card a row), keeping anything Collumii doesn't draw. Source shows the JSON; a broken file says
   what is wrong. `.canvas` files are listed in Files like notes (`LISTED_DATA_EXTENSIONS`, Rust `LISTED_DATA`), and
   the Obsidian import report now says boards open as boards.
+- **Properties in reading mode** (Slate 0.39.0, Dave 2026-12-13): Preview shows the note's front matter as a
+  read-only Properties box at the top; `show-properties: open | collapsed | hidden` per note, open by default.
 - **Present as Slides** (View menu, Ctrl+Alt+P; Slate 0.39.0 `present()`): the open note over the whole window, a
   slide at a time, split at `---` lines with a blank line before them.
 
