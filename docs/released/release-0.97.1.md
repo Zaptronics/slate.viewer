@@ -2,7 +2,7 @@
 
 Prepared 2026-12-13 by Claude (thread "Fix findings from the 0.96.126 test run"), from Dave's testing of Company
 0.96.128 on testserver. Tier: Core (how one person works on their own notes). On top of 0.97.0; Core stays 0.139.1;
-with Core 0.140.0 (no tags from heading links) in Company 0.96.129. Previous guide: [release-0.97.0.md](released/release-0.97.0.md).
+with Core 0.140.0 (no tags from heading links) in Company 0.96.129. Previous guide: [release-0.97.0.md](release-0.97.0.md).
 
 ## What changes
 
