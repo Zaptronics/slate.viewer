@@ -2523,6 +2523,12 @@
     return ['', ...[...set].filter(f => !f.split('/').some(p => p.startsWith('.')) || showHidden).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }))];
   });
 
+  /** Slides (0.98.0, Slate 0.39.0): the open note over the whole window, split at `---`. */
+  async function presentSlides() {
+    if (!editor || editor.isPlainText() || !editor.present) return;
+    if (!(await editor.present())) await message('This note has nothing to show as slides.', { title: 'Slate Viewer', kind: 'info' });
+  }
+
   function openGraphView() {
     if (root) graphView = true;
   }
@@ -6426,6 +6432,7 @@
           { text: '&Source', keys: 'Ctrl+3', enabled: !readOnly, action: () => void setMode('source') },
           { text: 'Fold All Headings and Lists', keys: 'Ctrl+Alt+[', enabled: !!editor && workspaceMode !== 'preview', action: () => void editor?.foldAll() },
           { text: 'Unfold All', keys: 'Ctrl+Alt+]', enabled: !!editor && workspaceMode !== 'preview', action: () => void editor?.unfoldAll() },
+          { text: 'Present as Sli&des', keys: 'Ctrl+Alt+P', enabled: !!editor && !!path && MARKDOWN_EXTENSIONS.includes(extname(path).toLowerCase()), action: () => void presentSlides() },
           { text: 'Show Ch&anges', keys: 'Ctrl+Shift+D', checked: showingChanges, enabled: showingChanges || historyFile !== null, action: () => void toggleChanges() },
           separator,
           { text: 'Read Only (&Checklist Mode)', keys: 'Ctrl+Shift+R', checked: readOnly, action: () => void toggleReadOnly() },
@@ -7025,6 +7032,10 @@
     }
     if ((event.ctrlKey || event.metaKey) && event.altKey && (event.code === 'BracketLeft' || event.code === 'BracketRight') && !event.shiftKey) {
       handle(() => (event.code === 'BracketLeft' ? editor?.foldAll() : editor?.unfoldAll()));
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.altKey && event.code === 'KeyP' && !event.shiftKey) {
+      handle(presentSlides);
       return;
     }
     if ((event.ctrlKey || event.metaKey) && event.altKey && event.code === 'KeyO') {
