@@ -139,6 +139,8 @@ export interface LinkLine { line: number; text: string }
 /** A file linking to (or mentioning) the one asked about: how many links, and up to three of their lines. */
 export interface LinkingFile { path: string; links: number; lines?: LinkLine[] }
 /** Where a note links to: a file, or (a wiki link that finds nothing yet) the name as written. */
+export type { GraphInfo, GraphNode, GraphEdge } from '../graph';
+import type { GraphInfo } from '../graph';
 export interface OutgoingLink { path?: string; name?: string; missing?: boolean; embed?: boolean; links: number }
 export interface LinksInfo { linkedFrom: LinkingFile[]; outgoing: OutgoingLink[]; unlinked?: LinkingFile[] }
 export interface TagCount { tag: string; count: number }
@@ -202,6 +204,10 @@ export interface Backend {
     links?(root: string, path: string, unlinked: boolean): Promise<LinksInfo | null>;
     /** Every #tag (and front matter tags:) in the folder's notes, with how many notes carry it. */
     tags?(root: string, hidden: boolean): Promise<TagCount[] | null>;
+    /** The graph (0.98.0): every note as a dot and every link as a line, inside `prefix` (a folder
+     *  relative to `root`, "" for all). The website asks Metatrash 0.141.0; the desktop reads the folder.
+     *  null when the server is too old. */
+    graph?(root: string, prefix: string, hidden: boolean): Promise<GraphInfo | null>;
     /** `spaceNames`: keep the copy's name to what Metatrash accepts. Returns the copy's full path. */
     duplicate(path: string, spaceNames: boolean): Promise<string>;
     /** To the recycle bin. */

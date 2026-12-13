@@ -19,7 +19,7 @@ export interface ToolLayout {
   hidden: SectionId[];
 }
 
-export const TOOL_IDS: SectionId[] = ['files', 'private', 'pins', 'search', 'links', 'tags', 'outline', 'history'];
+export const TOOL_IDS: SectionId[] = ['files', 'private', 'pins', 'search', 'links', 'tags', 'graph', 'outline', 'history'];
 
 const KEY = 'slate-viewer.tool-layout';
 

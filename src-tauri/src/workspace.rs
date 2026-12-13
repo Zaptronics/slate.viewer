@@ -407,6 +407,20 @@ pub async fn tags_in_folder(root: String, hidden: Option<bool>) -> Result<Vec<cr
     .map_err(|e| e.to_string())
 }
 
+/// The graph (0.98.0, Obsidian release H): every note under `root` (inside `prefix`) as a dot and
+/// every link as a line (`notes.rs` graph, the twin of Metatrash's graph.go).
+#[tauri::command]
+pub async fn graph_of_folder(root: String, prefix: Option<String>, hidden: Option<bool>) -> Result<crate::notes::Graph, String> {
+    let root = PathBuf::from(root);
+    crate::guard::check_read(&root)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (files, texts) = files_and_texts(&root, hidden.unwrap_or(false));
+        crate::notes::graph(&files, &texts, prefix.as_deref().unwrap_or(""))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Every file under `root` for the vault check (0.88.0): shown files and pictures, plus one
 /// entry inside each `.obsidian/` and `.trash/` folder so the check can name them. Other hidden
 /// folders (.git) and the folders listings skip are not walked.

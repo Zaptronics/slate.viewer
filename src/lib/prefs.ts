@@ -71,12 +71,13 @@ export function setSidebarWidthPref(width: number): void {
 
 // ---- Sidebar sections --------------------------------------------------------
 
-export type SectionId = 'files' | 'private' | 'pins' | 'search' | 'links' | 'tags' | 'outline' | 'history';
+export type SectionId = 'files' | 'private' | 'pins' | 'search' | 'links' | 'tags' | 'graph' | 'outline' | 'history';
 export type SectionState = Record<SectionId, boolean>;
 /** 'private' is the person's Private space beside the open one (the website, 0.55.0). */
 /** 'links' and 'tags' (0.86.0): the open note's links, and the folder's #tags. */
+/** 'graph' (0.98.0): the graph around the open note. */
 /** 'pins' (0.94.0): the person's pinned files, folders, headings and searches. */
-export const SECTION_IDS: SectionId[] = ['files', 'private', 'pins', 'search', 'links', 'tags', 'outline', 'history'];
+export const SECTION_IDS: SectionId[] = ['files', 'private', 'pins', 'search', 'links', 'tags', 'graph', 'outline', 'history'];
 
 const SECTIONS_KEY = 'slate-viewer.sections';
 const WEIGHTS_KEY = 'slate-viewer.section-weights';
@@ -95,7 +96,7 @@ function readJson(key: string): Record<string, unknown> {
 export function sectionsPref(): SectionState {
   const stored = readJson(SECTIONS_KEY);
   const pick = (id: SectionId, fallback: boolean) => (typeof stored[id] === 'boolean' ? (stored[id] as boolean) : fallback);
-  return { files: pick('files', true), private: pick('private', false), pins: pick('pins', false), search: pick('search', false), links: pick('links', false), tags: pick('tags', false), outline: pick('outline', true), history: pick('history', false) };
+  return { files: pick('files', true), private: pick('private', false), pins: pick('pins', false), search: pick('search', false), links: pick('links', false), tags: pick('tags', false), graph: pick('graph', false), outline: pick('outline', true), history: pick('history', false) };
 }
 
 export function setSectionsPref(sections: SectionState): void {
@@ -109,7 +110,7 @@ export function sectionWeightsPref(): Record<SectionId, number> {
     const value = Number(stored[id]);
     return value > 0.05 && value < 20 ? value : 1;
   };
-  return { files: pick('files'), private: pick('private'), pins: pick('pins'), search: pick('search'), links: pick('links'), tags: pick('tags'), outline: pick('outline'), history: pick('history') };
+  return { files: pick('files'), private: pick('private'), pins: pick('pins'), search: pick('search'), links: pick('links'), tags: pick('tags'), graph: pick('graph'), outline: pick('outline'), history: pick('history') };
 }
 
 export function setSectionWeightsPref(weights: Record<SectionId, number>): void {

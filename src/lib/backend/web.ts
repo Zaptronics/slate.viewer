@@ -17,7 +17,7 @@ import { historyHidden } from '../publicView';
 import type { VaultImportPart } from '../vaultZip';
 import type { VaultReport } from '../vaultReport';
 import type { SlatePropertyInfo } from '../../../public/slate/slate-editor';
-import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten, WorkingFile, WorkingFiles, LiveFiles, LiveState, FoundFile, LinksInfo, TagCount, DeletedList } from './types';
+import type { Backend, BackendEvents, FileFilter, FolderListing, ListOnly, MessageOptions, Unlisten, WorkingFile, WorkingFiles, LiveFiles, LiveState, FoundFile, LinksInfo, TagCount, DeletedList, GraphInfo } from './types';
 import { createPoller, retryAfterMilliseconds } from './polling';
 import { brand } from '$edition';
 
@@ -767,6 +767,27 @@ export const backend: Backend = {
       try {
         const out = await call<{ tags: TagCount[] }>('GET', spaceUrl(space, 'tags', hidden ? { hidden: 'true' } : {}));
         return out.tags ?? [];
+      } catch (error) {
+        if (error instanceof SiteError && error.status === 404) return null;
+        throw error;
+      }
+    },
+    graph: async (root, prefix, hidden) => {
+      const { space, rel } = locate(`${root}/x`);
+      const base = rel.slice(0, -1);
+      const query: Record<string, string> = {};
+      const folder = `${base}${prefix}`.replace(/^\/+|\/+$/g, '');
+      if (folder) query.prefix = folder;
+      if (hidden) query.hidden = 'true';
+      try {
+        const out = await call<GraphInfo>('GET', spaceUrl(space, 'graph', query));
+        // Paths come back relative to the space; the Viewer's are relative to root.
+        const strip = (p: string) => (base && p.startsWith(base) ? p.slice(base.length) : p);
+        return {
+          nodes: (out.nodes ?? []).map(n => (n.path ? { ...n, id: strip(n.id), path: strip(n.path) } : n)),
+          edges: (out.edges ?? []).map(e => ({ ...e, from: e.from.startsWith('?') ? e.from : strip(e.from), to: e.to.startsWith('?') ? e.to : strip(e.to) })),
+          truncated: out.truncated,
+        };
       } catch (error) {
         if (error instanceof SiteError && error.status === 404) return null;
         throw error;

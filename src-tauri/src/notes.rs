@@ -866,9 +866,175 @@ pub fn parse_search_operators(q: &str) -> SearchOperators {
     o
 }
 
+// ---- The graph (0.98.0, Obsidian release H) ------------------------------------------------------
+
+/// One dot of the graph: a file, or (missing) a wiki link's name that finds no file yet.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct GraphNode {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub note: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    pub links: usize,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct GraphEdge {
+    pub from: String,
+    pub to: String,
+    pub links: usize,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Graph {
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+}
+
+const GRAPH_MAX_NODES: usize = 5000;
+
+fn is_agents_file(p: &str) -> bool {
+    base_name(p) == "AGENTS.md"
+}
+
+/// The twin of Metatrash's graph.go: notes sorted by path, then attachments and missing names
+/// ("?" + lower-case name) sorted by id, and the links between them. `prefix` keeps the dots inside
+/// one folder; folders' AGENTS.md are left out. `files` and `texts` already leave hidden files out
+/// unless asked for.
+pub fn graph(files: &[String], texts: &HashMap<String, String>, prefix: &str) -> Graph {
+    let prefix = prefix.trim_matches('/');
+    let inside = |p: &str| !is_agents_file(p) && (prefix.is_empty() || p.starts_with(&format!("{prefix}/")));
+    let facts: HashMap<String, NoteFacts> = texts.iter().map(|(k, v)| (k.clone(), parse_note(v))).collect();
+    let resolver = Resolver::from_notes(files, &facts);
+    let known: HashSet<&String> = files.iter().collect();
+    let mut paths: Vec<&String> = facts.keys().filter(|p| inside(p)).collect();
+    paths.sort();
+    let mut nodes: HashMap<String, GraphNode> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    let mut add_node = |id: String, n: GraphNode, nodes: &mut HashMap<String, GraphNode>| {
+        if !nodes.contains_key(&id) {
+            order.push(id.clone());
+            nodes.insert(id, n);
+        }
+    };
+    for p in &paths {
+        let n = GraphNode { id: (*p).clone(), path: Some((*p).clone()), name: None, missing: false, note: true, tags: facts[*p].tags.clone(), links: 0 };
+        add_node((*p).clone(), n, &mut nodes);
+    }
+    let mut edges: HashMap<(String, String), usize> = HashMap::new();
+    let mut edge_order: Vec<(String, String)> = Vec::new();
+    let mut link = |from: &str, to: &str| {
+        if from == to {
+            return;
+        }
+        let k = (from.to_string(), to.to_string());
+        if !edges.contains_key(&k) {
+            edge_order.push(k.clone());
+        }
+        *edges.entry(k).or_insert(0) += 1;
+    };
+    let attachment = |t: &str| GraphNode { id: t.to_string(), path: Some(t.to_string()), name: None, missing: false, note: false, tags: vec![], links: 0 };
+    for p in &paths {
+        let f = &facts[*p];
+        let folder = dir_name(p);
+        for l in &f.links {
+            if l.path.ends_with('/') {
+                continue;
+            }
+            let Some(target) = resolve_md_link(folder, &l.path) else { continue };
+            if !(known.contains(&target) || texts.contains_key(&target)) || !inside(&target) {
+                continue;
+            }
+            if !facts.contains_key(&target) {
+                add_node(target.clone(), attachment(&target), &mut nodes);
+            }
+            link(p, &target);
+        }
+        for l in &f.wiki {
+            if let Some(target) = resolver.resolve(&l.name, folder) {
+                if !inside(&target) {
+                    continue;
+                }
+                if !facts.contains_key(&target) {
+                    add_node(target.clone(), attachment(&target), &mut nodes);
+                }
+                link(p, &target);
+                continue;
+            }
+            let name = l.name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            let id = format!("?{}", name.to_lowercase());
+            add_node(id.clone(), GraphNode { id: id.clone(), path: None, name: Some(name.to_string()), missing: true, note: false, tags: vec![], links: 0 }, &mut nodes);
+            link(p, &id);
+        }
+    }
+    let notes = paths.len();
+    order[notes..].sort();
+    let mut truncated = false;
+    if order.len() > GRAPH_MAX_NODES {
+        let mut count: HashMap<&str, usize> = HashMap::new();
+        for ((a, b), n) in &edges {
+            *count.entry(a).or_insert(0) += n;
+            *count.entry(b).or_insert(0) += n;
+        }
+        let mut ranked = order.clone();
+        ranked.sort_by_key(|id| std::cmp::Reverse(count.get(id.as_str()).copied().unwrap_or(0)));
+        let keep: HashSet<String> = ranked.into_iter().take(GRAPH_MAX_NODES).collect();
+        order.retain(|id| keep.contains(id));
+        edge_order.retain(|(a, b)| keep.contains(a) && keep.contains(b));
+        truncated = true;
+    }
+    let mut out_edges = Vec::new();
+    for k in &edge_order {
+        let n = edges[k];
+        nodes.get_mut(&k.0).unwrap().links += n;
+        nodes.get_mut(&k.1).unwrap().links += n;
+        out_edges.push(GraphEdge { from: k.0.clone(), to: k.1.clone(), links: n });
+    }
+    let out_nodes = order.iter().map(|id| nodes[id].clone()).collect();
+    Graph { nodes: out_nodes, edges: out_edges, truncated }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(serde::Deserialize)]
+    struct GraphFixture { files: HashMap<String, String>, cases: Vec<GraphCase> }
+    #[derive(serde::Deserialize)]
+    struct GraphCase { prefix: String, hidden: bool, nodes: Vec<String>, missing: Vec<String>, edges: Vec<String> }
+
+    /// The shared graph fixture: the desktop draws the same dots and lines as Metatrash's graph.go.
+    #[test]
+    fn graph_fixture() {
+        let fx: GraphFixture = serde_json::from_str(include_str!("../../tests/fixtures/graph.json")).unwrap();
+        for c in &fx.cases {
+            let shown = |p: &String| c.hidden || !p.split('/').any(|s| s.starts_with('.'));
+            let files: Vec<String> = fx.files.keys().filter(|p| shown(p)).cloned().collect();
+            let texts: HashMap<String, String> = fx.files.iter().filter(|(p, _)| p.ends_with(".md") && shown(p)).map(|(k, v)| (k.clone(), v.clone())).collect();
+            let g = graph(&files, &texts, &c.prefix);
+            let nodes: Vec<String> = g.nodes.iter().map(|n| n.id.clone()).collect();
+            let missing: Vec<String> = g.nodes.iter().filter(|n| n.missing).map(|n| n.id.clone()).collect();
+            let mut edges: Vec<String> = g.edges.iter().map(|e| format!("{}>{}={}", e.from, e.to, e.links)).collect();
+            edges.sort();
+            let mut want = c.edges.clone();
+            want.sort();
+            assert_eq!(nodes, c.nodes, "nodes, prefix {:?} hidden {}", c.prefix, c.hidden);
+            assert_eq!(missing, c.missing);
+            assert_eq!(edges, want, "edges, prefix {:?} hidden {}", c.prefix, c.hidden);
+        }
+    }
 
     #[derive(serde::Deserialize)]
     struct Fixture {

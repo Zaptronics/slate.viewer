@@ -188,6 +188,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>, viewer_update_manif
             workspace::find_in_folder,
             workspace::links_of_file,
             workspace::tags_in_folder,
+            workspace::graph_of_folder,
             workspace::vault_report,
             workspace::create_note,
             workspace::folder_descriptions,

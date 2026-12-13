@@ -65,6 +65,7 @@ export const backend: Backend = {
     find: (root, query, near, hidden) => invoke('find_in_folder', { root, query, near, hidden }),
     links: (root, path, unlinked) => invoke('links_of_file', { root, path, unlinked }),
     tags: (root, hidden) => invoke('tags_in_folder', { root, hidden }),
+    graph: (root, prefix, hidden) => invoke('graph_of_folder', { root, prefix, hidden }),
     vaultReport: (root, folder) => invoke('vault_report', { root, folder }),
     createNote: (folder, name, title) => invoke('create_note', { folder, name, title }),
     createFolder: (parent, name) => invoke('create_folder', { parent, name }),

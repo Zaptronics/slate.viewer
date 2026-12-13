@@ -38,6 +38,9 @@
   import OutlineSection from './lib/OutlineSection.svelte';
   import LinksSection from './lib/LinksSection.svelte';
   import TagsSection from './lib/TagsSection.svelte';
+  import GraphSection from './lib/GraphSection.svelte';
+  import GraphView from './lib/GraphView.svelte';
+  import type { GraphInfo } from './lib/graph';
   import HoverPreview from './lib/HoverPreview.svelte';
   import TitleBar from './lib/TitleBar.svelte';
   import { customTitleBar, type MenuEntry, type MenuItem } from './lib/menu';
@@ -131,6 +134,8 @@
   let spaceDialog = $state(false);
   /** Import Obsidian Vault is open (0.88.0). */
   let importDialog = $state(false);
+  /** Graph View (0.98.0, Ctrl+G) is open. */
+  let graphView = $state(false);
   /** The sync menu is open under the status chip (its box). */
   let syncMenu = $state<DOMRect | null>(null);
   /** The sync conflicts panel, under the chip (0.51.0). */
@@ -2500,6 +2505,26 @@
   function loadLinks(relative: string, unlinked: boolean): Promise<LinksInfo | null> {
     if (!root || !backend.files.links) return Promise.resolve(null);
     return backend.files.links(root, joinPath(root, relative), unlinked);
+  }
+
+  /** The graph (0.98.0): notes and links inside `prefix` (a folder relative to root, "" for all). */
+  function loadGraph(prefix = ''): Promise<GraphInfo | null> {
+    if (!root || !backend.files.graph) return Promise.resolve(null);
+    return backend.files.graph(root, prefix, showHidden);
+  }
+
+  /** The folders Graph View offers, "" (everything) first. */
+  const graphFolders = $derived.by(() => {
+    const set = new Set<string>();
+    for (const f of [...folderFiles, ...emptyFolders.map(e => `${e}/x`)]) {
+      const parts = f.split('/');
+      for (let i = 1; i < parts.length; i++) set.add(parts.slice(0, i).join('/'));
+    }
+    return ['', ...[...set].filter(f => !f.split('/').some(p => p.startsWith('.')) || showHidden).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }))];
+  });
+
+  function openGraphView() {
+    if (root) graphView = true;
   }
 
   function loadTags(): Promise<TagCount[] | null> {
@@ -6410,6 +6435,8 @@
           { text: 'Searc&h', checked: sections.search, action: () => toggleSection('search') },
           { text: 'Lin&ks', keys: 'Ctrl+Shift+L', checked: sections.links, action: () => toggleSection('links') },
           { text: 'Ta&gs', keys: 'Ctrl+Shift+G', checked: sections.tags, action: () => toggleSection('tags') },
+          { text: 'Local G&raph', checked: sections.graph, action: () => toggleSection('graph') },
+          { text: 'Graph &View', keys: 'Ctrl+G', enabled: !!root && !!backend.files.graph, action: openGraphView },
           { text: 'Document &Navigation', keys: 'Ctrl+Shift+O', checked: sections.outline, action: toggleOutline },
           { text: 'Document Navigation Beside the Document', checked: outlinePinned, action: toggleOutlinePinned },
           ...($historyHidden ? [] : [{ text: 'Version Histor&y', keys: 'Ctrl+Shift+H', checked: sections.history, action: () => toggleSection('history') }]),
@@ -7023,6 +7050,7 @@
     if (key === 'e' && shift) { handle(() => toggleSection('files')); return; }
     if (key === 'l' && shift) { handle(() => toggleSection('links')); return; }
     if (key === 'g' && shift) { handle(() => toggleSection('tags')); return; }
+    if (key === 'g' && !shift && root) { handle(openGraphView); return; }
     if (key === 'b' && shift) { handle(() => toggleSection('pins')); return; }
     if (key === 'h' && shift && !$historyHidden) { handle(() => toggleSection('history')); return; }
     if (key === 'd' && shift) { handle(toggleChanges); return; }
@@ -7381,6 +7409,16 @@
         onDropItems={(items, at) => { if (root) savePins(addPinsAt(pins, items.map(i => ({ kind: i.folder ? 'folder' : 'file', path: i.path })), at)); }}
         onRename={pin => void renamePinned(pin)}
       />
+    {:else if id === 'graph'}
+      <GraphSection
+        {root}
+        current={currentRelative && MARKDOWN_EXTENSIONS.includes(extname(currentRelative).toLowerCase()) ? currentRelative : null}
+        load={() => loadGraph('')}
+        stamp={[folderFiles, linksStamp, showHidden]}
+        onOpen={(relative, newWindow) => void openFromFolder(relative, { newWindow })}
+        onCreate={name => void followWikiLink(name, false)}
+        onOpenView={openGraphView}
+      />
     {:else if id === 'tags'}
       <TagsSection {root} load={loadTags} stamp={[folderFiles, linksStamp, showHidden]} onPick={tag => void findTag(tag)} />
     {:else if id === 'history'}
@@ -7665,6 +7703,16 @@
     send={sendVaultPart}
     onDone={(total, zipName) => void vaultImported(total, zipName)}
     onCancel={() => (importDialog = false)}
+  />
+{/if}
+{#if graphView && root}
+  <GraphView
+    load={loadGraph}
+    folders={graphFolders}
+    current={currentRelative}
+    onOpen={(relative, newWindow) => void openFromFolder(relative, { newWindow })}
+    onCreate={name => void followWikiLink(name, false)}
+    onClose={() => (graphView = false)}
   />
 {/if}
 {#if spaceDialog}
