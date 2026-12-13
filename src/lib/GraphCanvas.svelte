@@ -58,7 +58,7 @@
     colours = {
       dot: v('--side-accent', colours.dot),
       accent: v('--side-accent', colours.accent),
-      line: v('--side-border', colours.line),
+      line: v('--side-muted', colours.line),
       text: v('--side-fg', colours.text),
       muted: v('--side-muted', colours.muted),
       bg: v('--side-bg', colours.bg),
@@ -111,7 +111,7 @@
       const a = layout.points.get(e.from), b = layout.points.get(e.to);
       if (!a || !b) continue;
       const on = lit && (e.from === hover!.id || e.to === hover!.id);
-      ctx.globalAlpha = lit && !on ? 0.15 : on ? 0.9 : 0.55;
+      ctx.globalAlpha = lit && !on ? 0.12 : on ? 0.9 : 0.4;
       ctx.strokeStyle = on ? colours.accent : colours.line;
       ctx.lineWidth = (on ? 2 : 1 + Math.min(2, (e.links - 1) * 0.5)) / view.k;
       ctx.beginPath();

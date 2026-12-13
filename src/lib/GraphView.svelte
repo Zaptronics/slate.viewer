@@ -4,7 +4,7 @@
   // pictures and other files, notes not made yet, and notes with no links. Escape closes it.
   import { onMount } from 'svelte';
   import GraphCanvas from './GraphCanvas.svelte';
-  import { filterGraph, type GraphInfo } from './graph';
+  import { filterGraph, nodeLabel, type GraphInfo } from './graph';
 
   interface Props {
     /** Asks for the graph inside a folder ("" = everything). */
@@ -43,6 +43,15 @@
   const shown = $derived(all ? filterGraph(all, { tag, attachments, missing, orphans }) : null);
   const tags = $derived([...new Set((all?.nodes ?? []).flatMap(n => n.tags ?? []).map(t => t.toLowerCase()))].sort());
 
+  /** Enter in the search box opens the best lit note: a name starting with the words, else holding them. */
+  function openFound() {
+    const q = query.trim().toLowerCase();
+    if (!q || !shown) return;
+    const found = shown.nodes.filter(n => n.path && nodeLabel(n).toLowerCase().includes(q));
+    const best = found.find(n => nodeLabel(n).toLowerCase().startsWith(q)) ?? found[0];
+    if (best?.path) { onOpen(best.path, false); onClose(); }
+  }
+
   function key(ev: KeyboardEvent) {
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); onClose(); }
   }
@@ -56,7 +65,8 @@
   <div class="sheet" role="dialog" aria-modal="true" aria-label="Graph View">
     <div class="bar">
       <h2>Graph</h2>
-      <input class="field search" type="search" placeholder="Light up notes…" aria-label="Light up notes" bind:value={query} />
+      <input class="field search" type="search" placeholder="Light up notes…" aria-label="Light up notes" title="Enter opens the first one" bind:value={query}
+        onkeydown={ev => { if (ev.key === 'Enter') { ev.preventDefault(); openFound(); } }} />
       <select class="field" aria-label="Folder" bind:value={folder}>
         {#each folders as f (f)}<option value={f}>{f ? f.replace(/\/$/, '') : 'Every folder'}</option>{/each}
       </select>

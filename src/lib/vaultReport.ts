@@ -19,7 +19,7 @@ export interface VaultReport {
 export const REPORT_NAME = 'Obsidian import report';
 
 const FEATURES: Record<string, string> = {
-  canvas: "Canvas boards (`.canvas`) are kept as files, but Collumii doesn't draw them: they open as their text.",
+  canvas: 'Canvas boards (`.canvas`) open as boards: their cards, notes, pictures, links, groups and lines all show and can be moved and edited. Anything a plugin added to a board stays in the file but isn\'t drawn.',
   base: "Bases (`.base`) are kept as files, but Collumii doesn't show them as tables.",
   excalidraw: 'Excalidraw drawings show as their text, not as drawings.',
   kanban: 'Kanban boards show as ordinary headings and to-do lists, which still work.',

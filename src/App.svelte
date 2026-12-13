@@ -50,6 +50,7 @@
   import FindBar from './lib/FindBar.svelte';
   import CsvGrid from './lib/CsvGrid.svelte';
   import PdfView from './lib/PdfView.svelte';
+  import CanvasView from './lib/CanvasView.svelte';
   import ConvertedBar from './lib/ConvertedBar.svelte';
   import { readConvertedPage, convertedFrontMatter, convertedToday, pageEdited, pageForOriginal, pdfPageOf, pdfPageLink, type ConvertedPage } from './lib/converted';
   import OpenSpace from './lib/OpenSpace.svelte';
@@ -3915,6 +3916,45 @@
     gridText = untrack(() => editor?.getMarkdown() ?? diskText ?? '');
   });
 
+  // ---- Canvas boards (0.98.0, Obsidian release H) ---------------------------------------
+  // A .canvas file shows as a board in Preview (read only) and Edit; Source shows its JSON.
+  const canvasShown = $derived(!!path && /\.canvas$/i.test(path) && workspaceMode !== 'source' && !picture);
+  const canvasEditable = $derived.by(() => workspaceMode === 'edit' && !readOnly && !lockReason);
+  let canvasText = $state('');
+  let canvasTheme = $state('light');
+  $effect(() => {
+    if (!canvasShown) return;
+    void gridRevision;
+    canvasText = untrack(() => editor?.getMarkdown() ?? diskText ?? '');
+    void theme;
+    canvasTheme = document.documentElement.dataset.theme || 'light';
+  });
+
+  async function onCanvasChange(text: string) {
+    if (!editor) return;
+    canvasText = text;
+    await editor.setMarkdown(text);
+    dirty = missingOnDisk || editor.getMarkdown() !== baseline;
+  }
+
+  /** Draws a canvas card's Markdown as Preview does (Slate 0.39.0 renderInto). */
+  async function canvasRender(element: HTMLElement, markdown: string): Promise<unknown> {
+    // The board can show before Slate has mounted the file: wait for it (up to 10 s).
+    for (let i = 0; i < 100 && !editor?.renderInto; i++) await new Promise(r => setTimeout(r, 100));
+    if (editor?.renderInto) return editor.renderInto(element, markdown, { footnotes: false });
+    element.textContent = markdown;
+  }
+
+  /** A canvas file card's note (path from the top of the folder, as JSON Canvas writes it). */
+  async function canvasNote(file: string): Promise<string | null> {
+    if (!root) return null;
+    try {
+      return (await backend.files.read(joinPath(root, file))).text;
+    } catch {
+      return null;
+    }
+  }
+
   /** A change made in the grid: it becomes the document's text, saved like any other edit. */
   async function onGridChange(text: string) {
     if (!editor) return;
@@ -7623,6 +7663,21 @@
       <div class="host" data-tour="doc" bind:this={host}></div>
       {#if gridShown && path}
         <CsvGrid text={gridText} fileName={path} editable={gridEditable} onChange={text => void onGridChange(text)} />
+      {/if}
+      {#if canvasShown && path}
+        <CanvasView
+          text={canvasText}
+          editable={canvasEditable}
+          theme={canvasTheme}
+          files={sidebarFiles}
+          readNote={canvasNote}
+          fileUrl={file => (root ? backend.files.url(joinPath(root, file)) : '')}
+          render={canvasRender}
+          onChange={text => void onCanvasChange(text)}
+          onOpen={(file, newWindow) => void openFromFolder(file, { newWindow })}
+          onWikiLink={(name, newWindow) => void followWikiLink(name, newWindow)}
+          onLink={url => void backend.opener.url(url).catch(showError)}
+        />
       {/if}
     </div>
     {#if picture}

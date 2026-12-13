@@ -62,10 +62,11 @@ export const withOwnExtension = (name: string, fallback = '.md') => (hasOwnExten
 
 /**
  * Text and data files listed like notes (0.58.0): CSV and TSV (a dashboard's source, 0.44.1), JSON,
- * YAML, TOML, XML, INI, logs and plain text. They open here as text (CSV and TSV as a grid).
+ * YAML, TOML, XML, INI, logs, plain text and canvases (.canvas, 0.98.0). They open here as text (CSV and TSV as a grid,
+ * canvases as a board).
  * Keep in step with LISTED_DATA in src-tauri/src/workspace.rs.
  */
-export const LISTED_DATA_EXTENSIONS = ['csv', 'tsv', 'txt', 'json', 'jsonc', 'jsonl', 'ndjson', 'yaml', 'yml', 'toml', 'xml', 'ini', 'log'];
+export const LISTED_DATA_EXTENSIONS = ['csv', 'tsv', 'txt', 'canvas', 'json', 'jsonc', 'jsonl', 'ndjson', 'yaml', 'yml', 'toml', 'xml', 'ini', 'log'];
 const LISTED_NAME = new RegExp(`\\.(md|markdown|mdown|mkd|${LISTED_DATA_EXTENSIONS.join('|')})$`, 'i');
 
 /**

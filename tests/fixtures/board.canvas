@@ -1,0 +1,15 @@
+{
+	"nodes":[
+		{"id":"8132d4d894c80022","type":"group","x":-60,"y":-60,"width":700,"height":400,"label":"Plan","color":"5"},
+		{"id":"a1","type":"text","text":"# Idea\n\nSome **bold** text and [[Budget]].","x":-20,"y":-20,"width":260,"height":140},
+		{"id":"b2","type":"file","file":"Budget.md","subpath":"#Costs","x":300,"y":-20,"width":300,"height":200,"color":"#ff8800"},
+		{"id":"c3","type":"link","url":"https://example.com","x":-20,"y":160,"width":260,"height":100,"pluginThing":{"keep":true}},
+		{"id":"d4","type":"file","file":"pics/photo.png","x":800,"y":0,"width":200,"height":150}
+	],
+	"edges":[
+		{"id":"e1","fromNode":"a1","fromSide":"right","toNode":"b2","toSide":"left","label":"costs"},
+		{"id":"e2","fromNode":"b2","toNode":"d4","color":"1","toEnd":"arrow"},
+		{"id":"bad","fromNode":"a1"}
+	],
+	"metadata":{"version":"1.0-1.0"}
+}
