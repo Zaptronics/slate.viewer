@@ -2,7 +2,8 @@
   // Pins (0.94.0, Obsidian release G): the person's pinned files, folders, headings and searches,
   // in their order. A click opens one; drag to reorder; × unpins. Pin from a file's or folder's
   // right-click menu in Files, a heading's pin in Document Nav, Search's pin, or the + here (the
-  // open note).
+  // open note). 0.96.1: drag files and folders from Files onto the list to pin them; F2 on a pinned file or
+  // folder renames it (in Files).
   import Section from './Section.svelte';
   import { pinDetail, pinKey, pinLabel, type Pin } from './pins';
 
@@ -14,9 +15,50 @@
     onUnpin: (pin: Pin) => void;
     onMove: (from: number, to: number) => void;
     onPinCurrent: () => void;
+    /** Files and folders dragged here from Files, to pin before the pin now at `at` (0.96.1). */
+    onDropItems?: (items: { path: string; folder: boolean }[], at: number) => void;
+    /** F2 on a pinned file or folder (0.96.1). */
+    onRename?: (pin: Pin) => void;
   }
 
-  let { pins, current, onOpen, onUnpin, onMove, onPinCurrent }: Props = $props();
+  let { pins, current, onOpen, onUnpin, onMove, onPinCurrent, onDropItems, onRename }: Props = $props();
+
+  /** Dragged from Files (FilesSection's PIN_DRAG_TYPE). */
+  const ITEMS_TYPE = 'application/x-slate-viewer-items';
+  const bringsItems = (event: DragEvent) => dragFrom === null && !!onDropItems && !!event.dataTransfer?.types.includes(ITEMS_TYPE);
+  let itemsOver = $state(false);
+
+  function acceptItems(event: DragEvent, at: number | null) {
+    if (!bringsItems(event)) return false;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = event.dataTransfer.effectAllowed === 'move' ? 'move' : 'copy';
+    itemsOver = true;
+    dropAt = at;
+    return true;
+  }
+
+  function dropItems(event: DragEvent) {
+    if (!bringsItems(event)) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    let items: { path: string; folder: boolean }[] = [];
+    try {
+      const raw = JSON.parse(event.dataTransfer?.getData(ITEMS_TYPE) || '[]');
+      if (Array.isArray(raw)) items = raw.filter(i => i && typeof i.path === 'string' && i.path).map(i => ({ path: i.path, folder: !!i.folder }));
+    } catch { items = []; }
+    const at = dropAt ?? pins.length;
+    itemsOver = false;
+    dropAt = null;
+    if (items.length) onDropItems?.(items, at);
+    return true;
+  }
+
+  function leave(event: DragEvent) {
+    const to = event.relatedTarget as globalThis.Node | null;
+    if (to && (event.currentTarget as HTMLElement).contains(to)) return;
+    itemsOver = false;
+    if (dragFrom === null) dropAt = null;
+  }
 
   const ICONS: Record<Pin['kind'], string> = {
     file: 'M7 3.5h7l4 4v13H7zM14 3.5v4h4',
@@ -30,13 +72,16 @@
   let dropAt = $state<number | null>(null);
 
   function over(event: DragEvent, index: number) {
-    if (dragFrom === null) return;
+    if (dragFrom === null && !bringsItems(event)) return;
     event.preventDefault();
+    event.stopPropagation();
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    dropAt = event.clientY < box.top + box.height / 2 ? index : index + 1;
+    const at = event.clientY < box.top + box.height / 2 ? index : index + 1;
+    if (dragFrom === null) acceptItems(event, at); else dropAt = at;
   }
 
   function drop(event: DragEvent) {
+    if (dropItems(event)) return;
     if (dragFrom === null || dropAt === null) return;
     event.preventDefault();
     onMove(dragFrom, dropAt);
@@ -50,10 +95,11 @@
     <button title={currentPinned ? 'This note is pinned' : 'Pin the open note'} aria-label="Pin the open note" disabled={!current || currentPinned} onclick={onPinCurrent}>+</button>
   {/snippet}
   {#if !pins.length}
-    <p class="empty">Nothing pinned yet. Pin a file or folder from its right-click menu in Files, a heading from Document Nav, a search from Search, or the open note with + above.</p>
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <p class="empty" class:items-over={itemsOver} ondragover={event => acceptItems(event, 0)} ondragleave={leave} ondrop={drop}>Nothing pinned yet. Drag a file or folder here from Files, or pin one from its right-click menu or its pin mark there, a heading from Document Nav, a search from Search, or the open note with + above.</p>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <ul class="pins" role="list" ondrop={drop} ondragover={event => { if (dragFrom !== null) event.preventDefault(); }}>
+    <ul class="pins" class:items-over={itemsOver} role="list" ondrop={drop} ondragleave={leave} ondragover={event => { if (dragFrom !== null) event.preventDefault(); else acceptItems(event, pins.length); }}>
       {#each pins as pin, i (pinKey(pin))}
         <li
           class="pin"
@@ -65,7 +111,17 @@
           ondragover={event => over(event, i)}
           data-pin={pin.kind}
         >
-          <button class="open" title={pin.kind === 'search' ? `Search for ${pin.query}` : pin.path || 'The top of the folder'} onclick={event => onOpen(pin, event.ctrlKey || event.metaKey)}>
+          <button
+            class="open"
+            title={pin.kind === 'search' ? `Search for ${pin.query}` : pin.path || 'The top of the folder'}
+            onclick={event => onOpen(pin, event.ctrlKey || event.metaKey)}
+            onkeydown={event => {
+              if (event.key !== 'F2' || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || !onRename) return;
+              if (pin.kind !== 'file' && pin.kind !== 'folder') return;
+              event.preventDefault();
+              onRename(pin);
+            }}
+          >
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[pin.kind]} /></svg>
             <span class="label">{pinLabel(pin)}</span>
             {#if pinDetail(pin)}<span class="detail">{pinDetail(pin)}</span>{/if}
@@ -78,7 +134,8 @@
 </Section>
 
 <style>
-  .empty { margin: 10px 14px; color: var(--side-muted); font-size: 12px; line-height: 1.45; }
+  .empty { margin: 10px 14px; padding: 6px; border-radius: 6px; color: var(--side-muted); font-size: 12px; line-height: 1.45; }
+  .empty.items-over, .pins.items-over { background: var(--side-accent-soft); box-shadow: inset 0 0 0 1px var(--side-accent); }
   .pins { list-style: none; margin: 0; padding: 4px 0; overflow: auto; flex: 1; min-height: 0; }
   .pin { position: relative; display: flex; align-items: center; padding: 0 4px 0 6px; }
   .pin:hover { background: var(--side-hover); }

@@ -80,6 +80,23 @@ export function togglePin(pins: Pin[], pin: Pin): Pin[] {
   return pins.some(p => pinKey(p) === key) ? pins.filter(p => pinKey(p) !== key) : [...pins, pin].slice(0, MAX_PINS);
 }
 
+/** Pins these (dragged from Files, 0.96.1) before the pin now at `at`; ones already pinned stay where they are. */
+export function addPinsAt(pins: Pin[], added: Pin[], at: number): Pin[] {
+  const have = new Set(pins.map(pinKey));
+  const fresh: Pin[] = [];
+  for (const pin of added) {
+    const key = pinKey(pin);
+    if (have.has(key)) continue;
+    have.add(key);
+    fresh.push(pin);
+  }
+  // Never pushes an older pin out: past the limit, the rest of what was dropped isn't pinned.
+  fresh.splice(Math.max(0, MAX_PINS - pins.length));
+  if (!fresh.length) return pins;
+  const i = Math.max(0, Math.min(at, pins.length));
+  return [...pins.slice(0, i), ...fresh, ...pins.slice(i)];
+}
+
 /** Moves the pin at `from` to sit before the one now at `to` (to = length: the end). */
 export function movePin(pins: Pin[], from: number, to: number): Pin[] {
   if (from < 0 || from >= pins.length) return pins;

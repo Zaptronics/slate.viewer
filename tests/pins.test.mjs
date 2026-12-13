@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dropPinned, isPinned, movePin, movePinned, pinDetail, pinKey, pinLabel, togglePin } from '../src/lib/pins.ts';
+import { addPinsAt, dropPinned, isPinned, movePin, movePinned, pinDetail, pinKey, pinLabel, togglePin } from '../src/lib/pins.ts';
 
 test('pins: one of each, toggled', () => {
   let pins = [];
@@ -33,4 +33,15 @@ test('pins: reorder, follow a move, drop on delete', () => {
   const moved = movePinned([a, b, c, d], 'Jobs', 'Work/Jobs');
   assert.deepEqual(moved.map(p => p.path), ['A.md', 'Work/Jobs', 'Work/Jobs/x.md', undefined]);
   assert.deepEqual(dropPinned([a, b, c, d], 'jobs').map(p => p.kind), ['file', 'search']);
+});
+
+test('pins: dragged from Files land where dropped, once each (0.96.1)', () => {
+  const a = { kind: 'file', path: 'A.md' }, b = { kind: 'file', path: 'B.md' }, c = { kind: 'folder', path: 'Jobs' };
+  let pins = [a, b];
+  pins = addPinsAt(pins, [c, { kind: 'file', path: 'a.md' }], 1);
+  assert.deepEqual(pins.map(p => p.path), ['A.md', 'Jobs', 'B.md'], 'inserted at 1; A already pinned stays put');
+  assert.equal(addPinsAt(pins, [b], 0), pins, 'nothing new: unchanged');
+  const full = Array.from({ length: 200 }, (_, i) => ({ kind: 'file', path: `n${i}.md` }));
+  assert.equal(addPinsAt(full, [c], 0).length, 200, 'never pushes an older pin out');
+  assert.equal(addPinsAt(full, [c], 0)[0].path, 'n0.md');
 });

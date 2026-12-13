@@ -31,7 +31,7 @@
   import ToolsMenu from './lib/ToolsMenu.svelte';
   import PinsSection from './lib/PinsSection.svelte';
   import { extractedText, mergedText, retargetLinks, suggestedNoteName } from './lib/compose';
-  import { dropPinned, isPinned as pinIsPinned, movePin, movePinned, readPins, togglePin, writePins, type Pin } from './lib/pins';
+  import { addPinsAt, dropPinned, isPinned as pinIsPinned, movePin, movePinned, readPins, togglePin, writePins, type Pin } from './lib/pins';
   import { defaultLayout, moveTool, normaliseLayout, setToolHidden, setToolLayoutPref, toolLayoutPref, toolsOn, type Dock } from './lib/toolLayout';
   import FilesSection from './lib/FilesSection.svelte';
   import SearchSection from './lib/SearchSection.svelte';
@@ -848,6 +848,8 @@
    * doesn't take it away again (0.51.0).
    */
   const justMade = new Map<string, 'file' | 'folder'>();
+  /** Counts moves shown or finished here (0.96.1): a listing that saw one go by is out of date. */
+  let movesStamp = 0;
 
   /** Shows a new file or folder (relative to root) in Files straight away, then lists again behind it. */
   function showMade(relative: string, kind: 'file' | 'folder') {
@@ -865,9 +867,15 @@
     if (!root) return;
     const listed = root;
     const request = folderRequest;
+    const moves = movesStamp;
     try {
       const listing = await backend.files.list(listed, showHidden);
       if (listed !== root || request !== folderRequest) return;
+      // A listing taken before or during a move here would put the file back where it was for a moment (0.96.1:
+      // Files showed it in the new folder, then the old one, then the new one again). Skip it: the move lists
+      // again when the server has it, and one that finished meanwhile asks for a fresh listing.
+      if (movesUnderWay.size) return;
+      if (moves !== movesStamp) { refreshAgain = true; return; }
       listFailures = 0;
       let files = listing.files;
       let empty = listing.emptyFolders;
@@ -902,6 +910,12 @@
    *  `external` (Ctrl+click, 0.67.0) hands it to the computer's own app instead. */
   async function openFromFolder(relative: string, { newWindow = false, find, line, external = false }: { newWindow?: boolean; find?: string; line?: number; external?: boolean } = {}, base: string | null = root) {
     if (!base) return;
+    // Clicked at its new place while the server is still moving it (0.96.1): wait for the move (up to 15
+    // seconds) instead of "file or revision not found".
+    if (base === root) {
+      const moving = () => [...movesUnderWay.values()].some(to => relative === to || relative.startsWith(to + '/'));
+      for (let waited = 0; moving() && waited < 15_000; waited += 100) await new Promise(resolve => setTimeout(resolve, 100));
+    }
     const target = joinPath(base, relative);
     // On the website a picture shows here (0.41.1); before, it opened as an empty note. Other
     // files the space keeps outside Git (a zip) open in a new tab, where they download. A PDF
@@ -1323,6 +1337,7 @@
 
   /** The Files list shows a rename or move at once, before the listing behind it comes back (0.68.1). */
   function showMoved(relative: string, target: string) {
+    movesStamp += 1;
     const moved = (f: string) => (f === relative || f.startsWith(relative + '/') ? target + f.slice(relative.length) : f);
     folderFiles = folderFiles.map(moved);
     emptyFolders = emptyFolders.map(moved);
@@ -1380,6 +1395,13 @@
     const to = joinPath(root, target);
     const updateLinks = await askUpdateLinks(from, relative, isFolder);
     if (updateLinks === null) return null;
+    // With autosave on, the open note has typing not saved yet (0.96.1): save it first, as Ctrl+S does, then move it. Moved
+    // with the typing still on its way, the server's autosave wrote it back at the old place a few seconds
+    // later, so Files showed it in one folder, then the other, then the first again ("file or revision not
+    // found" in between) until it settled.
+    if (autosave && path && within(path, from) && (dirty || (liveStatus && (liveStatus.pending || liveStatus.state !== 'saved')))) {
+      if (!(await saveNow())) return null;
+    }
     const released = await releaseDocument(from);
     // The new name shows while the server moves it (0.68.1), and goes back if the move fails. Pins follow
     // at once too, and a folder's templates are looked for at the new place meanwhile (0.96.0): both
@@ -1394,10 +1416,13 @@
       showMoved(target, relative);
       if (root && pins !== pinsBefore) savePins(movePinned(pins, target, relative));
       if (released && path) watch(path);
+      movesUnderWay.delete(relative);
+      void refreshFolder();
       await showError(error);
       return null;
     } finally {
       movesUnderWay.delete(relative);
+      movesStamp += 1;
     }
     const moved = (file: string) => (within(file, from) ? to + file.slice(from.length) : file);
     history = history.map(moved);
@@ -2276,6 +2301,16 @@
       if (inner) return inner;
     }
     return null;
+  }
+
+  /** F2 on a pinned file or folder (0.96.1): renames it in Files, as F2 there does. */
+  async function renamePinned(pin: Pin) {
+    if (!root || (pin.kind !== 'file' && pin.kind !== 'folder')) return;
+    const relative = (pin.path ?? '').replace(/\/+$/, '');
+    if (!relative) return;
+    revealSection('files');
+    await tick();
+    await filesSection?.renameAt(relative, pin.kind === 'folder');
   }
 
   async function openPin(pin: Pin, newWindow: boolean) {
@@ -6904,7 +6939,8 @@
       return;
     }
     // F2 renames in Files even when the keyboard focus isn't on its row (0.96.0): a row with the focus
-    // handles it itself; from the document or the page it renames the open file. Not in a box being typed in.
+    // handles it itself, and so does a pin (0.96.1); from the document or the page it renames the row last
+    // clicked in Files, or the open file once another one opened. Not in a box being typed in.
     if (event.key === 'F2' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && filesSection && !event.defaultPrevented) {
       const target = event.target as HTMLElement | null;
       if (!target?.closest?.('input, textarea, select, .row')) {
@@ -7312,6 +7348,8 @@
         onUnpin={pin => savePins(pins.filter(p => p !== pin))}
         onMove={(from, to) => savePins(movePin(pins, from, to))}
         onPinCurrent={pinCurrent}
+        onDropItems={(items, at) => { if (root) savePins(addPinsAt(pins, items.map(i => ({ kind: i.folder ? 'folder' : 'file', path: i.path })), at)); }}
+        onRename={pin => void renamePinned(pin)}
       />
     {:else if id === 'tags'}
       <TagsSection {root} load={loadTags} stamp={[folderFiles, linksStamp, showHidden]} onPick={tag => void findTag(tag)} />

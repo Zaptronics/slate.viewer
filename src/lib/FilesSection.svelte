@@ -544,13 +544,19 @@
   /**
    * F2 when the keyboard focus isn't on a row (0.96.0): renames the row clicked last, or else the open file.
    * The row itself handles F2 when it has the focus; this is for when the focus went elsewhere (the document, the
-   * page), so F2 still does what the menu says. False when there is nothing here to rename.
+   * page), so F2 still does what the menu says. False when there is nothing here to rename. Opening another
+   * file some other way (a pin, a link, the palette) makes that the one F2 renames (0.96.1).
    */
   export async function renameCurrent(): Promise<boolean> {
-    if (!onRename) return false;
     const key = lastClicked && existingKeys.has(lastClicked) ? lastClicked : current;
     if (!key) return false;
     const { path, folder } = itemOf(key);
+    return renameAt(path, folder);
+  }
+
+  /** Starts renaming this file or folder in the list (F2 on a pin, 0.96.1). False when it can't be renamed. */
+  export async function renameAt(path: string, folder: boolean): Promise<boolean> {
+    if (!onRename || !path) return false;
     const node: Node = { name: path.split('/').pop() ?? path, path, folder, children: [] };
     if (!canChange(node)) return false;
     expandTo(parentOf(path));
@@ -632,6 +638,12 @@
     if (kept.length !== untrack(() => selected).size) selected = new Set(kept);
   });
   $effect(() => { void root; selected = new Set(); anchor = null; lastClicked = null; });
+  // Another file opened some other way (a pin, a link, the palette): F2 now means that one (0.96.1). A click on
+  // a row opens that row, so it stays.
+  $effect(() => {
+    const open = current;
+    untrack(() => { if (lastClicked && !lastClicked.endsWith('/') && lastClicked !== open) lastClicked = null; });
+  });
 
   /** The rows on screen, top to bottom, by keyOf. */
   const visibleKeys = () => Array.from(treeEl?.querySelectorAll<HTMLElement>('[data-key]') ?? []).map(e => e.dataset.key!);
@@ -672,6 +684,9 @@
     return false;
   }
 
+  /** Whether this row is pinned (0.96.1: Files marks pinned rows; the mark pins and unpins). */
+  const pinnedNow = (node: Node) => !!onPin && (isPinned?.(node.path, node.folder) ?? false);
+
   /** The chosen ones that can be changed: not locked, in an editable list. */
   const changeable = $derived(selectedItems.filter(i => editable && !(!i.folder && locked.includes(i.path))));
 
@@ -704,6 +719,8 @@
   let dropTarget = $state<string | null>(null);
   let expandTimer: ReturnType<typeof setTimeout> | undefined;
   const DRAG_TYPE = 'application/x-slate-viewer-path';
+  /** What is dragged, for the Pins tool (0.96.1): a drop there pins it. JSON `[{ path, folder }]`. */
+  const PIN_DRAG_TYPE = 'application/x-slate-viewer-items';
 
   function onDragStart(event: DragEvent, node: Node) {
     if (!event.dataTransfer || !root || (!canChange(node) && !onDropAcross) || (!onMove && !onDropAcross)) { event.preventDefault(); return; }
@@ -714,6 +731,7 @@
       dragging = { path: node.path, folder: node.folder, many };
       draggedAcross = null;
       event.dataTransfer.setData(DRAG_TYPE, node.path);
+      event.dataTransfer.setData(PIN_DRAG_TYPE, JSON.stringify(many.map(i => ({ path: i.path, folder: i.folder }))));
       event.dataTransfer.effectAllowed = 'move';
       return;
     }
@@ -721,6 +739,7 @@
     draggedAcross = { root, path: node.path, folder: node.folder };
     // Only our own type, so dropping on the document doesn't paste the path into it.
     event.dataTransfer.setData(DRAG_TYPE, node.path);
+    event.dataTransfer.setData(PIN_DRAG_TYPE, JSON.stringify([{ path: node.path, folder: node.folder }]));
     // Drag a file out of the page onto the computer to save it (Chrome and Edge, 0.94.0).
     if (!node.folder && capabilities.kind === 'web') {
       const href = location.origin + siteAddress(joinPath(root, node.path)) + '?download';
@@ -1092,6 +1111,20 @@
         </div>
       {/if}
       <ul class="tree" bind:this={treeEl}>
+        {#snippet pinMark(node: Node)}
+          {#if onPin}
+            {@const on = pinnedNow(node)}
+            <button
+              class="pin-mark"
+              class:on
+              tabindex="-1"
+              title={on ? `Pinned: click to unpin ${node.name}` : `Pin ${node.name}`}
+              aria-label={on ? `Unpin ${node.name}` : `Pin ${node.name}`}
+              aria-pressed={on}
+              onclick={event => { event.stopPropagation(); onPin(node.path, node.folder); }}
+            ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5h6M10 3.5v5.5l-3 3.5h10l-3-3.5V3.5M12 12.5v8" /></svg></button>
+          {/if}
+        {/snippet}
         {#snippet chips(path: string)}
           {#each activityByPath.get(path) ?? [] as item, i (i)}
             {#if item.kind === 'presence'}
@@ -1127,7 +1160,7 @@
         {#snippet branch(nodes: Node[], depth: number, parent: string)}
           {#if creating && createAt === parent}{@render newEntry(depth)}{/if}
           {#each nodes as node (keyOf(node))}
-            <li>
+            <li class="entry" class:pinned-line={!node.folder && pinnedNow(node)}>
               {#if renaming === keyOf(node)}
                 <input
                   class="field rename files-rename"
@@ -1143,7 +1176,7 @@
                 {/if}
               {:else if node.folder}
                 <!-- A folder's line: the row, and on hover a "…" for its Properties (0.43.0). -->
-                <div class="folder-line" class:with-more={!!onProperties}>
+                <div class="folder-line" class:with-more={!!onProperties} class:pinned-line={pinnedNow(node)}>
                 <button
                   class="row"
                   class:drop={dropTarget === node.path}
@@ -1171,6 +1204,7 @@
                   {#if !expanded.has(node.path) && busyIn(node.path)}<span class="spinner" title="Something is under way in here"></span>{/if}
                   {#if !expanded.has(node.path) && failedIn(node.path).length}<span class="failed-mark" title="{failedIn(node.path).length === 1 ? 'Something' : `${failedIn(node.path).length} things`} in here failed. See the line at the top of Files.">!</span>{/if}
                 </button>
+                {@render pinMark(node)}
                 {#if onProperties}
                   <button class="more" title="Properties of {node.name} (Alt+Enter)" aria-label="Properties of {node.name}" tabindex="-1" onclick={() => onProperties(node.path)}>…</button>
                 {/if}
@@ -1219,6 +1253,7 @@
                   ondragover={event => onDragOver(event, parentOf(node.path))}
                   ondrop={event => void onDrop(event)}
                 >{#if todoSet.has(node.path)}<span class="unread before" aria-label={unreadSet.has(node.path) ? 'To read' : reviewSet.has(node.path) ? 'To review' : 'Sent back to you'}>●</span>{/if}<span class="label">{#if conflictOriginal(node.name) !== null}<span class="warn">⚠</span>{/if}{isHiddenFile(node.path) ? node.name : displayName(node.name)}{#if virtualFiles[node.path]}<span class="badge virtual" aria-label="Virtual file">{virtualFiles[node.path].source ? 'linked' : 'virtual'}</span>{/if}{#if approvedSet.has(node.path)}<span class="approved" title="Approved by a reviewer" aria-label="Approved">✓</span>{/if}</span>{@render chips(node.path)}</button>
+                {@render pinMark(node)}
               {/if}
               {/if}
             </li>
@@ -1273,6 +1308,21 @@
   }
   .folder-line:hover .more, .folder-line:focus-within .more { display: block; }
   .more:hover { color: var(--side-fg); background: var(--side-border); }
+  /* The pin mark (0.96.1): always on a pinned row, on any row while pointing at it; a click pins or unpins. */
+  li.entry { position: relative; }
+  .pin-mark {
+    position: absolute; top: 50%; right: 4px; transform: translateY(-50%); display: none;
+    width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none;
+    color: var(--side-muted); cursor: pointer;
+  }
+  .pin-mark svg { display: block; width: 14px; height: 14px; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .pin-mark.on { display: block; color: var(--side-accent); }
+  .pin-mark.on svg { fill: var(--side-accent-soft); }
+  .pin-mark:hover { color: var(--side-fg); background: var(--side-border); }
+  li.entry:hover > .pin-mark, .folder-line:hover .pin-mark, .folder-line:focus-within .pin-mark { display: block; }
+  li.entry:hover > .row.file, li.entry.pinned-line > .row.file, .folder-line:hover .row, .folder-line.pinned-line .row { padding-right: 28px; }
+  .folder-line.with-more:hover .pin-mark, .folder-line.with-more:focus-within .pin-mark { right: 28px; }
+  .folder-line.with-more:hover .row, .folder-line.with-more:focus-within .row { padding-right: 54px; }
   .row.current { background: var(--side-accent-soft); color: var(--side-accent); font-weight: 600; }
   .row.drop, .scroll.drop-root { background: var(--side-accent-soft); box-shadow: inset 0 0 0 1px var(--side-accent); }
   .row.dragged { opacity: .5; }
