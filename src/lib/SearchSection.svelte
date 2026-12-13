@@ -12,8 +12,9 @@
     onOpen: (relative: string, options: OpenOptions, inPrivate: boolean) => void;
     onSearch: (query: string, rank: boolean) => Promise<{ matches: SearchMatch[]; truncated: boolean }>;
     /** Pins the search in the box to the Pins tool (0.94.0). */
-    onPin?: (query: string) => void;
-    isPinned?: (query: string) => boolean;
+    /** Pin or unpin this search; `exact`: the Exact switch is on (0.97.1). */
+    onPin?: (query: string, exact: boolean) => void;
+    isPinned?: (query: string, exact: boolean) => boolean;
   }
 
   let { root, query = $bindable(), onOpen, onSearch, onPin, isPinned }: Props = $props();
@@ -165,8 +166,8 @@
       ><span class="track"><span class="knob"></span></span>Exact</button>
       <!-- Pins the search typed here (0.94.0); beside the box since 0.96.0 (the title bar is for the tool's own actions). -->
       {#if onPin}
-        {@const on = !!query.trim() && (isPinned?.(query) ?? false)}
-        <button class="pin" class:on title={on ? 'Unpin this search' : 'Pin this search (Pins)'} aria-label={on ? 'Unpin this search' : 'Pin this search'} aria-pressed={on} disabled={!query.trim()} onclick={() => onPin(query.trim())}>
+        {@const on = !!query.trim() && (isPinned?.(query, mode === 'exact') ?? false)}
+        <button class="pin" class:on title={on ? 'Unpin this search' : 'Pin this search (Pins)'} aria-label={on ? 'Unpin this search' : 'Pin this search'} aria-pressed={on} disabled={!query.trim()} onclick={() => onPin(query.trim(), mode === 'exact')}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6" /></svg>
         </button>
       {/if}

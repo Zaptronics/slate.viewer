@@ -31,7 +31,7 @@
   import ToolsMenu from './lib/ToolsMenu.svelte';
   import PinsSection from './lib/PinsSection.svelte';
   import { extractedText, mergedText, retargetLinks, suggestedNoteName } from './lib/compose';
-  import { addPinsAt, dropPinned, isPinned as pinIsPinned, movePin, movePinned, readPins, togglePin, writePins, type Pin } from './lib/pins';
+  import { addPinsAt, dropPinned, isPinned as pinIsPinned, movePin, movePinned, readAccountPins, readPins, togglePin, withPlacePins, writePins, type AccountPins, type Pin } from './lib/pins';
   import { defaultLayout, moveTool, normaliseLayout, setToolHidden, setToolLayoutPref, toolLayoutPref, toolsOn, type Dock } from './lib/toolLayout';
   import FilesSection from './lib/FilesSection.svelte';
   import SearchSection from './lib/SearchSection.svelte';
@@ -209,7 +209,7 @@
   const openBottom = $derived(narrow ? [] : byLayout(openSections.filter(id => inDock(id, 'bottom'))));
   // Pins (0.94.0): kept for each open folder or space.
   let pins = $state<Pin[]>([]);
-  $effect(() => { const r = root; pins = r ? readPins(r) : []; });
+  $effect(() => { const r = root; void accountPinsStamp; untrack(() => { pins = r ? pinsFor(r) : []; }); });
   let theme = $state<ThemePref>(themePref());
   let showHidden = $state(showHiddenPref());
   let readOnly = $state(false);
@@ -2246,6 +2246,8 @@
   async function loadLayoutFromAccount() {
     const settings = await backend.accountSettings?.get().catch(() => null);
     if (!settings) return;
+    accountPins = readAccountPins(settings.pins);
+    accountPinsStamp += 1;
     layoutFromAccount = true;
     if (settings.toolLayout !== undefined) {
       const kept = normaliseLayout(settings.toolLayout);
@@ -2274,7 +2276,30 @@
 
   function savePins(next: Pin[]) {
     pins = next;
-    if (root) writePins(root, next);
+    if (!root) return;
+    writePins(root, next);
+    savePinsToAccount(root, next);
+  }
+
+  // Pins follow the account on the website (0.97.1), like the tool layout: kept with it as one setting, so
+  // signing out and in again, or another browser, brings them back. The browser's own copy stays as the
+  // cache, and is what a place uses until the account has a list for it (then uploaded).
+  let accountPins: AccountPins | null = null;
+  let accountPinsStamp = $state(0);
+  let pinsSaveTimer: ReturnType<typeof setTimeout> | undefined;
+  function pinsFor(place: string): Pin[] {
+    const kept = accountPins?.[place];
+    if (kept) { writePins(place, kept.pins); return kept.pins; }
+    const local = readPins(place);
+    if (accountPins && local.length) savePinsToAccount(place, local);
+    return local;
+  }
+  function savePinsToAccount(place: string, next: Pin[]) {
+    if (!web || !signedIn || !accountPins || !backend.accountSettings) return;
+    accountPins = withPlacePins(accountPins, place, next);
+    const value = accountPins;
+    clearTimeout(pinsSaveTimer);
+    pinsSaveTimer = setTimeout(() => void backend.accountSettings?.put('pins', value).catch(console.error), 600);
   }
 
   /** Pins it, or unpins it if it is pinned; the first pin shows the Pins tool. */
@@ -2318,7 +2343,9 @@
     if (pin.kind === 'search') {
       revealSection('search');
       await tick();
-      await searchSection?.searchBest(pin.query ?? '');
+      // A pinned exact search comes back exact (0.97.1); searchFor turns the switch on.
+      if (pin.exact) await searchSection?.searchFor(pin.query ?? '');
+      else await searchSection?.searchBest(pin.query ?? '');
       return;
     }
     const relative = (pin.path ?? '').replace(/\/+$/, '');
@@ -7329,8 +7356,8 @@
         {root}
         onOpen={openSearchResult}
         onSearch={searchFolder}
-        onPin={query => pinToggle({ kind: 'search', query })}
-        isPinned={query => pinIsPinned(pins, { kind: 'search', query })}
+        onPin={(query, exact) => pinToggle(exact ? { kind: 'search', query, exact } : { kind: 'search', query })}
+        isPinned={(query, exact) => pinIsPinned(pins, exact ? { kind: 'search', query, exact } : { kind: 'search', query })}
       />
     {:else if id === 'links'}
       <LinksSection

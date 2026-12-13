@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addPinsAt, dropPinned, isPinned, movePin, movePinned, pinDetail, pinKey, pinLabel, togglePin } from '../src/lib/pins.ts';
+import { ACCOUNT_PINS_LIMIT, addPinsAt, readAccountPins, withPlacePins, dropPinned, isPinned, movePin, movePinned, pinDetail, pinKey, pinLabel, togglePin } from '../src/lib/pins.ts';
 
 test('pins: one of each, toggled', () => {
   let pins = [];
@@ -44,4 +44,31 @@ test('pins: dragged from Files land where dropped, once each (0.96.1)', () => {
   const full = Array.from({ length: 200 }, (_, i) => ({ kind: 'file', path: `n${i}.md` }));
   assert.equal(addPinsAt(full, [c], 0).length, 200, 'never pushes an older pin out');
   assert.equal(addPinsAt(full, [c], 0)[0].path, 'n0.md');
+});
+
+test('pins: an exact search is its own pin (0.97.1)', () => {
+  let pins = togglePin([], { kind: 'search', query: 'boiler' });
+  pins = togglePin(pins, { kind: 'search', query: 'boiler', exact: true });
+  assert.equal(pins.length, 2);
+  assert.ok(isPinned(pins, { kind: 'search', query: 'Boiler', exact: true }));
+  assert.equal(pinDetail(pins[1]), 'Exact search');
+  assert.equal(pinDetail(pins[0]), 'Search');
+});
+
+test('pins: kept with the account, trimmed to fit (0.97.1)', () => {
+  const a = { kind: 'file', path: 'A.md' };
+  let all = withPlacePins({}, 'spaces/x/one', [a], 1);
+  all = withPlacePins(all, 'spaces/x/two', [{ kind: 'search', query: 'pump', exact: true }], 2);
+  const back = readAccountPins(JSON.parse(JSON.stringify(all)));
+  assert.deepEqual(back['spaces/x/one'].pins, [a]);
+  assert.equal(back['spaces/x/two'].pins[0].exact, true);
+  assert.deepEqual(Object.keys(withPlacePins(all, 'spaces/x/one', [], 3)), ['spaces/x/two'], 'empty list taken out');
+  const long = Array.from({ length: 200 }, (_, i) => ({ kind: 'file', path: `Some folder/with a rather long name indeed/and another level/note number ${i}.md` }));
+  const fitted = withPlacePins(all, 'spaces/x/three', long, 4);
+  assert.ok(new TextEncoder().encode(JSON.stringify(fitted)).length <= ACCOUNT_PINS_LIMIT);
+  assert.ok(!fitted['spaces/x/one'] && !fitted['spaces/x/two'], 'older places go first');
+  assert.ok(fitted['spaces/x/three'].pins.length > 100 && fitted['spaces/x/three'].pins.length < 200);
+  assert.equal(fitted['spaces/x/three'].pins[0].path, long[0].path, 'keeps the first pins');
+  assert.deepEqual(readAccountPins(null), {});
+  assert.deepEqual(readAccountPins({ p: { at: 1, pins: [{ kind: 'nope' }] } }).p.pins, []);
 });
