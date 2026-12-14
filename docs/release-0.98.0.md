@@ -32,6 +32,15 @@ sees, arranges and presents their own notes). On top of 0.97.1, with Slate 0.39.
   the Obsidian import report now says boards open as boards.
 - **Properties in reading mode** (Slate 0.39.0, Dave 2026-12-13): Preview shows the note's front matter as a
   read-only Properties box at the top; `show-properties: open | collapsed | hidden` per note, open by default.
+- **Boards in notes** (`BoardEmbed.svelte`, `boards.ts`; Slate 0.39.0 `![[x.canvas]]`, Dave 2026-12-14): Insert
+  Canvas (Insert menu, `/canvas`) makes `<Note> board N.canvas` (empty JSON Canvas) in the note's `.mt.assets/`, or,
+  in a folder synced with an Obsidian vault (a folder above with `.obsidian/`), where the vault's
+  `attachmentFolderPath` puts attachments, and puts `![[<name>]]` at the cursor. The board is drawn in the note
+  (Edit and Preview), editable where the note is, saved 0.6 s after each change; ↗ opens it full size; the wheel
+  scrolls the note (Ctrl+wheel zooms the board).
+- **Obsidian bases**: a `.base` file opens as Slate's grid cards, one per view (View › Source edits the YAML);
+  `![[x.base]]` and ```` ```base ```` blocks draw the same in notes. Folders in a base start at the vault's folder
+  (`baseRoot`, from `.obsidian/`). `.base` files are listed in Files; the vault report says bases now show.
 - **Present as Slides** (View menu, Ctrl+Alt+P; Slate 0.39.0 `present()`): the open note over the whole window, a
   slide at a time, split at `---` lines with a blank line before them.
 

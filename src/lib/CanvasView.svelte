@@ -31,8 +31,10 @@
     onOpen: (file: string, newWindow: boolean) => void;
     onWikiLink: (name: string, newWindow: boolean) => void;
     onLink: (url: string) => void;
+    /** Drawn inside a note (0.98.0): the wheel scrolls the note; Ctrl+wheel zooms the board. */
+    embedded?: boolean;
   }
-  let { text, editable, theme, files, readNote, fileUrl, render, onChange, onOpen, onWikiLink, onLink }: Props = $props();
+  let { text, editable, theme, files, readNote, fileUrl, render, onChange, onOpen, onWikiLink, onLink, embedded = false }: Props = $props();
 
   let doc = $state<CanvasDoc>({ nodes: [], edges: [], extra: {} });
   let problem = $state('');
@@ -148,6 +150,7 @@
   }
 
   function wheel(ev: WheelEvent) {
+    if (embedded && !ev.ctrlKey && !ev.metaKey) return;
     if ((ev.target as Element | null)?.closest('.card-body.scrolls') && !ev.ctrlKey && !ev.metaKey) return;
     ev.preventDefault();
     if (ev.ctrlKey || ev.metaKey) {

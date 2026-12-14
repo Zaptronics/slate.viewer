@@ -26,7 +26,8 @@
     "test:tools": "node --experimental-strip-types --test tests/tools.test.mjs tests/pins.test.mjs tests/compose.test.mjs",
     "test:converted": "node --test tests/converted.test.mjs",
     "test:graph": "node --test tests/graph.test.mjs",
-    "test:canvas": "node --test tests/canvas.test.mjs"
+    "test:canvas": "node --test tests/canvas.test.mjs",
+    "test:boards": "node --experimental-strip-types --test tests/boards.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

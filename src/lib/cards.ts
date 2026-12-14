@@ -11,7 +11,7 @@ import type { SlateCardHost, SlateCardQuery, SlateCardQueryResult, SlateNoticeSt
 export type { SlateCardQuery as CardQuery, SlateCardQueryResult as CardQueryResult, SlateNoticeStatus as NoticeStatus };
 
 /** Whether `text` has any ```card block, so pages without one never ask for anything. */
-export const hasCards = (text: string) => /^\s{0,3}(`{3,}|~{3,})\s*card\s*$/im.test(text);
+export const hasCards = (text: string) => /^\s{0,3}(`{3,}|~{3,})\s*(card|base)\s*$/im.test(text) || /!\[\[[^\]\n]+\.base(\|[^\]\n]*)?\]\]/i.test(text);
 
 export interface CardHostContext {
   /** The open dashboard (a full path), or null. */
@@ -26,6 +26,8 @@ export interface CardHostContext {
   changed?(full: string): void;
   /** The open note is a template: "Use for a Folder…" (0.93.0) asks which folder uses it. */
   useTemplate?(): void;
+  /** Where an Obsidian base's folders start in the space (0.98.0): "/" or "/Vault/". */
+  baseRoot?(): string;
 }
 
 /** A card's file as a full path, refused when it would leave the open folder. */
@@ -64,6 +66,7 @@ export function cardHost(ctx: CardHostContext): SlateCardHost {
   const sync = backend.sync;
   return {
     get person() { return ctx.person(); },
+    baseRoot: () => ctx.baseRoot?.() ?? '/',
     async query(query: SlateCardQuery): Promise<SlateCardQueryResult> {
       const dashboard = ctx.dashboard();
       if (!dashboard || !ctx.root()) throw new Error('Open the dashboard from its space to see this card.');

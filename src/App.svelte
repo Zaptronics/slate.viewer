@@ -2,7 +2,7 @@
   import { trackDrag } from './lib/drag';
   import { asDropped, readDrop, type UploadItem } from './lib/dropped';
   import { isRunning, uploadItem, conversionFailure, doclingName, DOCLING_TYPES, PICTURE_TYPES, type ActivityItem, type ConvertStatus, type UploadRow } from './lib/activity';
-  import { onMount, tick, untrack } from 'svelte';
+  import { mount, onMount, tick, unmount, untrack } from 'svelte';
   import { backend, capabilities, type FolderListing, type LoadedDocument, type WorkingFile } from './lib/backend';
   import { addressOf, pathAtAddress, rememberPlacesWhile, showAddress, siteLink, siteTitle } from './lib/site';
   import { lastOtherSpace, pickerSession, privateSpaceOf, rememberSpace, spaceAddress, spaceOfPath, type PickerSession } from './lib/siteSpaces';
@@ -40,6 +40,8 @@
   import TagsSection from './lib/TagsSection.svelte';
   import GraphSection from './lib/GraphSection.svelte';
   import GraphView from './lib/GraphView.svelte';
+  import BoardEmbed from './lib/BoardEmbed.svelte';
+  import { EMPTY_BOARD, boardName, obsidianAttachmentFolder } from './lib/boards';
   import type { GraphInfo } from './lib/graph';
   import HoverPreview from './lib/HoverPreview.svelte';
   import TitleBar from './lib/TitleBar.svelte';
@@ -2453,7 +2455,8 @@
 
   /** ![[report.pdf]] and other files Slate shows as a link (`.slate-file-embed`): open the file itself. */
   async function followFileEmbed(name: string, newWindow: boolean, anchor = '') {
-    const found = embeddedFile(name);
+    // A board or base may sit in the note's hidden .mt.assets/ (0.98.0).
+    const found = /\.(canvas|base)$/i.test(name) ? await companionFile(name) : embeddedFile(name);
     nextPdfPage = pdfPageOf(anchor);
     if (!found) {
       linkProblem(`There is no file ${name} in this space, or you can't read it.`);
@@ -2470,6 +2473,7 @@
    * files this reader can open: the space's listing and the site's own checks decide.
    */
   const wikiHost: SlateWikiHost = {
+    canvas: (element, name, options) => drawBoardIn(element, name, options.editable),
     suggest: query => suggestNotes(query),
     resolve: name => {
       const found = embeddedFile(name);
@@ -2479,7 +2483,9 @@
       let found: string | null = null;
       if (root) found = resolveWikiLink(name, sidebarFiles, root, path);
       else if (folder()) found = joinPath(folder()!, `${noteFileName(name)}.md`);
-      if (!found || !MARKDOWN_EXTENSIONS.includes(extname(found).toLowerCase())) return null;
+      // A base (Slate 0.39.0, ![[Books.base]]) is read like a note and drawn as its cards.
+      if (/\.base$/i.test(name)) found = await companionFile(name);
+      if (!found || ![...MARKDOWN_EXTENSIONS, 'base'].includes(extname(found).toLowerCase())) return null;
       try {
         return (await backend.files.read(found)).text;
       } catch {
@@ -3953,6 +3959,153 @@
     } catch {
       return null;
     }
+  }
+
+  // ---- Boards and bases in notes (0.98.0, Slate 0.39.0; Dave 2026-12-14) -------------------------
+  // Obsidian's own files, never a copy: ![[Board.canvas]] draws the companion board in the note,
+  // editable where the note is; a .base file opens as its grid cards; Insert Canvas makes a board.
+
+  /** Slate's ![[x.canvas]]: the board drawn into `element`; the function Slate calls to take it away. */
+  async function drawBoardIn(element: HTMLElement, name: string, editable: boolean): Promise<() => void> {
+    const found = await companionFile(name);
+    if (!found || !/\.canvas$/i.test(found)) throw new Error(`There is no board ${name} in this space, or you can't read it.`);
+    const component = mount(BoardEmbed, {
+      target: element,
+      props: {
+        name,
+        editable: editable && canWriteBoards(),
+        theme: document.documentElement.dataset.theme || 'light',
+        files: sidebarFiles,
+        load: async () => (await backend.files.read(found)).text,
+        save: async (text: string) => { await backend.files.write(found, text, false); },
+        readNote: canvasNote,
+        fileUrl: (file: string) => (root ? backend.files.url(joinPath(root, file)) : ''),
+        render: canvasRender,
+        onOpenBoard: (newWindow: boolean) => { void openBoardFile(found, newWindow); },
+        onOpen: (file: string, newWindow: boolean) => void openFromFolder(file, { newWindow }),
+        onWikiLink: (link: string, newWindow: boolean) => void followWikiLink(link, newWindow),
+        onLink: (url: string) => void backend.opener.url(url).catch(showError),
+      },
+    });
+    return () => { void unmount(component); };
+  }
+
+  /**
+   * A board or base a note embeds: by name in the space (resolveWikiLink), or else in the note's own
+   * hidden .mt.assets/ (Files leaves hidden folders out unless Show Hidden is on), as a full path.
+   */
+  async function companionFile(name: string): Promise<string | null> {
+    const found = embeddedFile(name);
+    if (found && (await backend.files.read(found).then(() => true, () => false))) return found;
+    const docFolder = folder();
+    if (!docFolder) return null;
+    for (const candidate of [joinPath(docFolder, `${ATTACHMENT_FOLDER}/${name}`), joinPath(docFolder, name)]) {
+      if (await backend.files.read(candidate).then(() => true, () => false)) return candidate;
+    }
+    return null;
+  }
+
+  /** Boards in a note change their own file: only where this reader may change files. */
+  function canWriteBoards(): boolean {
+    return !readOnly && !lockReason && !(web && !editing);
+  }
+
+  async function openBoardFile(full: string, newWindow: boolean) {
+    const relative = root ? relativeIn(root, full) : null;
+    if (relative !== null) await openFromFolder(relative, { newWindow });
+    else await openDocument(full);
+  }
+
+  /**
+   * The Obsidian vault holding `note` (relative to root): the nearest folder above it with a
+   * .obsidian/ folder (its app.json, or its workspace.json when there is no app.json), or null.
+   */
+  const vaultCache = new Map<string, Promise<{ vault: string; appJson: string | null } | null>>();
+  function vaultFor(note: string): Promise<{ vault: string; appJson: string | null } | null> {
+    const dir = root;
+    if (!dir) return Promise.resolve(null);
+    const parent = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+    const at = async (folderRel: string): Promise<{ vault: string; appJson: string | null } | null> => {
+      const key = `${dir}\n${folderRel}`;
+      let known = vaultCache.get(key);
+      if (!known) {
+        known = (async () => {
+          const prefix = folderRel ? `${folderRel}/` : '';
+          const app = await backend.files.read(joinPath(dir, `${prefix}.obsidian/app.json`)).then(d => d.text, () => null);
+          if (app !== null) return { vault: folderRel, appJson: app };
+          const workspace = await backend.files.read(joinPath(dir, `${prefix}.obsidian/workspace.json`)).then(() => true, () => false);
+          return workspace ? { vault: folderRel, appJson: null } : null;
+        })();
+        vaultCache.set(key, known);
+      }
+      const found = await known;
+      if (found) return found;
+      return folderRel ? at(parent(folderRel)) : null;
+    };
+    return at(parent(note));
+  }
+
+  /** Where a base's folders start in the space (Slate's baseRoot): the vault's folder, else the top. */
+  let baseRootFolder = $state('/');
+  $effect(() => {
+    const relative = currentRelative;
+    if (relative === null) { baseRootFolder = '/'; return; }
+    void vaultFor(relative).then(found => {
+      if (currentRelative !== relative) return;
+      const next = found && found.vault ? `/${found.vault}/` : '/';
+      if (next === baseRootFolder) return;
+      baseRootFolder = next;
+      // Bases drawn before the vault was known are drawn again from it (Slate 0.39.0).
+      editor?.refreshCards();
+    });
+  });
+
+  /** Insert Canvas: a new board beside the note (its .mt.assets/, or the vault's attachments folder) and ![[it]] at the cursor. */
+  async function insertCanvas() {
+    if (!editor || !canWriteHere || !root || currentRelative === null || !MARKDOWN_EXTENSIONS.includes(extname(currentRelative).toLowerCase())) {
+      await message('A board goes in at the cursor in Edit or Source, in a note of a folder or space you can change.', { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    try {
+      const found = await vaultFor(currentRelative);
+      const noteFolder = currentRelative.includes('/') ? currentRelative.slice(0, currentRelative.lastIndexOf('/')) : '';
+      const folderRel = found ? obsidianAttachmentFolder(found.appJson, currentRelative, found.vault) : (noteFolder ? `${noteFolder}/${ATTACHMENT_FOLDER}` : ATTACHMENT_FOLDER);
+      const taken = new Set(sidebarFiles.map(f => f.slice(f.lastIndexOf('/') + 1).toLowerCase()));
+      const name = boardName(currentRelative, taken);
+      if (!web && folderRel) {
+        // The desktop writes into the folder: make it first (the website makes folders by itself).
+        const parentRel = folderRel.includes('/') ? folderRel.slice(0, folderRel.lastIndexOf('/')) : '';
+        await backend.files.createFolder(parentRel ? joinPath(root, parentRel) : root, folderRel.slice(folderRel.lastIndexOf('/') + 1)).catch(() => undefined);
+      }
+      await backend.files.write(joinPath(root, folderRel ? `${folderRel}/${name}` : name), EMPTY_BOARD, false);
+      await refreshFolder();
+      if (!editor.insertText(`![[${name}]]\n`)) await message(`The board ${name} is made; put ![[${name}]] where it should show.`, { title: 'Slate Viewer', kind: 'info' });
+    } catch (error) {
+      await showError(error);
+    }
+  }
+
+  /** A .base file (Obsidian's bases) shows as its grid cards unless View › Source is on. */
+  const baseShown = $derived(!!path && /\.base$/i.test(path) && workspaceMode !== 'source' && !picture);
+  let baseText = $state('');
+  $effect(() => {
+    if (!baseShown) return;
+    void gridRevision;
+    baseText = untrack(() => editor?.getMarkdown() ?? diskText ?? '');
+    void theme;
+    canvasTheme = document.documentElement.dataset.theme || 'light';
+  });
+
+  /** Draws the base's text as Slate's cards into `element` (Slate 0.39.0). */
+  function drawBase(element: HTMLElement, what: { text: string; root: string }) {
+    const draw = async (t: string) => {
+      for (let i = 0; i < 100 && !editor?.renderInto; i++) await new Promise(r => setTimeout(r, 100));
+      if (!editor?.renderInto) { element.textContent = t; return; }
+      const fence = '`'.repeat(Math.max(4, ...[...t.matchAll(/`{3,}/g)].map(m => m[0].length + 1)));
+      await editor.renderInto(element, `${fence}base\n${t.replace(/\n$/, '')}\n${fence}\n`, { footnotes: false, title: false, properties: false });
+    };
+    void draw(what.text);
+    return { update: (next: { text: string; root: string }) => void draw(next.text) };
   }
 
   /** A change made in the grid: it becomes the document's text, saved like any other edit. */
@@ -6060,9 +6213,10 @@
       const folderOf = docFolder();
       if (folderOf === null || !openedSpace) return [];
       const found = await templatesFor(folderOf).catch(() => ({ templates: [] as string[], defaultTemplate: '' }));
-      return [...new Set([...found.templates, ...(found.defaultTemplate ? [found.defaultTemplate] : [])])].map(t => ({
+      const boards = [{ label: 'Canvas board', keywords: 'canvas board whiteboard obsidian', detail: 'A new board beside this note, drawn here', block: true, text: () => { void insertCanvas(); return ''; } }];
+      return [...boards, ...[...new Set([...found.templates, ...(found.defaultTemplate ? [found.defaultTemplate] : [])])].map(t => ({
         label: `Template: ${templateLabel(t)}`, keywords: 'template insert', detail: t, block: true, text: () => templateForInsert(t),
-      }));
+      }))];
     },
   };
 
@@ -6426,6 +6580,7 @@
           { text: 'New Uni&que Note', enabled: root !== null && canManageFiles, action: () => void newUniqueNote() },
           { text: "&Today's Note", keys: 'Ctrl+Alt+D', action: () => void openToday() },
           { text: 'Insert Te&mplate…', enabled: canWriteHere, action: () => void pickTemplate() },
+          { text: 'Insert Can&vas', enabled: canWriteHere && !!root && !!path && MARKDOWN_EXTENSIONS.includes(extname(path).toLowerCase()), action: () => void insertCanvas() },
           { text: 'Import Obsidian Vault (.&zip)…', enabled: root !== null && canManageFiles, action: () => void importObsidian() },
           { text: 'Chec&k Folder as Obsidian Vault', enabled: root !== null && canManageFiles, action: () => void checkVault() },
           { text: 'New Le&ns on This Folder', enabled: root !== null && canManageFiles, action: () => void newLens() },
@@ -7258,6 +7413,7 @@
           open: relative => { void openFromFolder(relative).catch(showError); },
           changed: () => { kickActivity(); void refreshFolder(); },
           useTemplate: () => { void pickTemplateFolder(path); },
+          baseRoot: () => baseRootFolder,
         }),
         outlineOpen: sections.outline,
       });
@@ -7664,6 +7820,12 @@
       {#if gridShown && path}
         <CsvGrid text={gridText} fileName={path} editable={gridEditable} onChange={text => void onGridChange(text)} />
       {/if}
+      {#if baseShown && path}
+        <div class="base-file slate-editor-host" data-theme={canvasTheme}>
+          <p class="base-file-bar">An Obsidian base: its views as grids. Click a cell to change that note; change the base itself in View › Source.</p>
+          <div class="preview-pane view-only markdown-body" use:drawBase={{ text: baseText, root: baseRootFolder }}></div>
+        </div>
+      {/if}
       {#if canvasShown && path}
         <CanvasView
           text={canvasText}
@@ -7955,6 +8117,9 @@
   .nav-strip span { writing-mode: vertical-rl; }
   .nav-strip svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   .host-area { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  /* A .base file (0.98.0): its views as grids over the editor, like a canvas board. */
+  .base-file { position: absolute; inset: 0; z-index: 4; overflow: auto; background: var(--bg, #fff); padding: 12px 24px 40px; }
+  .base-file-bar { margin: 0 0 10px; font-size: 13px; color: var(--text-muted); }
   .host { flex: 1; min-height: 0; }
   .picture-view {
     position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column;
