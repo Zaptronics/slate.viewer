@@ -3,7 +3,7 @@
   // Drag the background to move about, the wheel to zoom, drag a dot to place it. Hovering a dot
   // lights it and its neighbours and names them; a click opens the note (Ctrl+click: a new window
   // on the desktop), and a dot for a missing note creates it. The layout is graph.ts.
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { GraphLayout, nodeLabel, nodeRadius, type GraphInfo, type GraphNode } from './graph';
 
   interface Props {
@@ -29,12 +29,21 @@
   let neighbours = new Map<string, Set<string>>();
   let frame = 0;
   let fitted = false;
+  /** True once the person pans or zooms: from then on the view stays where they put it. */
+  let placed = false;
   let colours = { dot: '#6b5ca5', line: 'rgba(120,120,140,.35)', text: '#333', muted: '#999', accent: '#6b5ca5', bg: '#fff' };
 
+  let shape = '';
+
   $effect(() => {
+    // The same notes and links again (the side panel reloads after every save): keep the picture
+    // exactly as it is, no new layout and no new zoom.
+    const next = `${spacing}|${graph.nodes.map(n => n.id).join('\n')}|${graph.edges.map(e => `${e.from}>${e.to}`).join('\n')}`;
+    byId = new Map(graph.nodes.map(n => [n.id, n]));
+    if (next === shape) { untrack(wake); return; }
+    shape = next;
     layout.spacing = spacing;
     layout.set(graph);
-    byId = new Map(graph.nodes.map(n => [n.id, n]));
     neighbours = new Map();
     for (const e of graph.edges) {
       if (!neighbours.has(e.from)) neighbours.set(e.from, new Set());
@@ -42,11 +51,15 @@
       neighbours.get(e.from)!.add(e.to);
       neighbours.get(e.to)!.add(e.from);
     }
-    if (hover && !byId.has(hover.id)) hover = null;
+    // Hover is read without tracking it: hovering a dot must not lay the graph out again.
+    untrack(() => { if (hover && !byId.has(hover.id)) hover = null; });
     fitted = false;
-    // Settle most of the way at once, so the first picture is calm.
-    layout.settle(graph.nodes.length > 1500 ? 40 : 120);
-    wake();
+    placed = false;
+    // Settle (nearly) all the way before the first picture, within a time budget, so it opens calm
+    // instead of drifting and jumping while it settles on screen.
+    const until = performance.now() + (graph.nodes.length > 1500 ? 120 : 250);
+    for (let i = 0; i < 800 && performance.now() < until && layout.step(); i++) { /* settling */ }
+    untrack(wake);
   });
 
   $effect(() => { void current; void highlight; wake(); });
@@ -72,20 +85,24 @@
   function tick() {
     frame = 0;
     const moving = layout.step();
-    if (!fitted) fit();
+    // While the dots still settle, keep them all in view (unless the person has moved the view).
+    if (!fitted || (moving && !placed && !dragging)) fit(moving);
     draw();
     if (moving || dragging) wake();
   }
 
   /** Zooms to show every dot. */
-  export function fit() {
+  export function fit(gently = false) {
     if (!canvas) return;
     const b = layout.bounds();
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!b || !w || !h) return;
     const pad = 40;
     const k = Math.min(2, Math.max(0.05, Math.min((w - pad * 2) / Math.max(1, b.maxX - b.minX), (h - pad * 2) / Math.max(1, b.maxY - b.minY))));
-    view = { k, x: w / 2 - ((b.minX + b.maxX) / 2) * k, y: h / 2 - ((b.minY + b.maxY) / 2) * k };
+    const next = { k, x: w / 2 - ((b.minX + b.maxX) / 2) * k, y: h / 2 - ((b.minY + b.maxY) / 2) * k };
+    // Gently: ease a tenth of the way each frame, so the last settling doesn't twitch the zoom.
+    const e = gently && fitted ? 0.1 : 1;
+    view = { k: view.k + (next.k - view.k) * e, x: view.x + (next.x - view.x) * e, y: view.y + (next.y - view.y) * e };
     fitted = true;
   }
 
@@ -209,6 +226,7 @@
       if (p) { const w = toWorld(ev); p.x = w.x; p.y = w.y; layout.heat(0.2); }
     } else {
       view = { ...view, x: view.x + dx, y: view.y + dy };
+      placed = true;
       canvas!.style.cursor = 'grabbing';
     }
     wake();
@@ -231,6 +249,7 @@
     ev.preventDefault();
     const r = canvas!.getBoundingClientRect();
     const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    placed = true;
     const k = Math.min(6, Math.max(0.03, view.k * Math.exp(-ev.deltaY * 0.0015)));
     view = { k, x: mx - ((mx - view.x) / view.k) * k, y: my - ((my - view.y) / view.k) * k };
     wake();
@@ -238,6 +257,7 @@
 
   export function zoomBy(f: number) {
     if (!canvas) return;
+    placed = true;
     const mx = canvas.clientWidth / 2, my = canvas.clientHeight / 2;
     const k = Math.min(6, Math.max(0.03, view.k * f));
     view = { k, x: mx - ((mx - view.x) / view.k) * k, y: my - ((my - view.y) / view.k) * k };
@@ -246,7 +266,7 @@
 
   onMount(() => {
     readColours();
-    const ro = new ResizeObserver(() => { fitted = false; wake(); });
+    const ro = new ResizeObserver(() => { if (!placed) fitted = false; wake(); });
     if (box) ro.observe(box);
     const theme = new MutationObserver(() => { readColours(); wake(); });
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
