@@ -1,6 +1,6 @@
 // Small per-machine preferences, shared by every window.
 
-export type ThemePref = 'system' | 'light' | 'dark' | 'paper';
+export type ThemePref = 'system' | 'light' | 'dark' | 'paper' | 'custom';
 
 const THEME_KEY = 'slate-viewer.theme';
 const ZOOM_KEY = 'slate-viewer.zoom';
@@ -15,11 +15,31 @@ function write(key: string, value: string): void {
 
 export function themePref(): ThemePref {
   const value = read(THEME_KEY);
-  return value === 'light' || value === 'dark' || value === 'paper' ? value : 'system';
+  return value === 'light' || value === 'dark' || value === 'paper' || value === 'custom' && !!read(CUSTOM_THEME_KEY) ? value : 'system';
+}
+
+/** Whether this browser was ever given a theme (a new browser takes the account's own theme). */
+export function themeChosen(): boolean {
+  return read(THEME_KEY) !== null;
 }
 
 export function setThemePref(theme: ThemePref): void {
   write(THEME_KEY, theme);
+}
+
+// Your own theme (0.99.0, lib/theme.ts): its colours and fonts, as JSON. The boot scripts
+// (public/theme-boot.js, Core web/app-start.js and web/theme.js) read its base too.
+const CUSTOM_THEME_KEY = 'slate-viewer.custom-theme';
+
+export function customThemePref(): unknown {
+  try { return JSON.parse(read(CUSTOM_THEME_KEY) ?? 'null'); } catch { return null; }
+}
+
+export function setCustomThemePref(theme: unknown): void {
+  try {
+    if (theme) localStorage.setItem(CUSTOM_THEME_KEY, JSON.stringify(theme));
+    else localStorage.removeItem(CUSTOM_THEME_KEY);
+  } catch { /* storage blocked */ }
 }
 
 export const ZOOM_MIN = 0.5;

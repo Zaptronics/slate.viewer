@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepInView } from './keepInView';
   import { onMount } from 'svelte';
 
   /** One conflict copy in the open space: `copy` and `original` are relative to the space. */
@@ -55,6 +56,7 @@
   aria-label="Sync conflicts"
   tabindex="-1"
   bind:this={panel}
+  use:keepInView
   style:top="{anchor.bottom + 6}px"
   style:right="{Math.max(8, innerWidth - anchor.right)}px"
 >

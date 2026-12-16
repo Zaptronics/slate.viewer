@@ -59,7 +59,9 @@
       }
       session = s;
     }, error => (failed = error instanceof Error ? error.message : String(error)));
-    void tick().then(() => input?.focus());
+    // On a phone or tablet (a touch screen, 0.99.0) the box waits for a tap: focusing it at once
+    // brought up the keyboard, which covered the list of spaces. A mouse still types straight away.
+    if (!matchMedia('(pointer: coarse)').matches) void tick().then(() => input?.focus());
     const away = (event: PointerEvent) => {
       const target = event.target as Element | null;
       if (box && target && !box.contains(target) && !target.closest('[data-space-picker]')) onClose();

@@ -208,6 +208,14 @@ export interface Backend {
      *  relative to `root`, "" for all). The website asks Metatrash 0.141.0; the desktop reads the folder.
      *  null when the server is too old. */
     graph?(root: string, prefix: string, hidden: boolean): Promise<GraphInfo | null>;
+    /**
+     * Export as Word, PDF or HTML (0.99.0, lib/pandoc.ts): `markdown` (already made plain) from the
+     * note at `path`, in the folder `root`. The website's server runs Pandoc (Metatrash 0.143.0) and
+     * the browser downloads the file; the desktop app asks where to save it and runs Pandoc on this
+     * computer. 'cancelled' when the person closed the Save dialog. Throws the server's or Pandoc's
+     * reason; on the desktop 'PANDOC_MISSING' or 'TYPST_MISSING' when a program isn't installed.
+     */
+    exportNote?(root: string | null, path: string, format: import('../pandoc').ExportFormat, markdown: string): Promise<'saved' | 'cancelled'>;
     /** `spaceNames`: keep the copy's name to what Metatrash accepts. Returns the copy's full path. */
     duplicate(path: string, spaceNames: boolean): Promise<string>;
     /** To the recycle bin. */

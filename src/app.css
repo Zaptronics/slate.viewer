@@ -121,3 +121,4 @@ html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *
   transition-timing-function: ease !important;
   transition-delay: 0s !important;
 }
+body.exporting, body.exporting * { cursor: progress !important; }

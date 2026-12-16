@@ -2,7 +2,7 @@
 
 Prepared 2026-12-13 by Claude (thread "Build Obsidian release H graph canvas slides"). Tier: Core (how one person
 sees, arranges and presents their own notes). On top of 0.97.1, with Slate 0.39.0 and Core 0.141.0 in Company
-0.96.130. Previous guide: [release-0.97.1.md](released/release-0.97.1.md).
+0.96.130. Previous guide: [release-0.97.1.md](release-0.97.1.md).
 
 ## What changes
 

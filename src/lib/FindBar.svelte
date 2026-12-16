@@ -12,9 +12,11 @@
     inEditor: () => boolean;
     /** True when the document may be changed (Replace, 0.87.0): Edit or Source, not read only. */
     canReplace?: () => boolean;
+    /** Told when the strip opens or closes (0.99.0), for the title bar's Find button. */
+    onVisible?: (open: boolean) => void;
   }
 
-  let { getHost, getEditor, inEditor, canReplace = () => false }: Props = $props();
+  let { getHost, getEditor, inEditor, canReplace = () => false, onVisible }: Props = $props();
 
   // Replace (0.87.0, Obsidian release C): a second row under the find box, in Edit and Source.
   let replacing = $state(false);
@@ -23,6 +25,7 @@
   let replaceProblem = $state('');
 
   let visible = $state(false);
+  $effect(() => onVisible?.(visible));
   let query = $state('');
   let count = $state(0);
   let index = $state(-1);
@@ -254,16 +257,23 @@
 {/if}
 
 <style>
+  /* A strip across the top of the document (0.99.0), in the page's flow: opaque, flush with the
+     top, never over the text. The controls keep to the right on a wide screen. */
   .find {
-    position: absolute; top: 62px; right: 22px; z-index: 50;
-    display: flex; flex-wrap: wrap; max-width: calc(100vw - 32px); align-items: center; gap: 2px; padding: 5px 5px 5px 6px;
-    background: var(--side-input); color: var(--side-fg);
-    border: 1px solid var(--side-border); border-radius: 7px; box-shadow: 0 6px 22px rgb(0 0 0 / .16);
+    flex: none; position: relative; z-index: 5;
+    display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px;
+    padding: 5px 10px; box-sizing: border-box; width: 100%;
+    background: var(--side-input); color: var(--side-fg); border-bottom: 1px solid var(--side-border);
     font: 13px/1.2 Inter, "Segoe UI", system-ui, sans-serif;
   }
   input {
-    width: 210px; padding: 5px 8px; font: inherit; color: inherit;
+    flex: 0 1 260px; min-width: 0; padding: 5px 8px; font: inherit; color: inherit;
     background: var(--side-bg); border: 1px solid var(--side-border); border-radius: 5px; outline: none;
+  }
+  @media (max-width: 800px) {
+    .find { justify-content: flex-start; padding-inline: 6px; }
+    input { flex: 1 1 120px; }
+    .count { min-width: 0; }
   }
   input:focus { border-color: var(--side-accent); }
   .count { min-width: 64px; padding: 0 6px; text-align: center; font-size: 12px; color: var(--side-muted); white-space: nowrap; }
@@ -275,7 +285,8 @@
   button:hover:not(:disabled) { background: var(--side-hover); color: var(--side-fg); }
   button:disabled { opacity: .4; cursor: default; }
   button.on { color: var(--side-accent); }
-  .replace-row { flex: 1 0 100%; display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+  .replace-row { flex: 1 0 100%; display: flex; justify-content: inherit; align-items: center; gap: 4px; margin-top: 4px; }
+  .replace-row input { flex: 0 1 260px; }
   button.text { width: auto; padding: 0 8px; font: inherit; font-size: 12px; color: var(--side-fg); border: 1px solid var(--side-border); }
   .replace-note { flex: 1 0 100%; padding: 4px 2px 0; font-size: 12px; color: var(--side-muted); }
   svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

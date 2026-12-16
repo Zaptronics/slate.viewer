@@ -1,6 +1,7 @@
 mod applog;
 mod attention;
 mod documents;
+mod export;
 mod files;
 mod guard;
 mod mtsync;
@@ -179,6 +180,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>, viewer_update_manif
             documents::save_attachment,
             documents::upload_file,
             documents::delete_conflict_copy,
+            export::export_note,
             watcher::watch_document,
             watcher::watch_folder,
             workspace::list_folder,

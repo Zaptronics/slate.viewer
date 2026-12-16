@@ -1,7 +1,12 @@
 <script lang="ts">
   // Page preview (0.86.0, Obsidian release B): resting the pointer on a [[wiki link]] or a link to
   // another note in the folder shows the start of that note (from its heading when the link names
-  // one) in a small card. Only text: nothing in the note runs or loads. Click the card to open it.
+  // one) in a small card. Only text: nothing in the note runs or loads.
+  //
+  // 0.99.0: the card never catches the pointer. It used to stay open while the pointer was on it, so
+  // it covered the lines under the link and their links could not be reached. Now the pointer goes
+  // straight through it to whatever is underneath, and the card closes as soon as the pointer leaves
+  // the link, on any click, on Escape and on scrolling. Clicking the link itself opens the note.
   import { previewLines, type PreviewLine } from './hover';
 
   interface Props {
@@ -11,12 +16,9 @@
     /** The note's text, or null while it loads; '' when it can't be read. */
     text: string | null;
     anchor?: string;
-    onOpen: () => void;
-    onEnter: () => void;
-    onLeave: () => void;
   }
 
-  let { at, title, text, anchor = '', onOpen, onEnter, onLeave }: Props = $props();
+  let { at, title, text, anchor = '' }: Props = $props();
 
   const lines = $derived<PreviewLine[]>(text ? previewLines(text, anchor) : []);
   const width = 380;
@@ -24,7 +26,6 @@
   const below = $derived(at.bottom + 260 < window.innerHeight || at.top < 280);
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
 <div
   class="hover-preview"
   role="tooltip"
@@ -32,9 +33,6 @@
   style:top={below ? `${at.bottom + 6}px` : undefined}
   style:bottom={below ? undefined : `${window.innerHeight - at.top + 6}px`}
   style:width="{width}px"
-  onmouseenter={onEnter}
-  onmouseleave={onLeave}
-  onclick={onOpen}
 >
   <div class="title">{title}</div>
   {#if text === null}
@@ -57,7 +55,7 @@
   .hover-preview {
     position: fixed; z-index: 1500; max-height: 260px; overflow: hidden; box-sizing: border-box; padding: 10px 14px 12px;
     background: var(--side-input); color: var(--side-fg); border: 1px solid var(--side-border); border-radius: 8px;
-    box-shadow: 0 10px 30px rgb(0 0 0 / .22); cursor: pointer;
+    box-shadow: 0 10px 30px rgb(0 0 0 / .22); pointer-events: none;
     font: 13px/1.45 Inter, "Segoe UI", system-ui, sans-serif;
     mask-image: linear-gradient(to bottom, #000 80%, transparent);
   }

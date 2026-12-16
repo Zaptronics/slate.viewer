@@ -7,13 +7,16 @@
   import { addressOf, pathAtAddress, rememberPlacesWhile, showAddress, siteLink, siteTitle } from './lib/site';
   import { lastOtherSpace, pickerSession, privateSpaceOf, rememberSpace, spaceAddress, spaceOfPath, type PickerSession } from './lib/siteSpaces';
   import SettingsDialog from './lib/SettingsDialog.svelte';
+  import ThemeEditor from './lib/ThemeEditor.svelte';
+  import { EXPORT_FORMATS, toPandocMarkdown, type ExportFormat } from './lib/pandoc';
+  import { readTheme, showCustomTheme, isPlainTheme, type CustomTheme, type ThemeBase } from './lib/theme';
   import type { SlateChangesEndDetail, SlateCompareEndDetail, SlateEditorApi, SlateFillEndDetail, SlateForm, SlateFormAnswers, SlateFormSubmitDetail, SlateModeChangeDetail, SlateOutline, SlateOutlineHeading, SlateTagEventDetail, SlateUploadedAttachment, SlateWikiHost, SlateWikiSuggestion, SlateWorkspaceMode } from '../public/slate/slate-editor';
   import { basename, dirname, extname, joinPath, toLocalPath } from './lib/paths';
   import { storageNameProblem, storagePathProblem } from './lib/filenames';
   import { detectFormat, toFileText, NEW_FILE_FORMAT, type FileFormat } from './lib/document';
   import { recentFileList, recentFolderList, byDate, type RecentEntry } from './lib/recent';
   import {
-    themePref, setThemePref, zoomPref, setZoomPref, ZOOM_MIN, ZOOM_MAX, sidebarWidthPref, setSidebarWidthPref,
+    themePref, setThemePref, themeChosen, customThemePref, setCustomThemePref, zoomPref, setZoomPref, ZOOM_MIN, ZOOM_MAX, sidebarWidthPref, setSidebarWidthPref,
     sectionsPref, setSectionsPref, sectionWeightsPref, setSectionWeightsPref, activityLabelsPref, setActivityLabelsPref,
     outlinePinnedPref, setOutlinePinnedPref, firstVisit, useLandingLayout, pinnedOutlineWidthPref, setPinnedOutlineWidthPref, showHiddenPref, setShowHiddenPref,
     SECTION_IDS, type ThemePref, type SectionId, rememberPositionsPref, setRememberPositionsPref, autosavePref, setAutosavePref,
@@ -116,6 +119,12 @@
   let history = $state<string[]>([]);
   let forward = $state<string[]>([]);
   let findBar = $state<ReturnType<typeof FindBar>>();
+  let findOpen = $state(false);
+  // On a phone (0.99.0) a tool opens over the document, under the find strip, where it could not be
+  // seen: opening any tool closes the strip. On a wide screen the tools sit beside it, so it stays.
+  $effect(() => {
+    if (narrow && drawer) untrack(() => findBar)?.close();
+  });
   let titleBar = $state<ReturnType<typeof TitleBar>>();
   let recent = $state<RecentEntry[]>(recentFileList.list());
   let recentFolders = $state<RecentEntry[]>(recentFolderList.list());
@@ -219,6 +228,11 @@
   let pins = $state<Pin[]>([]);
   $effect(() => { const r = root; void accountPinsStamp; untrack(() => { pins = r ? pinsFor(r) : []; }); });
   let theme = $state<ThemePref>(themePref());
+  // Your own theme (0.99.0): kept in the browser, and with the account on the website.
+  let customTheme = $state<CustomTheme | null>(readTheme(customThemePref()));
+  // While the theme editor is open: what it shows, drawn instead of the saved one.
+  let themeDraft = $state<CustomTheme | null>(null);
+  let themeEditing = $state(false);
   let showHidden = $state(showHiddenPref());
   let readOnly = $state(false);
   let zoom = $state(zoomPref());
@@ -2257,6 +2271,7 @@
   async function loadLayoutFromAccount() {
     const settings = await backend.accountSettings?.get().catch(() => null);
     if (!settings) return;
+    themeFromAccount(settings.customTheme);
     accountPins = readAccountPins(settings.pins);
     accountPinsStamp += 1;
     layoutFromAccount = true;
@@ -2604,6 +2619,7 @@
   function hideHover() {
     clearTimeout(hoverTimer);
     clearTimeout(hoverHideTimer);
+    hoverTimer = undefined;
     hover = null;
     hoverLink = null;
   }
@@ -2632,16 +2648,16 @@
     const link = (event.target as Element | null)?.closest?.('a.wiki-link[data-note-name], a[href]');
     if (!link) return;
     if (link !== hoverLink) { clearTimeout(hoverTimer); return; }
+    // The card lets the pointer through (0.99.0), so leaving the link closes it. The short wait only
+    // covers moving between the parts of one link (bold text inside it), which come back at once.
     clearTimeout(hoverHideTimer);
-    hoverHideTimer = setTimeout(hideHover, 250);
+    hoverHideTimer = setTimeout(hideHover, 80);
   }
 
-  async function openHovered() {
-    const shown = hover;
-    hideHover();
-    if (!shown) return;
-    await openDocument(shown.file);
-    if (shown.anchor && shown.file === path) { await tick(); revealAnchor(shown.anchor.slice(1)); }
+  /** Any click, Escape or scrolling closes the page preview, and stops one about to show (0.99.0). */
+  function hideHoverOnInput(event: Event) {
+    if (event instanceof KeyboardEvent && event.key !== 'Escape') return;
+    if (hover || hoverTimer !== undefined) hideHover();
   }
 
   /** Back and Forward step through the documents opened in this window (links, sidebar, Open). */
@@ -5227,11 +5243,65 @@
   // ---- View ---------------------------------------------------------------------
 
   function applyTheme() {
-    const resolved = theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : theme;
+    const custom = themeDraft ?? (theme === 'custom' ? customTheme : null);
+    const resolved = custom ? custom.base : theme === 'system' || theme === 'custom' ? (systemDark.matches ? 'dark' : 'light') : theme;
     host.dataset.theme = resolved;
     document.documentElement.dataset.theme = resolved;
+    showCustomTheme(custom);
     // Paper is a light theme as far as the window frame goes.
-    void appWindow.setTheme(theme === 'system' ? null : theme === 'dark' ? 'dark' : 'light').catch(() => {});
+    void appWindow.setTheme(theme === 'system' && !custom ? null : resolved === 'dark' ? 'dark' : 'light').catch(() => {});
+  }
+
+  /** The look showing now, where a first theme of your own starts. */
+  function showingBase(): ThemeBase {
+    const shown = document.documentElement.dataset.theme;
+    return shown === 'dark' || shown === 'paper' ? shown : 'light';
+  }
+
+  function editTheme() {
+    themeEditing = true;
+  }
+
+  function previewTheme(draft: CustomTheme) {
+    themeDraft = draft;
+    applyTheme();
+  }
+
+  function endThemeEdit() {
+    themeEditing = false;
+    themeDraft = null;
+    applyTheme();
+  }
+
+  /** Saves your own theme and uses it; one that changes nothing is forgotten (0.99.0). */
+  function saveCustomTheme(next: CustomTheme | null) {
+    const kept = next && !isPlainTheme(next) ? next : null;
+    customTheme = kept;
+    setCustomThemePref(kept);
+    if (web && signedIn) void backend.accountSettings?.put('customTheme', kept).catch(() => {});
+    themeEditing = false;
+    themeDraft = null;
+    if (kept) { theme = 'custom'; setThemePref('custom'); }
+    else if (theme === 'custom') { theme = next?.base ?? 'system'; setThemePref(theme); }
+    applyTheme();
+  }
+
+  /** The theme kept with the account (website, signed in): it wins over this browser's copy. */
+  function themeFromAccount(value: unknown) {
+    if (value === undefined) {
+      // Kept only in this browser so far: the account gets it, for the person's other browsers.
+      if (customTheme) void backend.accountSettings?.put('customTheme', customTheme).catch(() => {});
+      return;
+    }
+    const kept = readTheme(value);
+    const chosenBefore = themeChosen();
+    if (JSON.stringify(kept) === JSON.stringify(customTheme)) return;
+    customTheme = kept;
+    setCustomThemePref(kept);
+    if (theme === 'custom' && !kept) { theme = 'system'; setThemePref('system'); }
+    // A browser that never picked a theme starts on the account's own.
+    if (kept && theme !== 'custom' && !chosenBefore) { theme = 'custom'; setThemePref('custom'); }
+    if (!themeEditing) applyTheme();
   }
 
   /** Windows start hidden (see open_document_window in lib.rs) until the theme is applied. */
@@ -5244,6 +5314,8 @@
   }
 
   function chooseTheme(next: ThemePref) {
+    // Custom with none saved yet opens the theme editor instead.
+    if (next === 'custom' && !customTheme) { editTheme(); return; }
     theme = next;
     setThemePref(next);
     fadeTheme(applyTheme);
@@ -5911,6 +5983,45 @@
     await diagramsDrawn();
     await addPrintImage();
     window.print();
+  }
+
+  // ---- Export as Word, PDF or HTML (0.99.0, Obsidian release I; lib/pandoc.ts) ----------------
+
+  const canExport = $derived(!!path && MARKDOWN_EXTENSIONS.includes(extname(path).toLowerCase()) && !!backend.files.exportNote);
+
+  /** A path from the note's folder to `target` (both full paths), with forward slashes. */
+  function fromNoteFolder(target: string): string {
+    const from = dirname(path ?? '').replace(/\\/g, '/').split('/').filter(Boolean);
+    const to = target.replace(/\\/g, '/').split('/').filter(Boolean);
+    let same = 0;
+    while (same < from.length && same < to.length - 1 && from[same].toLowerCase() === to[same].toLowerCase()) same += 1;
+    return [...from.slice(same).map(() => '..'), ...to.slice(same)].join('/');
+  }
+
+  async function exportAs(format: ExportFormat) {
+    if (!editor || !path || !backend.files.exportNote || await viewOnlyRefused('exported')) return;
+    const label = EXPORT_FORMATS.find(f => f.format === format)?.label ?? format;
+    const markdown = toPandocMarkdown(editor.getMarkdown(), {
+      resolve: name => {
+        const found = root ? resolveWikiLink(name, sidebarFiles, root, path) : null;
+        return found ? fromNoteFolder(found) : null;
+      },
+    });
+    document.body.classList.add('exporting');
+    try {
+      await backend.files.exportNote(root, path, format, markdown);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      if (text.includes('PANDOC_MISSING')) {
+        await message(`Exporting as ${label} uses Pandoc, a free converter, which isn't installed on this computer.\n\nInstall it from https://pandoc.org/installing.html, then try again. Or export from the website, where it is ready to use.`, { title: 'Export', kind: 'info' });
+      } else if (text.includes('TYPST_MISSING')) {
+        await message('Exporting as PDF uses Typst, a free typesetter, which isn\'t installed on this computer.\n\nInstall it from https://github.com/typst/typst (on Windows: winget install --id Typst.Typst), then try again. Or use Print and choose Save as PDF.', { title: 'Export', kind: 'info' });
+      } else {
+        await message(text, { title: `Export as ${label}`, kind: 'warning' });
+      }
+    } finally {
+      document.body.classList.remove('exporting');
+    }
   }
 
   let printTitle: HTMLStyleElement | null = null;
@@ -6614,6 +6725,10 @@
           { text: 'My Su&bmissions…', enabled: openedSpace !== null || web, action: () => showSubmissions() },
           separator,
           { text: '&Print…', keys: 'Ctrl+P', action: () => void once('print', print) },
+          {
+            text: 'E&xport As',
+            items: EXPORT_FORMATS.map(f => ({ text: `${f.label}…`, enabled: canExport, action: () => void once('export', () => exportAs(f.format)) })),
+          },
           separator,
           ...(isWindows ? [{ text: 'Make Slate Viewer the &Default for .md Files…', action: () => void openDefaultApps() }, separator] : []),
           { text: '&Close Window', keys: 'Ctrl+W', action: () => void appWindow.close() },
@@ -6656,6 +6771,9 @@
               { text: '&Light', checked: theme === 'light', action: () => chooseTheme('light') },
               { text: '&Dark', checked: theme === 'dark', action: () => chooseTheme('dark') },
               { text: '&Paper', checked: theme === 'paper', action: () => chooseTheme('paper') },
+              { text: '&Your Own', checked: theme === 'custom', enabled: !!customTheme, action: () => chooseTheme('custom') },
+              separator,
+              { text: '&Edit Your Own Theme…', action: editTheme },
             ],
           },
           // On the website the browser's own zoom does this (0.60.1).
@@ -6890,7 +7008,8 @@
           setEditing(name === 'edit-on');
           flash(button('.titlebar .mode'));
           return true;
-        case 'theme/light': case 'theme/dark': case 'theme/system': case 'theme/paper':
+        case 'theme/edit': editTheme(); return true;
+        case 'theme/light': case 'theme/dark': case 'theme/system': case 'theme/paper': case 'theme/custom':
           chooseTheme(name.slice(6) as ThemePref);
           flash(button('.titlebar .theme'));
           return true;
@@ -7380,7 +7499,13 @@
     // Page preview (0.86.0): rest the pointer on a link to another note.
     host.addEventListener('mouseover', onDocumentPointerOver);
     host.addEventListener('mouseout', onDocumentPointerOut);
-    cleanups.push(() => { host.removeEventListener('mouseover', onDocumentPointerOver); host.removeEventListener('mouseout', onDocumentPointerOut); hideHover(); });
+    for (const kind of ['pointerdown', 'keydown', 'scroll', 'wheel'] as const) window.addEventListener(kind, hideHoverOnInput, { capture: true, passive: true });
+    cleanups.push(() => {
+      host.removeEventListener('mouseover', onDocumentPointerOver);
+      host.removeEventListener('mouseout', onDocumentPointerOut);
+      for (const kind of ['pointerdown', 'keydown', 'scroll', 'wheel'] as const) window.removeEventListener(kind, hideHoverOnInput, { capture: true });
+      hideHover();
+    });
     host.addEventListener('slate:tag', event => {
       const tag = (event as CustomEvent<SlateTagEventDetail>).detail.tag;
       void (root ? findTag(tag) : findBar?.open(`#${tag}`));
@@ -7657,7 +7782,8 @@
   forwardTo={forward.length ? basename(forward[forward.length - 1]) : null}
   onBack={() => void once('nav', goBack)}
   onForward={() => void once('nav', goForward)}
-  onFind={() => void findBar?.open()}
+  onFind={() => { if (findBar?.isOpen()) findBar.close(); else void findBar?.open(); }}
+  finding={findOpen}
   sync={syncStatus}
   onSync={web && !conflictCount ? undefined : onSyncClick}
   syncOpen={!!syncMenu || !!conflictsMenu}
@@ -7667,7 +7793,10 @@
   onChanges={() => void toggleChanges()}
   {theme}
   onTheme={chooseTheme}
+  hasCustomTheme={!!customTheme}
+  onEditTheme={editTheme}
   onPrint={() => void once('print', print)}
+  onExport={canExport ? format => void once('export', () => exportAs(format)) : undefined}
   {signedIn}
   {account}
   space={web ? spaceOfPath(root) : null}
@@ -7816,6 +7945,9 @@
       />
     {/if}
     <div class="host-area">
+      <!-- Find in document (0.99.0): a strip across the very top of the document, above the page
+           rather than floating over it lines down, so no text shows above it and it stays put. -->
+      <FindBar bind:this={findBar} onVisible={open => { findOpen = open; if (open && narrow) drawer = null; }} getHost={() => host} getEditor={() => editor} inEditor={() => !!editor && (editor.getWorkspaceMode() !== 'preview' || editor.isPlainText())} canReplace={() => !!editor && !readOnly && editor.getWorkspaceMode() !== 'preview'} />
       <div class="host" data-tour="doc" bind:this={host}></div>
       {#if gridShown && path}
         <CsvGrid text={gridText} fileName={path} editable={gridEditable} onChange={text => void onGridChange(text)} />
@@ -7869,7 +8001,6 @@
         onExternal={() => { if (pdf) void openExternally(pdf.target, web && root && pdf.target.startsWith(root + '/') ? virtualFiles[pdf.target.slice(root.length + 1)] : undefined).catch(showError); }}
         onClose={() => (pdf = null)} />
     {/if}
-    <FindBar bind:this={findBar} getHost={() => host} getEditor={() => editor} inEditor={() => !!editor && (editor.getWorkspaceMode() !== 'preview' || editor.isPlainText())} canReplace={() => !!editor && !readOnly && editor.getWorkspaceMode() !== 'preview'} />
   </div>
   {#if outlinePinned && !narrow && navOnRight}{@render pinnedNavBlock(true)}{/if}
   {#if openRight.length}
@@ -8038,15 +8169,16 @@
   {/key}
 {/if}
 
+{#if themeEditing}
+  <ThemeEditor start={customTheme} showing={showingBase()} onPreview={previewTheme} onSave={saveCustomTheme} onCancel={endThemeEdit} />
+{/if}
+
 {#if hover}
   <HoverPreview
     at={hover.at}
     title={hover.title}
     text={hover.text}
     anchor={hover.anchor}
-    onOpen={() => void openHovered()}
-    onEnter={() => clearTimeout(hoverHideTimer)}
-    onLeave={() => { hoverHideTimer = setTimeout(hideHover, 200); }}
   />
 {/if}
 

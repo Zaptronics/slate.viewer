@@ -1,7 +1,7 @@
 {
   "name": "slate-viewer",
   "private": true,
-  "version": "0.98.0",
+  "version": "0.99.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -27,7 +27,8 @@
     "test:converted": "node --test tests/converted.test.mjs",
     "test:graph": "node --test tests/graph.test.mjs",
     "test:canvas": "node --test tests/canvas.test.mjs",
-    "test:boards": "node --experimental-strip-types --test tests/boards.test.mjs"
+    "test:boards": "node --experimental-strip-types --test tests/boards.test.mjs",
+    "test:release-i": "node --experimental-strip-types --test tests/release-i.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

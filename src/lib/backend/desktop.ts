@@ -7,6 +7,7 @@ import { Menu, NativeIcon, type MenuOptions } from '@tauri-apps/api/menu';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { EXPORT_FORMATS, exportName } from '../pandoc';
 import { open, save, message, type MessageDialogOptions } from '@tauri-apps/plugin-dialog';
 import { openUrl, openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { isSeparator, type MenuEntry } from '../menu';
@@ -66,6 +67,18 @@ export const backend: Backend = {
     links: (root, path, unlinked) => invoke('links_of_file', { root, path, unlinked }),
     tags: (root, hidden) => invoke('tags_in_folder', { root, hidden }),
     graph: (root, prefix, hidden) => invoke('graph_of_folder', { root, prefix, hidden }),
+    exportNote: async (root, path, format, markdown) => {
+      const kind = EXPORT_FORMATS.find(f => f.format === format)!;
+      const target = await save({
+        title: `Export as ${kind.label}`,
+        defaultPath: path.replace(/[^\\/]*$/, exportName(path.split(/[\\/]/).pop() ?? 'Note', format)),
+        filters: [{ name: kind.filter, extensions: [kind.ext] }],
+      });
+      if (!target) return 'cancelled';
+      const folder = path.replace(/[\\/][^\\/]*$/, '');
+      await invoke('export_note', { root: root ?? folder, documentPath: path, format, markdown, target });
+      return 'saved';
+    },
     vaultReport: (root, folder) => invoke('vault_report', { root, folder }),
     createNote: (folder, name, title) => invoke('create_note', { folder, name, title }),
     createFolder: (parent, name) => invoke('create_folder', { parent, name }),

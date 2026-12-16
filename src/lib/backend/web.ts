@@ -10,6 +10,7 @@ import type { AccountReceipt, AccountTodo, Receipt, SubmitRefusal, SubmitResult 
 import type { Policies, ReaderReport } from '../policies';
 import type { FolderDescription, SpaceRow, VirtualFile } from '../space';
 import type { ActivityResult, ConvertStatus } from '../activity';
+import { exportName } from '../pandoc';
 import { isMarkdownName, isSettingsFile, settingsFolder, withOwnExtension, type SearchMatch } from '../types';
 import type { CardQueryResult, NoticeStatus } from '../cards';
 import { keptListing, type Listed, type ListQuery } from './listing';
@@ -771,6 +772,31 @@ export const backend: Backend = {
         if (error instanceof SiteError && error.status === 404) return null;
         throw error;
       }
+    },
+    exportNote: async (_root, path, format, markdown) => {
+      const { space, rel } = locate(path);
+      const { csrf } = await siteSession();
+      const res = await fetch(spaceUrl(space, 'export-note'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-Metatrash-CSRF': csrf } : {}) },
+        body: JSON.stringify({ path: rel, format, markdown }),
+      });
+      if (!res.ok) {
+        let error: SubmitRefusal | undefined;
+        try { error = (await res.json())?.error; } catch { /* not JSON */ }
+        if (res.status === 404 && error?.code === 'not_found') throw new SiteError('This server is too old to export notes. It needs Metatrash 0.143.0.', 404, 'export_unavailable');
+        throw new SiteError(error?.message ?? `The site answered ${res.status}.`, res.status, error?.code ?? '', error);
+      }
+      const blob = await res.blob();
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = exportName(rel.split('/').pop() ?? 'Note', format);
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+      return 'saved';
     },
     graph: async (root, prefix, hidden) => {
       const { space, rel } = locate(`${root}/x`);

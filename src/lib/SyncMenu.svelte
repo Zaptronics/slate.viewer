@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepInView } from './keepInView';
   import { onMount, tick } from 'svelte';
   import { mtsync, parseSyncLog, versionAtLeast, SYNC_NOW_VERSION, type SyncLogLine } from './space';
 
@@ -88,6 +89,7 @@
   aria-label="Metatrash Sync"
   tabindex="-1"
   bind:this={menu}
+  use:keepInView
   style:top="{anchor.bottom + 6}px"
   style:right="{Math.max(8, innerWidth - anchor.right)}px"
 >

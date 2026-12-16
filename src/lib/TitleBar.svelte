@@ -6,6 +6,8 @@
   import SpacePicker from './SpacePicker.svelte';
   import { pickerSession, type OtherAccount } from './siteSpaces';
   import { forgetAccountPlace, forgetAllPlaces, goingHome, placeAfterSwitch } from './site';
+  import { keepInView } from './keepInView';
+  import { EXPORT_FORMATS, type ExportFormat } from './pandoc';
   import { customTitleBar, type MenuItem } from './menu';
   import type { ThemePref } from './prefs';
   import type { WorkingFile } from './backend';
@@ -22,6 +24,8 @@
     onBack: () => void;
     onForward: () => void;
     onFind: () => void;
+    /** The find strip is open (0.99.0): the Find button shows pressed, and a second press closes it. */
+    finding?: boolean;
     /** Metatrash Sync status for an open space, or null outside one. */
     sync?: { label: string; tone: 'ok' | 'busy' | 'warn' | 'error'; title: string; hint?: string } | null;
     /** The status chip was clicked: `chip` is its box, to open the sync menu under it. */
@@ -40,6 +44,11 @@
     /** metatrash.com: the theme selector (the desktop app has View > Theme). */
     theme?: ThemePref;
     onTheme?: (theme: ThemePref) => void;
+    /** Export the open note (0.99.0); absent when it can't be (not a note, or no server support). */
+    onExport?: (format: ExportFormat) => void;
+    /** Your own theme (0.99.0): one is saved (Your own shows in the menu), and the menu's Edit row. */
+    hasCustomTheme?: boolean;
+    onEditTheme?: () => void;
     /** metatrash.com: the print button (the desktop app has File > Print). */
     onPrint?: () => void;
     /** metatrash.com: Change Space when signed in, Sign In when not. */
@@ -77,8 +86,8 @@
   }
 
   let {
-    menu, title, detail, dirty, backTo, forwardTo, onBack, onForward, onFind, sync = null, onSync, syncOpen = false,
-    editing = null, onEditing, changes = null, onChanges, theme = 'system', onTheme, onPrint, signedIn = true, account = '', space = null,
+    menu, title, detail, dirty, backTo, forwardTo, onBack, onForward, onFind, finding = false, sync = null, onSync, syncOpen = false,
+    editing = null, onEditing, changes = null, onChanges, theme = 'system', onTheme, onExport, hasCustomTheme = false, onEditTheme, onPrint, signedIn = true, account = '', space = null,
     onSubmissions, todo = 0, todoSpaces = [],
     working = null, current = null, autosave = true, onAutosave, onOpenWorking, onDiscardWorking, onWorkingMenu, kept = '', newer = null, live = null,
   }: Props = $props();
@@ -119,6 +128,8 @@
   let accountOpen = $state(false);
   /** metatrash.com: the theme menu (0.36.0, the space picker's look instead of the browser's list). */
   let themeOpen = $state(false);
+  let exportOpen = $state(false);
+  const EXPORT_HINTS: Record<ExportFormat, string> = { docx: 'A Word document you can edit', pdf: 'Ready to print or send', html: 'One web page, pictures inside' };
 
   function togglePicker(event: MouseEvent) {
     accountOpen = false;
@@ -215,16 +226,18 @@
   function closeAccount(event: PointerEvent) {
     const target = event.target as Element | null;
     if (accountOpen && !target?.closest('[data-account-menu]')) accountOpen = false;
+    if (exportOpen && !target?.closest('[data-export-menu]')) exportOpen = false;
     if (themeOpen && !target?.closest('[data-theme-menu]')) themeOpen = false;
     if (workingOpen && !target?.closest('[data-working-menu]')) workingOpen = false;
   }
 
-  const themes: { value: ThemePref; label: string; hint: string }[] = [
+  const themes: { value: ThemePref; label: string; hint: string }[] = $derived([
     { value: 'system', label: 'Match system', hint: 'Follows your device' },
     { value: 'light', label: 'Light', hint: 'White pages' },
     { value: 'dark', label: 'Dark', hint: 'Light text on dark' },
     { value: 'paper', label: 'Paper', hint: 'Soft, warm pages' },
-  ];
+    ...(hasCustomTheme ? [{ value: 'custom' as ThemePref, label: 'Your own', hint: 'Your colours and fonts' }] : []),
+  ]);
 
   const appWindow = backend.window;
   let maximized = $state(false);
@@ -327,7 +340,7 @@
           {#if working.length}<span class="count" class:warn={working.some(f => f.conflict)} aria-hidden="true">{working.length > 99 ? '99+' : working.length}</span>{/if}
         </button>
         {#if workingOpen}
-          <div class="working-menu dropdown" role="menu" aria-label="Unsaved files">
+          <div class="working-menu dropdown" role="menu" aria-label="Unsaved files" use:keepInView>
             <div class="dropdown-label">Unsaved files</div>
             {#if !working.length}
               <div class="working-none dropdown-sub">Nothing unsaved. Changes you make are kept here until they are saved.</div>
@@ -378,7 +391,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v8M8 8h8M8 18h8" /></svg>
       </button>
     {/if}
-    <button title="Find in document (Ctrl+F)" aria-label="Find in document" onclick={onFind}>
+    <button title={finding ? 'Close find (Escape)' : 'Find in document (Ctrl+F)'} aria-label="Find in document" aria-pressed={finding} class:pressed={finding} onclick={onFind}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4.5a6 6 0 1 1 0 12a6 6 0 0 1 0-12zM15 15l5 5" /></svg>
     </button>
     {#if !capabilities.menuBar}
@@ -386,6 +399,26 @@
         <button class="print" title="Print (Ctrl+P)" aria-label="Print" onclick={onPrint}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7z" /></svg>
         </button>
+      {/if}
+      {#if onExport}
+        <!-- Export as Word, PDF or HTML (0.99.0). -->
+        <div class="export-wrap" data-export-menu>
+          <button class="export" title="Export as Word, PDF or HTML" aria-label="Export" aria-haspopup="menu" aria-expanded={exportOpen}
+            onclick={() => { picker = null; accountOpen = false; themeOpen = false; workingOpen = false; exportOpen = !exportOpen; }}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6v18h12V7zM14 3v4h4M12 10v7M9 14l3 3 3-3" /></svg>
+          </button>
+          {#if exportOpen}
+            <div class="export-menu dropdown" role="menu" aria-label="Export" use:keepInView>
+              <div class="dropdown-label">Export this note as</div>
+              {#each EXPORT_FORMATS as f (f.format)}
+                <button role="menuitem" class="dropdown-row" onclick={() => { exportOpen = false; onExport?.(f.format); }}>
+                  <span class="dropdown-tick" aria-hidden="true"></span>
+                  <span class="dropdown-what"><span>{f.label}</span><span class="dropdown-sub">{EXPORT_HINTS[f.format]}</span></span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
       {/if}
       {#if onTheme}
         <div class="theme-wrap" data-theme-menu>
@@ -400,7 +433,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 3v18" /></svg>
           </button>
           {#if themeOpen}
-            <div class="theme-menu dropdown" role="menu" aria-label="Theme">
+            <div class="theme-menu dropdown" role="menu" aria-label="Theme" use:keepInView>
               <div class="dropdown-label">Theme</div>
               {#each themes as option (option.value)}
                 <button
@@ -414,6 +447,13 @@
                   <span class="dropdown-what"><span>{option.label}</span><span class="dropdown-sub">{option.hint}</span></span>
                 </button>
               {/each}
+              {#if onEditTheme}
+                <hr />
+                <button role="menuitem" class="dropdown-row" onclick={() => { themeOpen = false; onEditTheme?.(); }}>
+                  <span class="dropdown-tick menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18c1.1 0 1.6-.7 1.6-1.5 0-.5-.2-.9-.5-1.2-.3-.4-.5-.8-.5-1.3 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4.1-4-7.4-9-7.4zM7.5 12.5a1 1 0 1 0 0-2a1 1 0 0 0 0 2zM10 8.5a1 1 0 1 0 0-2a1 1 0 0 0 0 2zM14.5 8.5a1 1 0 1 0 0-2a1 1 0 0 0 0 2z" /></svg></span>
+                  <span class="dropdown-what"><span>{hasCustomTheme ? 'Edit your own theme…' : 'Make your own theme…'}</span><span class="dropdown-sub">Colours and fonts</span></span>
+                </button>
+              {/if}
             </div>
           {/if}
         </div>
@@ -443,7 +483,7 @@
             {#if todo}<span class="count" aria-hidden="true">{todo > 99 ? '99+' : todo}</span>{/if}
           </button>
           {#if accountOpen}
-            <div class="account-menu dropdown" role="menu">
+            <div class="account-menu dropdown" role="menu" use:keepInView>
               {#if account}
                 <div class="signed"><span class="dropdown-sub">Signed in as</span><strong>{account}</strong></div>
               {/if}
@@ -530,7 +570,7 @@
   {/if}
 </header>
 
-<svelte:window onpointerdown={closeAccount} onkeydown={event => { if (event.key === 'Escape' && (accountOpen || themeOpen)) { accountOpen = false; themeOpen = false; } }} />
+<svelte:window onpointerdown={closeAccount} onkeydown={event => { if (event.key === 'Escape' && (accountOpen || themeOpen || exportOpen)) { accountOpen = false; themeOpen = false; exportOpen = false; } }} />
 
 {#if picker}
   <SpacePicker anchor={picker} current={space} onClose={() => (picker = null)} />
@@ -586,6 +626,7 @@
   .mode svg { width: 15px; height: 15px; }
   .mode.on { color: #fff; background: var(--side-accent); border-color: var(--side-accent); }
   .mode.on:hover:not(:disabled) { color: #fff; background: var(--side-accent); filter: brightness(1.1); }
+  .titlebar button.pressed { background: var(--side-hover); color: var(--side-accent); }
   .changes[aria-pressed="true"] { background: var(--side-hover); color: var(--side-accent); }
   .theme {
     position: relative; display: grid; place-items: center; width: 32px; height: 32px; color: var(--side-muted); border-radius: 6px;
@@ -595,6 +636,8 @@
   .theme[aria-expanded="true"] { background: var(--side-hover); color: var(--side-fg); }
   .theme-wrap { position: relative; }
   .theme-menu { position: absolute; right: 0; top: 38px; z-index: 4000; width: 250px; }
+  .export-wrap { position: relative; }
+  .export-menu { position: absolute; right: 0; top: 38px; z-index: 4000; width: 250px; }
   .dirty.kept { opacity: .55; }
   .dirty.failed { color: #d93025; }
   .live { font-size: 11px; padding: 0 6px; border-radius: 8px; background: #2f9e44; color: #fff; cursor: help; white-space: nowrap; }
@@ -656,7 +699,7 @@
     .web { gap: 2px; padding: 0 6px; }
     .web .brand { margin: 0 4px; font-size: 15px; }
     .web .brand-mark { height: 18px; }
-    .web .nav, .web .detail, .web .print, .web .sync { display: none; }
+    .web .nav, .web .detail, .web .print, .web .export-wrap, .web .sync { display: none; }
     .web .tools { margin-right: 0; }
     .web .mode { min-width: 0; padding: 0 8px; margin: 0 2px; }
     .web .change { padding: 0 8px; margin-left: 2px; }
