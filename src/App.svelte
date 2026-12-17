@@ -6728,11 +6728,12 @@
    * top of the space when none is open) whose base (0.100.0; a grid card before) lists that
    * folder's notes with their properties, cells editable. An existing lens is opened instead.
    */
-  async function newLens() {
+  async function newLens(clicked?: string) {
     const dir = root;
     if (!dir) { await message('Open a folder or a space first.', { title: 'Slate Viewer', kind: 'info' }); return; }
     if (!canManageFiles) { await refuseReadOnly(); return; }
-    const folder = docFolder() ?? '';
+    // From a folder's right-click (0.100.0) that folder; from the File menu the open note's.
+    const folder = clicked ?? docFolder() ?? '';
     const place = lensPlace(folder);
     const full = joinPath(dir, place.path);
     try {
@@ -7924,6 +7925,7 @@
         locked={lockedFiles}
         onCreateFolder={createFolder}
         onCreateLens={createLens}
+        onNewLens={folder => void newLens(folder)}
         onPin={(relative, isFolder) => pinToggle({ kind: isFolder ? 'folder' : 'file', path: relative })}
         onMerge={relative => startMerge(relative)}
         isPinned={(relative, isFolder) => pinIsPinned(pins, { kind: isFolder ? 'folder' : 'file', path: relative })}

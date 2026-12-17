@@ -62,6 +62,8 @@
     onCreateFolder?: (name: string, folder: string) => Promise<string | null>;
     /** Makes a lens note called `name` in `folder` (relative) and opens it; true when made (0.93.0). */
     onCreateLens?: (name: string, folder: string) => Promise<boolean>;
+    /** New Lens on This Folder from a folder's right-click (0.100.0): `folder` relative, '' = the top. */
+    onNewLens?: (folder: string) => void;
     /** Renames a file or folder; resolves to its new relative path, or null when it didn't. */
     onRename?: (path: string, folder: boolean, name: string) => Promise<string | null>;
     /** Moves a file or folder into `toFolder` ("" for the root); resolves like onRename. */
@@ -126,7 +128,7 @@
   let {
     root, files, truncated, current, recentFolders, rootKind = 'folder', onOpen, onCreate, onCloseFolder, onChooseFolder, onOpenFolder,
     descriptions = [], reveal = null, onOpenSpace, emptyFolders = [], editable = true, locked = [],
-    onCreateFolder, onCreateLens, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
+    onCreateFolder, onCreateLens, onNewLens, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
     virtualFiles = {}, spaceName, onConvert, onUpload, onDropWhileReading, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName, onDropAcross,
     deleted = [], showDeleted = false, onToggleDeleted, onRestore, onPin, isPinned, onMerge, onMoveMany, onDeleteMany,
   }: Props = $props();
@@ -925,6 +927,8 @@
         if (offered.defaultTemplate) items.push({ text: 'New &Blank File…', action: () => void startCreate(folder, 'file', null) });
       }
       if (onCreateFolder) items.push({ text: `New &Folder${suffix}…`, action: () => void startCreate(folder, 'folder') });
+      // A lens shows the folder clicked (or the top of the space on empty space), not the open note's.
+      if (onNewLens && (!node || node.folder)) items.push({ text: `New Le&ns on ${folder ? here : 'the Whole Space'}…`, action: () => onNewLens(folder) });
       if (onUpload) {
         separate();
         items.push({ text: `Up&load Files${folder ? ` to ${here}` : ''}…`, action: () => pickFiles(folder) });
