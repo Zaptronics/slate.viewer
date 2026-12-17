@@ -7,7 +7,8 @@
 // zoom: Day, Week, Month or Year.
 
 import Gantt from 'frappe-gantt';
-import 'frappe-gantt-styles';
+// Frappe Gantt's stylesheet is not in its package exports: by path (also from a composing build).
+import '../../../node_modules/frappe-gantt/dist/frappe-gantt.css';
 import './views.css';
 import { dayOf, escapeHtml, fromLocal, writableName } from './model';
 import { barChange, barKeys, barsOf, type Bar } from './timeline';

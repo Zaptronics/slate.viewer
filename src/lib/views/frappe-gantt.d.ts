@@ -16,4 +16,3 @@ declare module 'frappe-gantt/timeline' {
     destroy(): void;
   }
 }
-declare module 'frappe-gantt-styles';
