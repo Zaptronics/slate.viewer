@@ -2,7 +2,7 @@
 
 Prepared 2026-12-17 by Claude (thread "Build Obsidian releases J and K"). Tier: Core (one person seeing and
 editing their own notes on their own instance). On top of 0.99.2 (8265a9a), for Company 0.96.133 with Core 0.144.0
-and Slate 0.41.0. Previous guide: [release-0.99.2.md](released/release-0.99.2.md).
+and Slate 0.41.0. Previous guide: [release-0.99.2.md](release-0.99.2.md).
 
 ## What changes
 
