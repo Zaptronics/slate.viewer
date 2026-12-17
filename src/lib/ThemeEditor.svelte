@@ -52,6 +52,23 @@
     { value: 900, label: 'Wide (900 px)' },
     { value: 1100, label: 'Very wide (1100 px)' },
   ];
+  // Line and paragraph spacing (0.99.1, Dave 2026-12-17: just these two; anything finer is CSS).
+  const LINE_HEIGHTS = [
+    { value: 1.3, label: 'Tight' },
+    { value: 1.5, label: 'Snug' },
+    { value: 0, label: 'Normal' },
+    { value: 1.9, label: 'Relaxed' },
+    { value: 2.2, label: 'Loose' },
+  ];
+  const PARAGRAPH_SPACINGS = [
+    { value: 0.4, label: 'Close' },
+    { value: 0, label: 'Normal' },
+    { value: 1.5, label: 'Roomy' },
+    { value: 2, label: 'Wide' },
+    { value: 3, label: 'Very wide' },
+  ];
+  const nearest = (list: { value: number }[], got: number | undefined) =>
+    got === undefined ? 0 : list.filter(o => o.value).reduce((best, o) => Math.abs(o.value - got) < Math.abs(best.value - got) ? o : best).value;
 
   /** Changes one setting; undefined (or '') takes it back to the base's own. */
   function change<K extends keyof CustomTheme>(key: K, value: CustomTheme[K] | undefined | '') {
@@ -155,6 +172,20 @@
       <select id="theme-width" value={WIDTHS.some(w => w.value === (theme.readingWidth ?? 0)) ? (theme.readingWidth ?? 0) : 760}
         onchange={event => change('readingWidth', Number((event.currentTarget as HTMLSelectElement).value) || undefined)}>
         {#each WIDTHS as w (w.value)}<option value={w.value}>{w.label}</option>{/each}
+      </select>
+    </div>
+    <div class="row">
+      <label for="theme-line-height"><span>Line spacing</span><span class="hint">Space between the lines of a paragraph</span></label>
+      <select id="theme-line-height" value={nearest(LINE_HEIGHTS, theme.lineHeight)}
+        onchange={event => change('lineHeight', Number((event.currentTarget as HTMLSelectElement).value) || undefined)}>
+        {#each LINE_HEIGHTS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+      </select>
+    </div>
+    <div class="row">
+      <label for="theme-paragraph-spacing"><span>Paragraph spacing</span><span class="hint">Space between paragraphs</span></label>
+      <select id="theme-paragraph-spacing" value={nearest(PARAGRAPH_SPACINGS, theme.paragraphSpacing)}
+        onchange={event => change('paragraphSpacing', Number((event.currentTarget as HTMLSelectElement).value) || undefined)}>
+        {#each PARAGRAPH_SPACINGS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
       </select>
     </div>
     <p class="note">Fonts come from your own computer: one it doesn't have falls back to the next alike. Widths run from {READING_WIDTH_MIN} to {READING_WIDTH_MAX} px.</p>

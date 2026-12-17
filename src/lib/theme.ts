@@ -27,6 +27,10 @@ export interface CustomTheme {
   textSize?: number;
   /** How wide reading text may run, in px (560-1400); unset fills the window. */
   readingWidth?: number;
+  /** Line spacing, as a multiple of the text size (1.2-2.6); unset is Slate's 1.7 (0.99.1). */
+  lineHeight?: number;
+  /** Space between paragraphs, as a multiple of Slate's own (0-3); unset is 1 (0.99.1). */
+  paragraphSpacing?: number;
 }
 
 export const FONTS: { key: string; label: string; stack: string }[] = [
@@ -56,6 +60,14 @@ export const TEXT_SIZE_MIN = 13;
 export const TEXT_SIZE_MAX = 22;
 export const READING_WIDTH_MIN = 560;
 export const READING_WIDTH_MAX = 1400;
+export const LINE_HEIGHT_MIN = 1.2;
+export const LINE_HEIGHT_MAX = 2.6;
+export const PARAGRAPH_SPACING_MIN = 0;
+export const PARAGRAPH_SPACING_MAX = 3;
+
+function decimal(value: unknown, min: number, max: number): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.round(Math.min(max, Math.max(min, value)) * 100) / 100 : undefined;
+}
 
 const COLOUR = /^#[0-9a-f]{6}$/i;
 const FONT_NAME = /^[A-Za-z0-9][A-Za-z0-9 -]{0,47}$/;
@@ -91,6 +103,8 @@ export function readTheme(value: unknown): CustomTheme | null {
   set('codeFont', font(v.codeFont));
   set('textSize', whole(v.textSize, TEXT_SIZE_MIN, TEXT_SIZE_MAX));
   set('readingWidth', whole(v.readingWidth, READING_WIDTH_MIN, READING_WIDTH_MAX));
+  set('lineHeight', decimal(v.lineHeight, LINE_HEIGHT_MIN, LINE_HEIGHT_MAX));
+  set('paragraphSpacing', decimal(v.paragraphSpacing, PARAGRAPH_SPACING_MIN, PARAGRAPH_SPACING_MAX));
   return out;
 }
 
@@ -154,6 +168,8 @@ export function themeVariables(theme: CustomTheme): { app: Record<string, string
   if (code) slate['--font-editor'] = code;
   if (t.textSize) slate['--text-size'] = `${t.textSize}px`;
   if (t.readingWidth) slate['--reading-width'] = `${t.readingWidth}px`;
+  if (t.lineHeight) slate['--line-height'] = String(t.lineHeight);
+  if (t.paragraphSpacing !== undefined) slate['--paragraph-spacing'] = String(t.paragraphSpacing);
   return { app, slate };
 }
 

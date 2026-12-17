@@ -71,3 +71,14 @@ test('shiftIntoView', () => {
   assert.equal(shiftIntoView(300, 500, 400), -108);
   assert.equal(shiftIntoView(-50, 450, 400), 58);
 });
+
+test('line and paragraph spacing (0.99.1)', () => {
+  const t = readTheme({ base: 'light', lineHeight: 1.94, paragraphSpacing: 9, textSize: 'x' });
+  assert.equal(t.lineHeight, 1.94);
+  assert.equal(t.paragraphSpacing, 3);
+  assert.equal(t.textSize, undefined);
+  const css = themeStyleSheet(t);
+  assert.match(css, /--line-height: 1\.94/);
+  assert.match(css, /--paragraph-spacing: 3/);
+  assert.equal(readTheme({ lineHeight: 0.5 }).lineHeight, 1.2);
+});
