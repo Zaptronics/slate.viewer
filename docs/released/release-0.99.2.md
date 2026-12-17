@@ -2,7 +2,7 @@
 
 Prepared 2026-12-17 by Claude (thread "Fix desktop Slate Viewer export and editing bugs"). Tier: Core (one person
 reading, writing and exporting their own notes on their own computer). On top of 0.99.1 (Slate 0.40.1 unchanged),
-for Company 0.96.133. Previous guide: [release-0.99.1.md](released/release-0.99.1.md).
+in Company 0.96.133 (with Slate Viewer 0.100.0; no separate release). Previous guide: [release-0.99.1.md](released/release-0.99.1.md).
 
 ## What changes
 
