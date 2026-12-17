@@ -193,7 +193,7 @@ export function describeRule(rule: string): string {
 // ---- Tasks --------------------------------------------------------------------------------------
 
 /** Status values that mean done (TaskNotes uses "done"; others write completed, cancelled). */
-export const DONE_STATUSES = ['done', 'completed', 'complete', 'closed', 'finished', 'cancelled', 'canceled', 'x', 'true'];
+export const DONE_STATUSES = ['done', 'completed', 'complete', 'closed', 'finished', 'cancelled', 'canceled', 'returned', 'x', 'true'];
 
 export function isDone(status: unknown, done: string[] = DONE_STATUSES): boolean {
   if (status === true) return true;

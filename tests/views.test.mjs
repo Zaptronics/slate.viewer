@@ -96,3 +96,19 @@ test('colours and escaping', () => {
   assert.ok(colourIndex('Doing') >= 0);
   assert.equal(escapeHtml('<b>"x" & \'y\'</b>'), '&lt;b&gt;&quot;x&quot; &amp; &#39;y&#39;&lt;/b&gt;');
 });
+
+test('business templates: names, dates and the files to write', async () => {
+  const { fillTemplateText, templateFiles, templateFolderProblem, templateFolders } = await import('../src/lib/businessTemplates.ts');
+  const now = new Date(2026, 11, 30);
+  assert.equal(fillTemplateText('{{folder}} on {{today}}, due {{today+3}}, was {{today-31}}', 'Jobs', now), 'Jobs on 2026-12-30, due 2027-01-02, was 2026-11-29');
+  assert.equal(templateFolderProblem(''), 'The folder needs a name.');
+  assert.ok(templateFolderProblem('a/b'));
+  assert.equal(templateFolderProblem('Jobs'), null);
+  const files = templateFiles({ id: 'x', name: 'X', description: '', folder: 'Jobs', files: { 'Jobs.base': 'views: []', 'Examples/Fix pump.md': 'due: {{today}}', 'AGENTS.md': '# {{folder}}' } }, 'Work', 'Clients', now);
+  assert.deepEqual(files.map(f => f.path), ['Clients/Work/AGENTS.md', 'Clients/Work/Jobs.base', 'Clients/Work/Examples/Fix pump.md']);
+  assert.equal(files[0].text, '# Work');
+  assert.equal(templateFiles({ id: 'x', name: 'X', description: '', folder: 'J', files: { 'J.base': 'file.inFolder("{{path}}")' } }, 'Work', 'Clients', now)[0].text, 'file.inFolder("Clients/Work")');
+  assert.deepEqual(templateFolders(files.map(f => f.path)), ['Clients', 'Clients/Work', 'Clients/Work/Examples']);
+  const set = templateFiles({ id: 'x', name: 'X', description: '', folder: 'Jobs', files: { 'AGENTS.md': '#' }, settings: { templates: ['Templates/Job.md'], defaultTemplate: 'Templates/Job.md' } }, 'Jobs', '', now, '.mt.json');
+  assert.deepEqual(JSON.parse(set.find(f => f.path === 'Jobs/.mt.json').text), { templates: ['Templates/Job.md'], defaultTemplate: 'Templates/Job.md' });
+});

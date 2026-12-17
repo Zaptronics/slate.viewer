@@ -51,3 +51,22 @@ export interface FooterMark { label: string; render: () => Node }
  */
 export interface TourGuideProps { who: string; cameo?: string; finished: boolean; cast: string[] }
 export interface TourGuide { component: Component<TourGuideProps> }
+/**
+ * A ready-made set of notes an edition offers through File → New from Business Template… (0.101.0): a folder
+ * with its AGENTS.md, a base with its views (board, calendar, tasks, Gantt, chart), a template for
+ * new notes and a few examples. `files` are paths inside the new folder; in names and texts,
+ * {{folder}} is the folder's name, {{path}} its path from the top of the space (for a base's
+ * file.inFolder), and {{today}}, {{today+3}}, {{today-2}} are dates.
+ */
+export interface BusinessTemplate {
+  id: string;
+  name: string;
+  description: string;
+  /** The folder's name, suggested (the person may change it). */
+  folder: string;
+  files: Record<string, string>;
+  /** The file to open once made (a path inside the folder). */
+  open?: string;
+  /** The folder's settings: the templates New from Template offers there and the one New File starts from. */
+  settings?: { templates?: string[]; defaultTemplate?: string };
+}

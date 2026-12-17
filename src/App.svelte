@@ -56,6 +56,9 @@
   import CsvGrid from './lib/CsvGrid.svelte';
   import PdfView from './lib/PdfView.svelte';
   import CanvasView from './lib/CanvasView.svelte';
+  import { businessTemplates } from '$edition';
+  import type { BusinessTemplate } from './lib/editionTypes';
+  import { templateFiles, templateFolderProblem, templateFolders } from './lib/businessTemplates';
   import DrawingView from './lib/DrawingView.svelte';
   import DrawingEmbed from './lib/DrawingEmbed.svelte';
   import { drawingName, isDrawingMarkdown, isDrawingPath, newDrawingText } from './lib/excalidraw';
@@ -6746,6 +6749,70 @@
     }
   }
 
+  /**
+   * New from Business Template… (0.101.0, roadmap phase 8): an edition's ready-made business setups (jobs, sales,
+   * projects, bookings): pick one, name its folder, and its notes, base and template are written
+   * beside the open document. Hidden when the edition has none.
+   */
+  function newFromBusinessTemplate() {
+    if (!root) return;
+    if (!canManageFiles) { void refuseReadOnly(); return; }
+    palette = {
+      kind: 'pick', label: 'New from business template', placeholder: 'Pick a ready-made setup…', empty: 'No business templates here.',
+      commands: businessTemplates.map(t => ({ id: `business/${t.id}`, title: `${t.name}: ${t.description}`, group: '', enabled: true, run: () => nameBusinessFolder(t) })),
+    };
+  }
+
+  function nameBusinessFolder(template: BusinessTemplate) {
+    const parent = currentFolderRelative();
+    palette = {
+      kind: 'pick', label: `New ${template.name}`, placeholder: 'Name of its folder…', empty: 'Type a name for the folder',
+      initial: template.folder,
+      commands: [],
+      typed: query => ({ id: 'business/make', title: `Make the folder “${query.trim()}” in ${parent || 'the top of the space'}`, group: template.name, enabled: !templateFolderProblem(query), run: () => void makeBusinessFolder(template, query.trim(), parent) }),
+    };
+  }
+
+  async function makeBusinessFolder(template: BusinessTemplate, folder: string, parent: string) {
+    const dir = root;
+    if (!dir) return;
+    const problem = templateFolderProblem(folder);
+    if (problem) { await message(problem, { title: 'Slate Viewer', kind: 'warning' }); return; }
+    const at = parent ? `${parent}/${folder}` : folder;
+    if (folderFiles.some(f => f.toLowerCase() === at.toLowerCase() || f.toLowerCase().startsWith(`${at.toLowerCase()}/`))) {
+      await message(`${at} is already there. Choose another name.`, { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    const files = templateFiles(template, folder, parent, new Date(), SETTINGS_FILE);
+    for (const f of files) {
+      const why = openedSpace ? spacePathProblem(f.path) : null;
+      if (why) { await message(why, { title: 'Slate Viewer', kind: 'warning' }); return; }
+    }
+    try {
+      // The desktop writes into folders it makes first (the website makes them itself).
+      if (!web) {
+        for (const f of templateFolders(files.map(x => x.path))) {
+          const slash = f.lastIndexOf('/');
+          await backend.files.createFolder(slash < 0 ? dir : joinPath(dir, f.slice(0, slash)), f.slice(slash + 1)).catch(() => undefined);
+        }
+      }
+      for (const f of files) {
+        let text = f.text;
+        // The folder's settings: the new keys go into the ones the folder was made with (inherit, locks).
+        if (f.path.endsWith(`/${SETTINGS_FILE}`)) {
+          const had = await backend.files.read(joinPath(dir, f.path)).then(d => parseObject(d.text), () => null);
+          if (had && typeof had === 'object') text = `${JSON.stringify({ ...had, ...JSON.parse(f.text) }, null, 2)}\n`;
+        }
+        await backend.files.write(joinPath(dir, f.path), text, false);
+      }
+      await refreshFolder();
+      const open = template.open ? files.find(f => f.path === `${at}/${template.open}`) : files.find(f => /\.(base|md)$/i.test(f.path) && !f.path.endsWith('/AGENTS.md'));
+      if (open) await openDocument(joinPath(dir, open.path));
+    } catch (error) {
+      await showError(error);
+    }
+  }
+
   /** The folder (relative) the lens being named will show. */
   let lensTarget = '';
 
@@ -6904,6 +6971,7 @@
           { text: 'Import Obsidian Vault (.&zip)…', enabled: root !== null && canManageFiles, action: () => void importObsidian() },
           { text: 'Chec&k Folder as Obsidian Vault', enabled: root !== null && canManageFiles, action: () => void checkVault() },
           { text: 'New Le&ns on This Folder', enabled: root !== null && canManageFiles, action: () => void newLens() },
+          ...(businessTemplates.length ? [{ text: 'New from &Business Template…', enabled: root !== null && canManageFiles, action: () => newFromBusinessTemplate() }] : []),
           { text: 'Extract Selection to a New Note…', enabled: root !== null && !!currentRelative && canManageFiles && workspaceMode !== 'preview', action: startExtract },
           { text: 'Merge This Note Into…', enabled: root !== null && !!currentRelative && canManageFiles && MARKDOWN_EXTENSIONS.includes(extname(currentRelative ?? '').toLowerCase()), action: () => startMerge() },
           { text: '&Open…', keys: 'Ctrl+O', action: () => void chooseAndOpen() },
