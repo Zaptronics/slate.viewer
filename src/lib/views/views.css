@@ -1,0 +1,89 @@
+/* Base views Slate Viewer adds (0.101.0): calendar, tasks, timeline, gantt and chart. Colours
+   follow Slate's theme variables (--text, --border, --accent, --panel), light, paper and dark. */
+
+.mt-view{ display: grid; gap: 8px; font-family: var(--font-ui, inherit); color: var(--text); }
+.mt-view-bar{ display: flex; align-items: center; gap: 8px; justify-content: flex-end; font-size: .85em; }
+.mt-view-bar-label{ margin-right: auto; color: var(--text-muted); }
+.mt-view :is(select, input, button){ font: inherit; color: var(--text); background: var(--panel, transparent); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+.mt-view button{ cursor: pointer; }
+.mt-view-new{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--accent); border-radius: 8px; font-size: .9em; }
+.mt-view-new input{ flex: 1 1 160px; }
+
+/* Calendar: FullCalendar's classic theme on Slate's colours. */
+.mt-calendar{
+  --fc-classic-primary: var(--accent, #3788d8);
+  --fc-classic-background: transparent;
+  --fc-classic-foreground: var(--text);
+  --fc-classic-border: var(--border);
+  --fc-classic-strong-border: var(--border-strong, var(--border));
+  --fc-classic-muted-foreground: var(--text-muted);
+  --fc-classic-button: var(--panel-muted, #334155);
+  --fc-classic-button-border: var(--border);
+  --fc-classic-button-strong: var(--accent-soft, #1e293b);
+  --fc-classic-button-strong-border: var(--accent);
+  --fc-classic-button-foreground: var(--text);
+  --fc-classic-today: color-mix(in srgb, var(--accent, #facc15) 12%, transparent);
+  font-size: .9em;
+}
+.mt-calendar .mt-cal-event{ cursor: pointer; }
+.mt-calendar .mt-cal-event.is-done{ opacity: .55; text-decoration: line-through; }
+
+/* Tasks */
+.mt-tasks-add{ display: flex; gap: 6px; }
+.mt-tasks-add input[type=text]{ flex: 1; }
+.mt-tasks-group{ border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; }
+.mt-tasks-head{ display: flex; gap: 8px; font-weight: 600; cursor: pointer; padding: 2px 0; }
+.mt-tasks-count{ color: var(--text-muted); font-weight: 400; }
+.mt-tasks-group.is-overdue .mt-tasks-head{ color: var(--danger, #dc2626); }
+.mt-tasks-list{ list-style: none; margin: 4px 0; padding: 0; display: grid; gap: 2px; }
+.mt-task{ display: flex; align-items: center; gap: 8px; padding: 3px 2px; border-radius: 6px; }
+.mt-task:hover{ background: var(--panel-hover, rgba(0,0,0,.04)); }
+.mt-task input[type=checkbox]{ width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.mt-view .mt-task-title{ border: 0; background: none; padding: 0; text-align: left; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mt-view .mt-task-title:hover{ text-decoration: underline; }
+.mt-task.is-done .mt-task-title{ text-decoration: line-through; color: var(--text-muted); }
+.mt-task-chips{ display: flex; gap: 4px; align-items: center; font-size: .82em; flex-wrap: wrap; justify-content: flex-end; }
+.mt-chip{ padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+.mt-chip.is-soft{ color: var(--text-muted); }
+.mt-chip.is-person{ background: var(--accent-soft, transparent); }
+.mt-view .is-late{ color: var(--danger, #dc2626); border-color: var(--danger, #dc2626); }
+.mt-view .mt-task-date{ font-size: 1em; padding: 0 4px; }
+.mt-view :is(.mt-task-priority, .mt-chip).is-p0, .mt-view :is(.mt-task-priority, .mt-chip).is-p1, .mt-view :is(.mt-task-priority, .mt-chip).is-p2{ color: var(--danger, #dc2626); }
+
+/* Timeline and Gantt */
+.mt-timeline-box{ width: 100%; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.mt-gantt-box{ width: 100%; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+:root[data-theme="dark"] .mt-timeline-box{ background: var(--panel, #17181c); }
+.mt-gantt{
+  --g-bar-color: color-mix(in srgb, var(--accent, #3b82f6) 22%, var(--panel, #fff));
+  --g-bar-border: var(--accent, #3b82f6);
+  --g-progress-color: color-mix(in srgb, var(--accent, #3b82f6) 55%, var(--panel, #fff));
+  --g-text-dark: var(--text);
+  --g-text-muted: var(--text-muted);
+  --g-header-background: var(--panel, #fff);
+  --g-row-color: transparent;
+  --g-border-color: var(--border);
+  --g-row-border-color: var(--border);
+  --g-arrow-color: var(--text-muted);
+}
+.mt-gantt .bar-wrapper.is-done .bar{ opacity: .5; }
+.mt-gantt .bar-wrapper[class*=color-] .bar{ fill: var(--g-bar-color); }
+.mt-view .color-0{ --gantt-bar-color: #3b82f6; --g-bar-color: #3b82f6; }
+.mt-view .color-1{ --gantt-bar-color: #16a34a; --g-bar-color: #16a34a; }
+.mt-view .color-2{ --gantt-bar-color: #d97706; --g-bar-color: #d97706; }
+.mt-view .color-3{ --gantt-bar-color: #dc2626; --g-bar-color: #dc2626; }
+.mt-view .color-4{ --gantt-bar-color: #7c3aed; --g-bar-color: #7c3aed; }
+.mt-view .color-5{ --gantt-bar-color: #0891b2; --g-bar-color: #0891b2; }
+.mt-view .color-6{ --gantt-bar-color: #db2777; --g-bar-color: #db2777; }
+.mt-view .color-7{ --gantt-bar-color: #65a30d; --g-bar-color: #65a30d; }
+.mt-view .color-8{ --gantt-bar-color: #ea580c; --g-bar-color: #ea580c; }
+.mt-view .color-9{ --gantt-bar-color: #4f46e5; --g-bar-color: #4f46e5; }
+
+/* Chart */
+.mt-chart-figure{ margin: 0; display: grid; gap: 4px; }
+.mt-chart-caption{ font-size: .85em; color: var(--text-muted); }
+.mt-chart-canvas{ position: relative; height: 320px; }
+.mt-chart-numbers summary{ cursor: pointer; font-size: .85em; color: var(--text-muted); }
+.mt-chart-table{ border-collapse: collapse; font-size: .85em; margin-top: 4px; }
+.mt-chart-table :is(th, td){ border: 1px solid var(--border); padding: 2px 8px; text-align: left; }
+.mt-chart-table td.is-number{ text-align: right; font-variant-numeric: tabular-nums; }

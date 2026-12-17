@@ -51,7 +51,9 @@ export default defineConfig(({ mode }) => {
     plugins: [svelte(), excalidrawFonts()],
     clearScreen: false,
     resolve: {
-      alias: { $edition: fileURLToPath(new URL('./src/lib/edition.ts', import.meta.url)), $backend: fileURLToPath(new URL(`./src/lib/backend/${web ? 'web' : 'desktop'}.ts`, import.meta.url)) },
+      alias: { $edition: fileURLToPath(new URL('./src/lib/edition.ts', import.meta.url)), $backend: fileURLToPath(new URL(`./src/lib/backend/${web ? 'web' : 'desktop'}.ts`, import.meta.url)),
+        // Frappe Gantt's stylesheet is not in its package exports (0.101.0 Gantt view).
+        'frappe-gantt-styles': fileURLToPath(new URL('./node_modules/frappe-gantt/dist/frappe-gantt.css', import.meta.url)) },
     },
     define: { 'import.meta.env.VITE_APP_VERSION': JSON.stringify(pkg.version) },
     server: {

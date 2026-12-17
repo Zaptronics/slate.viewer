@@ -2,6 +2,7 @@ import { mount } from 'svelte';
 import { backend } from './lib/backend';
 import { applySiteConfig, restoreLastPlace } from './lib/site';
 import App from './App.svelte';
+import { registerViews } from './lib/views/register';
 import './app.css';
 
 // Uncaught script errors go to the fault log (Help > Open Log Folder) as well as the console.
@@ -13,6 +14,9 @@ window.addEventListener('unhandledrejection', event => {
   const reason = event.reason;
   logFault('promise', reason instanceof Error ? reason.stack ?? reason.message : String(reason));
 });
+
+// Calendar, tasks, timeline, gantt and chart views for bases (0.101.0); each loads when first shown.
+registerViews();
 
 // metatrash.com/ opens where the person left off: the page moves on before the app starts.
 const leaving = backend.capabilities.kind === 'web' && restoreLastPlace();

@@ -29,17 +29,22 @@
     "test:canvas": "node --test tests/canvas.test.mjs",
     "test:boards": "node --experimental-strip-types --test tests/boards.test.mjs",
     "test:release-i": "node --experimental-strip-types --test tests/release-i.test.mjs",
-    "test:excalidraw": "node --experimental-strip-types --test tests/excalidraw.test.mjs"
+    "test:excalidraw": "node --experimental-strip-types --test tests/excalidraw.test.mjs",
+    "test:views": "node --experimental-strip-types --test tests/views.test.mjs"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "0.18.1",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
     "@tauri-apps/plugin-opener": "^2",
+    "chart.js": "4.5.1",
+    "frappe-gantt": "1.4.0",
+    "fullcalendar": "7.2.0",
     "lz-string": "1.5.0",
     "pdfjs-dist": "6.5.438",
     "react": "19.2.3",
     "react-dom": "19.2.3",
+    "rrule": "2.8.1",
     "tabulator-tables": "6.7.1"
   },
   "devDependencies": {
