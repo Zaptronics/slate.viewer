@@ -216,6 +216,12 @@ export interface Backend {
      * reason; on the desktop 'PANDOC_MISSING' or 'TYPST_MISSING' when a program isn't installed.
      */
     exportNote?(root: string | null, path: string, format: import('../pandoc').ExportFormat, markdown: string): Promise<'saved' | 'cancelled'>;
+    /** Desktop only (0.99.2): the converters an export as `format` needs that aren't on this
+     *  computer ('pandoc', 'typst'). */
+    exportToolsMissing?(format: import('../pandoc').ExportFormat): Promise<string[]>;
+    /** Desktop only (0.99.2): downloads the pinned Pandoc/Typst release files from GitHub, checks
+     *  them and sets them up in the app's own folder, reporting progress. */
+    installExportTools?(names: string[], onProgress: (p: { name: string; done: number; total: number; unpacking?: boolean }) => void): Promise<void>;
     /** `spaceNames`: keep the copy's name to what Metatrash accepts. Returns the copy's full path. */
     duplicate(path: string, spaceNames: boolean): Promise<string>;
     /** To the recycle bin. */

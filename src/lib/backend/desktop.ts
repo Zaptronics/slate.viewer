@@ -1,6 +1,6 @@
 // The Backend for Slate Viewer: Tauri commands (src-tauri) and plugins.
 
-import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { invoke, convertFileSrc, Channel } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
 import { homeDir } from '@tauri-apps/api/path';
 import { Menu, NativeIcon, type MenuOptions } from '@tauri-apps/api/menu';
@@ -78,6 +78,12 @@ export const backend: Backend = {
       const folder = path.replace(/[\\/][^\\/]*$/, '');
       await invoke('export_note', { root: root ?? folder, documentPath: path, format, markdown, target });
       return 'saved';
+    },
+    exportToolsMissing: format => invoke('export_tools_missing', { format }),
+    installExportTools: async (names, onProgress) => {
+      const channel = new Channel<{ name: string; done: number; total: number; unpacking?: boolean }>();
+      channel.onmessage = onProgress;
+      await invoke('install_export_tools', { names, onProgress: channel });
     },
     vaultReport: (root, folder) => invoke('vault_report', { root, folder }),
     createNote: (folder, name, title) => invoke('create_note', { folder, name, title }),

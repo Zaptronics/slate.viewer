@@ -5998,9 +5998,51 @@
     return [...from.slice(same).map(() => '..'), ...to.slice(same)].join('/');
   }
 
+  /** What the export is doing, shown at the bottom of the window (0.99.2); null when idle. */
+  let exportStatus = $state<string | null>(null);
+
+  const TOOL_NAMES: Record<string, string> = { pandoc: 'Pandoc', typst: 'Typst' };
+  /** Download sizes of the pinned release files (src-tauri/src/export.rs), for the question. */
+  const TOOL_MB: Record<string, number> = { pandoc: 44, typst: 22 };
+
+  /**
+   * On the desktop (0.99.2): when Pandoc (and for PDF, Typst) isn't on this computer, offer to set
+   * it up here and now, instead of sending the person off to install it. true when ready to export.
+   */
+  async function exportToolsReady(format: ExportFormat, label: string): Promise<boolean> {
+    if (!backend.files.exportToolsMissing || !backend.files.installExportTools) return true;
+    const missing = await backend.files.exportToolsMissing(format);
+    if (!missing.length) return true;
+    const names = missing.map(n => TOOL_NAMES[n] ?? n);
+    const what = names.length > 1 ? `${names.join(' and ')}, two free converters` : `${names[0]}, a free converter`;
+    const mb = missing.reduce((sum, n) => sum + (TOOL_MB[n] ?? 0), 0);
+    const choice = await message(
+      `Exporting as ${label} uses ${what}. Slate Viewer can set ${names.length > 1 ? 'them' : 'it'} up for you now: about ${mb} MB from ${names.length > 1 ? 'their' : 'its'} official GitHub releases, checked and kept in Slate Viewer's own folder. Nothing else on this computer changes.`,
+      { title: `Export as ${label}`, kind: 'info', buttons: { ok: 'Set Up', cancel: 'Not Now' } },
+    );
+    if (choice !== 'Set Up') return false;
+    try {
+      exportStatus = `Setting up ${names.join(' and ')}…`;
+      await backend.files.installExportTools(missing, p => {
+        const name = TOOL_NAMES[p.name] ?? p.name;
+        exportStatus = p.unpacking
+          ? `Setting up ${name}…`
+          : `Downloading ${name}… ${p.total ? Math.floor((p.done / p.total) * 100) + '%' : Math.round(p.done / 1048576) + ' MB'}`;
+      });
+      return true;
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      await message(`${text}\n\nYou can also install Pandoc from https://pandoc.org/installing.html${format === 'pdf' ? ' and Typst from https://github.com/typst/typst/releases' : ''}, then try again.`, { title: `Export as ${label}`, kind: 'warning' });
+      return false;
+    } finally {
+      exportStatus = null;
+    }
+  }
+
   async function exportAs(format: ExportFormat) {
     if (!editor || !path || !backend.files.exportNote || await viewOnlyRefused('exported')) return;
     const label = EXPORT_FORMATS.find(f => f.format === format)?.label ?? format;
+    if (!await exportToolsReady(format, label)) return;
     const markdown = toPandocMarkdown(editor.getMarkdown(), {
       resolve: name => {
         const found = root ? resolveWikiLink(name, sidebarFiles, root, path) : null;
@@ -6009,17 +6051,18 @@
     });
     document.body.classList.add('exporting');
     try {
+      exportStatus = `Exporting as ${label}…`;
       await backend.files.exportNote(root, path, format, markdown);
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
-      if (text.includes('PANDOC_MISSING')) {
-        await message(`Exporting as ${label} uses Pandoc, a free converter, which isn't installed on this computer.\n\nInstall it from https://pandoc.org/installing.html, then try again. Or export from the website, where it is ready to use.`, { title: 'Export', kind: 'info' });
-      } else if (text.includes('TYPST_MISSING')) {
-        await message('Exporting as PDF uses Typst, a free typesetter, which isn\'t installed on this computer.\n\nInstall it from https://github.com/typst/typst (on Windows: winget install --id Typst.Typst), then try again. Or use Print and choose Save as PDF.', { title: 'Export', kind: 'info' });
+      if (text.includes('PANDOC_MISSING') || text.includes('TYPST_MISSING')) {
+        // Removed between the check and the export: offer the set-up again next time.
+        await message(`Exporting as ${label} needs ${text.includes('PANDOC') ? 'Pandoc' : 'Typst'}, which isn't on this computer any more. Try the export again to set it up.`, { title: 'Export', kind: 'info' });
       } else {
         await message(text, { title: `Export as ${label}`, kind: 'warning' });
       }
     } finally {
+      exportStatus = null;
       document.body.classList.remove('exporting');
     }
   }
@@ -8173,6 +8216,10 @@
   <ThemeEditor start={customTheme} showing={showingBase()} onPreview={previewTheme} onSave={saveCustomTheme} onCancel={endThemeEdit} />
 {/if}
 
+{#if exportStatus}
+  <div class="export-status" role="status" aria-live="polite"><span class="export-spinner" aria-hidden="true"></span>{exportStatus}</div>
+{/if}
+
 {#if hover}
   <HoverPreview
     at={hover.at}
@@ -8283,4 +8330,15 @@
     50% { box-shadow: 0 0 0 3px var(--accent, #3b82f6); }
   }
   .side-note { margin: 10px 14px; color: var(--side-muted); font-size: 12px; }
+  .export-status {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 60;
+    display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 8px;
+    font: 13px/1.4 Inter, "Segoe UI", system-ui, sans-serif; color: var(--side-fg);
+    background: var(--side-bg); border: 1px solid var(--side-border); box-shadow: 0 6px 24px rgb(0 0 0 / .18);
+  }
+  .export-spinner {
+    width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--side-border);
+    border-top-color: var(--accent, #3b82f6); animation: export-spin 0.8s linear infinite;
+  }
+  @keyframes export-spin { to { transform: rotate(360deg); } }
 </style>

@@ -2,7 +2,7 @@
 
 Prepared 2026-12-17 by Claude (thread "Continue small fixes and Obsidian release I"). Tier: Core (how one person
 reads and writes their own notes). On top of 0.99.0, with Slate 0.40.1 in Company 0.96.132. Previous guide:
-[release-0.99.0.md](released/release-0.99.0.md).
+[release-0.99.0.md](release-0.99.0.md).
 
 ## What changes
 

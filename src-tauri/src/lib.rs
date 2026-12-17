@@ -181,6 +181,8 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>, viewer_update_manif
             documents::upload_file,
             documents::delete_conflict_copy,
             export::export_note,
+            export::export_tools_missing,
+            export::install_export_tools,
             watcher::watch_document,
             watcher::watch_folder,
             workspace::list_folder,
@@ -262,4 +264,21 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>, viewer_update_manif
         })
         .run(context)
         .expect("error while running Slate Viewer");
+}
+
+#[cfg(test)]
+mod csp_tests {
+    /// 0.99.2: Tauri adds a nonce to style-src for index.html's own <style>, and a nonce makes the
+    /// browser ignore 'unsafe-inline', so CodeMirror's style elements were refused: Edit lost its
+    /// headings and fonts and both editors showed the browser's black focus box. style-src is
+    /// left as written ('self' 'unsafe-inline'); script-src keeps Tauri's nonces and hashes.
+    #[test]
+    fn style_src_is_left_alone() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let security = &conf["app"]["security"];
+        let untouched = security["dangerousDisableAssetCspModification"].as_array().expect("a list of directives");
+        assert!(untouched.iter().any(|d| d == "style-src"), "{untouched:?}");
+        assert!(!untouched.iter().any(|d| d == "script-src"), "scripts keep their nonces");
+        assert!(security["csp"]["style-src"].as_str().unwrap().contains("'unsafe-inline'"));
+    }
 }

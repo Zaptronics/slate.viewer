@@ -124,7 +124,7 @@ fn version(text: &str) -> Option<Version> {
     mtsync::parse_version(text)
 }
 
-fn client() -> Result<reqwest::Client, String> {
+pub(crate) fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(concat!("SlateViewer/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(300))
@@ -272,7 +272,7 @@ async fn download(asset: &Asset) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn sha256_matches(bytes: &[u8], want: &str) -> bool {
+pub(crate) fn sha256_matches(bytes: &[u8], want: &str) -> bool {
     let got: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
     got.eq_ignore_ascii_case(want.trim())
 }
