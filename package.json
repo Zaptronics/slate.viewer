@@ -28,19 +28,26 @@
     "test:graph": "node --test tests/graph.test.mjs",
     "test:canvas": "node --test tests/canvas.test.mjs",
     "test:boards": "node --experimental-strip-types --test tests/boards.test.mjs",
-    "test:release-i": "node --experimental-strip-types --test tests/release-i.test.mjs"
+    "test:release-i": "node --experimental-strip-types --test tests/release-i.test.mjs",
+    "test:excalidraw": "node --experimental-strip-types --test tests/excalidraw.test.mjs"
   },
   "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
     "@tauri-apps/plugin-opener": "^2",
+    "lz-string": "1.5.0",
     "pdfjs-dist": "6.5.438",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
     "tabulator-tables": "6.7.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^6",
     "@tauri-apps/cli": "^2",
     "@tsconfig/svelte": "^5",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
     "svelte": "^5",
     "svelte-check": "^4",
     "typescript": "~5.9",

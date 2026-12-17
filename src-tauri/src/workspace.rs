@@ -83,7 +83,7 @@ fn extension_of(path: &Path) -> String {
 /// Text and data files listed like notes (0.58.0): CSV (a dashboard's source, 0.44.1), TSV,
 /// JSON, YAML, TOML, XML, INI, logs and plain text. Keep in step with
 /// LISTED_DATA_EXTENSIONS in src/lib/types.ts.
-const LISTED_DATA: &[&str] = &["csv", "tsv", "txt", "canvas", "base", "json", "jsonc", "jsonl", "ndjson", "yaml", "yml", "toml", "xml", "ini", "log"];
+const LISTED_DATA: &[&str] = &["csv", "tsv", "txt", "canvas", "base", "excalidraw", "json", "jsonc", "jsonl", "ndjson", "yaml", "yml", "toml", "xml", "ini", "log"];
 
 /// A file the listing hides unless hidden files are shown: not Markdown or one of the
 /// text and data files above, a folder's AGENTS.md, or a name starting with a dot

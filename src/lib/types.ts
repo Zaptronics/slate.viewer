@@ -66,7 +66,7 @@ export const withOwnExtension = (name: string, fallback = '.md') => (hasOwnExten
  * canvases as a board).
  * Keep in step with LISTED_DATA in src-tauri/src/workspace.rs.
  */
-export const LISTED_DATA_EXTENSIONS = ['csv', 'tsv', 'txt', 'canvas', 'base', 'json', 'jsonc', 'jsonl', 'ndjson', 'yaml', 'yml', 'toml', 'xml', 'ini', 'log'];
+export const LISTED_DATA_EXTENSIONS = ['csv', 'tsv', 'txt', 'canvas', 'base', 'excalidraw', 'json', 'jsonc', 'jsonl', 'ndjson', 'yaml', 'yml', 'toml', 'xml', 'ini', 'log'];
 const LISTED_NAME = new RegExp(`\\.(md|markdown|mdown|mkd|${LISTED_DATA_EXTENSIONS.join('|')})$`, 'i');
 
 /**

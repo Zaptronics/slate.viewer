@@ -56,6 +56,9 @@
   import CsvGrid from './lib/CsvGrid.svelte';
   import PdfView from './lib/PdfView.svelte';
   import CanvasView from './lib/CanvasView.svelte';
+  import DrawingView from './lib/DrawingView.svelte';
+  import DrawingEmbed from './lib/DrawingEmbed.svelte';
+  import { drawingName, isDrawingMarkdown, isDrawingPath, newDrawingText } from './lib/excalidraw';
   import ConvertedBar from './lib/ConvertedBar.svelte';
   import { readConvertedPage, convertedFrontMatter, convertedToday, pageEdited, pageForOriginal, pdfPageOf, pdfPageLink, type ConvertedPage } from './lib/converted';
   import OpenSpace from './lib/OpenSpace.svelte';
@@ -2471,7 +2474,7 @@
   /** ![[report.pdf]] and other files Slate shows as a link (`.slate-file-embed`): open the file itself. */
   async function followFileEmbed(name: string, newWindow: boolean, anchor = '') {
     // A board or base may sit in the note's hidden .mt.assets/ (0.98.0).
-    const found = /\.(canvas|base)$/i.test(name) ? await companionFile(name) : embeddedFile(name);
+    const found = /\.(canvas|base)$/i.test(name) || isDrawingPath(name) ? await drawingOrCompanion(name) : embeddedFile(name);
     nextPdfPage = pdfPageOf(anchor);
     if (!found) {
       linkProblem(`There is no file ${name} in this space, or you can't read it.`);
@@ -2489,6 +2492,7 @@
    */
   const wikiHost: SlateWikiHost = {
     canvas: (element, name, options) => drawBoardIn(element, name, options.editable),
+    drawing: (element, name, options) => drawDrawingIn(element, name, options.editable),
     suggest: query => suggestNotes(query),
     resolve: name => {
       const found = embeddedFile(name);
@@ -4108,6 +4112,150 @@
     }
   }
 
+  // ---- Excalidraw drawings (0.101.0, roadmap phase 3) -------------------------------------------
+  // A .excalidraw file (Excalidraw's JSON) or an Obsidian .excalidraw.md note (or any note whose front
+  // matter says excalidraw-plugin:) shows as the drawing in Preview (look only) and Edit (draw);
+  // Source shows its text. ![[Sketch.excalidraw]] draws it inside a note; Insert Drawing makes one.
+  let drawingMark = $state(false);
+  $effect(() => {
+    const current = path;
+    void gridRevision;
+    drawingMark = !!current && /\.(md|markdown)$/i.test(current) && untrack(() => isDrawingMarkdown(diskText ?? editor?.getMarkdown() ?? ''));
+  });
+  const drawingShown = $derived(!!path && (isDrawingPath(path) || drawingMark) && workspaceMode !== 'source' && !picture);
+  const drawingEditable = $derived.by(() => workspaceMode === 'edit' && !readOnly && !lockReason);
+  let drawingText = $state('');
+  let drawingRevision = -1;
+  $effect(() => {
+    if (!drawingShown) return;
+    const revision = gridRevision;
+    // A file just (re)loaded: its text from disk (the editor gets it a moment later); back from
+    // Source: the editor's text, which may have changed there.
+    drawingText = untrack(() => {
+      const fresh = revision !== drawingRevision;
+      drawingRevision = revision;
+      return (fresh ? diskText ?? editor?.getMarkdown() : editor?.getMarkdown() ?? diskText) ?? '';
+    });
+    void theme;
+    canvasTheme = document.documentElement.dataset.theme || 'light';
+  });
+
+  async function onDrawingChange(text: string) {
+    if (!editor) return;
+    drawingText = text;
+    await editor.setMarkdown(text);
+    dirty = missingOnDisk || editor.getMarkdown() !== baseline;
+  }
+
+  /** The folder a full path sits in. */
+  const parentOf = (full: string) => (full.includes('/') ? full.slice(0, full.lastIndexOf('/')) : '');
+
+  /** A picture a drawing links ([[Pasted image.png]]), beside the drawing or by name in the space, as a data: address. */
+  async function drawingPicture(drawing: string, name: string): Promise<string | null> {
+    const candidates = [joinPath(parentOf(drawing), name)];
+    const byName = embeddedFile(name);
+    if (byName) candidates.push(byName);
+    for (const candidate of candidates) {
+      try {
+        const response = await fetch(backend.files.url(candidate));
+        if (!response.ok) continue;
+        const blob = await response.blob();
+        return await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(blob);
+        });
+      } catch {
+        // the next place
+      }
+    }
+    return null;
+  }
+
+  /** A picture pasted into a .excalidraw.md: saved beside it (its .mt.assets/, or the vault's attachments folder). */
+  async function saveDrawingPicture(drawing: string, suggested: string, bytes: Uint8Array): Promise<string | null> {
+    if (!canWriteBoards()) return null;
+    let folderName = ATTACHMENT_FOLDER;
+    const relative = root ? relativeIn(root, drawing) : null;
+    if (relative !== null) {
+      const found = await vaultFor(relative);
+      if (found) {
+        // The vault's attachments folder when it sits under the drawing's folder (Obsidian finds pictures by name).
+        const target = obsidianAttachmentFolder(found.appJson, relative, found.vault);
+        const here = parentOf(relative);
+        if (!here) folderName = target;
+        else if (target.startsWith(`${here}/`)) folderName = target.slice(here.length + 1);
+      }
+    }
+    return backend.files.saveAttachment(drawing, folderName, suggested, Array.from(bytes));
+  }
+
+  /** A drawing a note names: by name in the space, as `name.md` (Obsidian's ![[x.excalidraw]] finds x.excalidraw.md), or in its .mt.assets/. */
+  async function drawingOrCompanion(name: string): Promise<string | null> {
+    if (!isDrawingPath(name)) return companionFile(name);
+    const found = await companionFile(name);
+    if (found) return found;
+    return /\.excalidraw$/i.test(name) ? companionFile(`${name}.md`) : null;
+  }
+
+  /** Slate's ![[x.excalidraw]]: the drawing drawn into `element`; the function Slate calls to take it away. */
+  async function drawDrawingIn(element: HTMLElement, name: string, editable: boolean): Promise<() => void> {
+    const found = await drawingOrCompanion(name);
+    if (!found) throw new Error(`There is no drawing ${name} in this space, or you can't read it.`);
+    const component = mount(DrawingEmbed, {
+      target: element,
+      props: {
+        name,
+        path: found,
+        editable: editable && canWriteBoards(),
+        theme: document.documentElement.dataset.theme || 'light',
+        load: async () => (await backend.files.read(found)).text,
+        save: async (text: string) => { await backend.files.write(found, text, false); },
+        loadPicture: (picture: string) => drawingPicture(found, picture),
+        savePicture: (suggested: string, _mime: string, bytes: Uint8Array) => saveDrawingPicture(found, suggested, bytes),
+        onOpenDrawing: (newWindow: boolean) => { void openBoardFile(found, newWindow); },
+        onLink: (link: string, newWindow: boolean) => followDrawingLink(link, newWindow),
+      },
+    });
+    return () => { void unmount(component); };
+  }
+
+  /** An element's link in a drawing: [[note]] opens the note, an address opens in the browser. */
+  function followDrawingLink(link: string, newWindow: boolean) {
+    const wiki = /^\[\[([^\]]+)\]\]$/.exec(link.trim());
+    if (wiki) { void followWikiLink(wiki[1], newWindow); return; }
+    if (/^(https?:|mailto:)/i.test(link)) { void backend.opener.url(link).catch(showError); return; }
+    void followWikiLink(link, newWindow);
+  }
+
+  /** Insert Drawing: a new Excalidraw drawing beside the note (like Insert Canvas) and ![[it]] at the cursor. */
+  async function insertDrawing() {
+    if (!editor || !canWriteHere || !root || currentRelative === null || !MARKDOWN_EXTENSIONS.includes(extname(currentRelative).toLowerCase())) {
+      await message('A drawing goes in at the cursor in Edit or Source, in a note of a folder or space you can change.', { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    try {
+      const found = await vaultFor(currentRelative);
+      const noteFolder = parentOf(currentRelative);
+      const folderRel = found ? obsidianAttachmentFolder(found.appJson, currentRelative, found.vault) : (noteFolder ? `${noteFolder}/${ATTACHMENT_FOLDER}` : ATTACHMENT_FOLDER);
+      const taken = new Set(sidebarFiles.map(f => f.slice(f.lastIndexOf('/') + 1).toLowerCase()));
+      const name = drawingName(currentRelative, taken);
+      if (!web && folderRel) {
+        const parentRel = parentOf(folderRel);
+        await backend.files.createFolder(parentRel ? joinPath(root, parentRel) : root, folderRel.slice(folderRel.lastIndexOf('/') + 1)).catch(() => undefined);
+      }
+      await backend.files.write(joinPath(root, folderRel ? `${folderRel}/${name}` : name), newDrawingText(name), false);
+      await refreshFolder();
+      // Obsidian's way: the link leaves .md off (![[Note drawing.excalidraw]] finds Note drawing.excalidraw.md).
+      const link = name.replace(/\.md$/i, '');
+      if (!editor.insertText(`![[${link}]]\n`)) await message(`The drawing ${name} is made; put ![[${link}]] where it should show.`, { title: 'Slate Viewer', kind: 'info' });
+    } catch (error) {
+      await showError(error);
+    }
+  }
+
+  /** A .base file (Obsidian's bases) shows as its grid cards unless View › Source is on. */
   /** A .base file (Obsidian's bases) shows as its views unless View › Source is on. */
   const baseShown = $derived(!!path && /\.base$/i.test(path) && workspaceMode !== 'source' && !picture);
   let baseText = $state('');
@@ -6381,7 +6529,10 @@
       const folderOf = docFolder();
       if (folderOf === null || !openedSpace) return [];
       const found = await templatesFor(folderOf).catch(() => ({ templates: [] as string[], defaultTemplate: '' }));
-      const boards = [{ label: 'Canvas board', keywords: 'canvas board whiteboard obsidian', detail: 'A new board beside this note, drawn here', block: true, text: () => { void insertCanvas(); return ''; } }];
+      const boards = [
+        { label: 'Canvas board', keywords: 'canvas board whiteboard obsidian', detail: 'A new board beside this note, drawn here', block: true, text: () => { void insertCanvas(); return ''; } },
+        { label: 'Drawing', keywords: 'drawing excalidraw sketch diagram whiteboard', detail: 'A new Excalidraw drawing beside this note, drawn here', block: true, text: () => { void insertDrawing(); return ''; } },
+      ];
       return [...boards, ...[...new Set([...found.templates, ...(found.defaultTemplate ? [found.defaultTemplate] : [])])].map(t => ({
         label: `Template: ${templateLabel(t)}`, keywords: 'template insert', detail: t, block: true, text: () => templateForInsert(t),
       }))];
@@ -6749,6 +6900,7 @@
           { text: "&Today's Note", keys: 'Ctrl+Alt+D', action: () => void openToday() },
           { text: 'Insert Te&mplate…', enabled: canWriteHere, action: () => void pickTemplate() },
           { text: 'Insert Can&vas', enabled: canWriteHere && !!root && !!path && MARKDOWN_EXTENSIONS.includes(extname(path).toLowerCase()), action: () => void insertCanvas() },
+          { text: 'Insert Dra&wing', enabled: canWriteHere && !!root && !!path && MARKDOWN_EXTENSIONS.includes(extname(path).toLowerCase()), action: () => void insertDrawing() },
           { text: 'Import Obsidian Vault (.&zip)…', enabled: root !== null && canManageFiles, action: () => void importObsidian() },
           { text: 'Chec&k Folder as Obsidian Vault', enabled: root !== null && canManageFiles, action: () => void checkVault() },
           { text: 'New Le&ns on This Folder', enabled: root !== null && canManageFiles, action: () => void newLens() },
@@ -8034,6 +8186,20 @@
           onWikiLink={(name, newWindow) => void followWikiLink(name, newWindow)}
           onLink={url => void backend.opener.url(url).catch(showError)}
         />
+      {/if}
+      {#if drawingShown && path}
+        {#key path}
+          <DrawingView
+            {path}
+            text={drawingText}
+            editable={drawingEditable}
+            theme={canvasTheme}
+            onChange={text => void onDrawingChange(text)}
+            onLink={(link, newWindow) => followDrawingLink(link, newWindow)}
+            loadPicture={name => drawingPicture(path!, name)}
+            savePicture={(suggested, _mime, bytes) => saveDrawingPicture(path!, suggested, bytes)}
+          />
+        {/key}
       {/if}
     </div>
     {#if picture}
