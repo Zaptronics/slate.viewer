@@ -6,3 +6,4 @@
 - **Timeline and Gantt.** See your notes as bars from start to end, grouped by person or anything you like, with arrows to the notes they wait for. Drag a bar to move it, drag its ends to change its dates, drag its progress on the Gantt chart.
 - **Charts.** A Chart view counts your notes, or adds up a number such as hours or value, by any property: bar, line, pie or doughnut, with the numbers underneath.
 - **Notes that know each other.** A base can now follow links between notes: show each job's client region, or add up the hours booked against each client.
+- **New Lens from Files.** Right-click a folder in Files and choose New Lens to see its notes as a table you can sort, group and edit.

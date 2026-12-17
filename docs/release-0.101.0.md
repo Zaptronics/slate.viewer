@@ -26,13 +26,15 @@ Previous guide: [release-0.100.0.md](released/release-0.100.0.md).
   templates, settings merged into the folder's own, examples dated from today). The public edition has none, so the
   item is hidden.
 - `vite-plugins.mjs`: build plugins a composing build (Collumii's `viewer/vite.config.ts`) must load too.
+- **New Lens on a folder's right-click** (`src/lib/FilesSection.svelte`, `App.svelte` `newLens(clicked?)`; Dave testing
+  0.96.133, it was only in the File menu): "New Lens on <folder>…", or "on the Whole Space…" on empty space in Files.
 - Slate 0.42.0 in `public/slate/`.
 
 ## Files
 
 `public/slate/*`, `src/App.svelte`, `src/main.ts`, `src/lib/views/*`, `src/lib/excalidraw*.ts`,
 `src/lib/Drawing*.svelte`, `src/lib/businessTemplates.ts`, `src/lib/edition.ts`, `src/lib/editionTypes.ts`,
-`src/lib/types.ts`, `src/lib/vaultReport.ts`, `src-tauri/src/workspace.rs`, `vite.config.ts`, `vite-plugins.mjs`,
+`src/lib/types.ts`, `src/lib/vaultReport.ts`, `src/lib/FilesSection.svelte`, `src-tauri/src/workspace.rs`, `vite.config.ts`, `vite-plugins.mjs`,
 `tests/excalidraw.test.mjs`, `tests/views.test.mjs`, `package.json`, `package-lock.json`.
 
 **Licences**: @excalidraw/excalidraw, react, react-dom, lz-string, fullcalendar (premium plugins not used),
