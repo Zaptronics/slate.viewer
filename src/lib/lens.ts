@@ -1,6 +1,9 @@
 // Lenses (0.89.0, Obsidian parity release F; Slate 0.36.0 editable grids, Metatrash 0.132.0).
-// "New Lens on This Folder" writes a note beside the folder whose grid card lists the folder's
-// notes with their properties as columns; clicking a cell changes that note's front matter.
+// "New Lens on This Folder" writes a note beside the folder that lists the folder's notes with
+// their properties as columns; clicking a cell changes that note's front matter. Since 0.100.0
+// (Obsidian release J, Slate 0.41.0) the note holds an Obsidian base (```base), so a lens opens
+// in Obsidian too and gets sorting, filters, grouping, summaries and a Kanban view; lenses made
+// before (a ```card grid) keep working.
 // No imports, so tests/lens.test.mjs can load it on its own.
 
 /** The properties answer the lens needs (Metatrash GET .../properties). */
@@ -46,30 +49,36 @@ export function lensColumns(info: LensInfo | null): string[] {
   return out;
 }
 
-/** The lens note's text. */
-export function lensText(folder: string, info: LensInfo | null, name?: string): string {
+/** A text as YAML writes it: plain when it can be, else in quotes. */
+function yamlText(value: string): string {
+  if (/^[A-Za-z0-9_][\w .-]*$/.test(value) && !/^(true|false|null|yes|no|~)$/i.test(value) && !/^[+-]?\d/.test(value) && !/\s$/.test(value)) return value;
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * The lens note's text: a heading, a line on what it does, and an Obsidian base over the folder
+ * (`file.inFolder`, relative to `vaultRoot`, where the base's folders start: "/" or "/Vault/").
+ */
+export function lensText(folder: string, info: LensInfo | null, name?: string, vaultRoot = '/'): string {
   const place = lensPlace(folder);
-  // A name chosen in the name box (0.93.0) titles the note and its card.
+  // A name chosen in the name box (0.93.0) titles the note and its view.
   if (name?.trim()) place.title = name.trim();
-  const where = folder.replace(/\/+$/, '') || 'the top of this space';
-  const columns = lensColumns(info);
-  return [
+  const trimmed = folder.replace(/^\/+|\/+$/g, '');
+  const where = trimmed || 'the top of this space';
+  const start = vaultRoot.replace(/^\/+|\/+$/g, '');
+  const inVault = start && (trimmed === start || trimmed.startsWith(`${start}/`)) ? trimmed.slice(start.length).replace(/^\//, '') : trimmed;
+  const columns = lensColumns(info).map(c => (c === 'name' ? 'file.name' : `note.${c}`));
+  const view = place.title.replace(/ lens$/, '') || 'Notes';
+  const lines = [
     `# ${place.title}`,
     '',
-    `Every note in ${where}, with its properties. Click a cell to change it; the note is changed straight away.`,
-    'Change the columns in the card below (in Edit, click the card’s ✎).',
+    `Every note in ${where}, with its properties. Click a property to change it; the note is changed straight away. Sort, filter, group or add a board with the buttons above the table.`,
     '',
-    '```card',
-    `title: ${place.title.replace(/ lens$/, '') || 'Notes'}`,
-    'size: full',
-    'show: grid',
-    `source: ${place.source}`,
-    `columns: ${columns.join(', ')}`,
-    'search: name',
-    'edit: yes',
-    '```',
-    '',
-  ].join('\n');
+    '```base',
+  ];
+  if (inVault) lines.push('filters:', '  and:', `    - file.inFolder(${JSON.stringify(inVault)})`);
+  lines.push('views:', '  - type: table', `    name: ${yamlText(view)}`, '    order:', ...columns.map(c => `      - ${c}`), '```', '');
+  return lines.join('\n');
 }
 
 type PropertyValue = string | number | boolean | string[] | null;
@@ -120,4 +129,18 @@ export function oneAtATime<T>(full: string, job: () => Promise<T>): Promise<T> {
   pendingChanges.set(key, settled);
   settled.then(() => { if (pendingChanges.get(key) === settled) pendingChanges.delete(key); });
   return run;
+}
+
+/**
+ * Where a base's new note goes (0.100.0, Slate 0.41.0 "+ New note"): `name`.md in `folder` (a space
+ * path such as "/Jobs/"), under `root` (the open folder or space, a full path with / or \\). Refused
+ * for a name a file can't have and for anything outside the open folder or in a hidden one.
+ */
+export function newNotePath(root: string, folder: string, name: string): string {
+  const clean = name.trim().replace(/\.md$/i, '');
+  if (!clean || /[\\/:*?"<>|#^[\]]/.test(clean) || clean.startsWith('.')) throw new Error(`${name} can't be a note's name.`);
+  const parts = folder.split('/').filter(Boolean);
+  if (parts.some(part => part === '..' || part.startsWith('.') || /[\\:*?"<>|]/.test(part))) throw new Error(`${folder} is not a folder of this space.`);
+  const sep = root.includes('\\') && !root.includes('/') ? '\\' : '/';
+  return [root.replace(/[\\/]+$/, ''), ...parts, `${clean}.md`].join(sep);
 }

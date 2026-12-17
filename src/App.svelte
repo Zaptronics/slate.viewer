@@ -2494,11 +2494,18 @@
       const found = embeddedFile(name);
       return found ? backend.files.url(found) : '';
     },
+    // A change to a view of ![[Books.base]] (0.100.0, Slate 0.41.0) is written into that .base file.
+    writeBase: async (name, text) => {
+      if (!canWriteBoards()) throw new Error('Turn editing on to change this base.');
+      const found = await companionFile(name);
+      if (!found || !/\.base$/i.test(found)) throw new Error(`There is no base ${name} in this space, or you can't read it.`);
+      await backend.files.write(found, text, false);
+    },
     read: async name => {
       let found: string | null = null;
       if (root) found = resolveWikiLink(name, sidebarFiles, root, path);
       else if (folder()) found = joinPath(folder()!, `${noteFileName(name)}.md`);
-      // A base (Slate 0.39.0, ![[Books.base]]) is read like a note and drawn as its cards.
+      // A base (Slate 0.39.0, ![[Books.base]]) is read like a note and drawn as its views.
       if (/\.base$/i.test(name)) found = await companionFile(name);
       if (!found || ![...MARKDOWN_EXTENSIONS, 'base'].includes(extname(found).toLowerCase())) return null;
       try {
@@ -3979,7 +3986,7 @@
 
   // ---- Boards and bases in notes (0.98.0, Slate 0.39.0; Dave 2026-12-14) -------------------------
   // Obsidian's own files, never a copy: ![[Board.canvas]] draws the companion board in the note,
-  // editable where the note is; a .base file opens as its grid cards; Insert Canvas makes a board.
+  // editable where the note is; a .base file opens as its views (Slate 0.41.0); Insert Canvas makes a board.
 
   /** Slate's ![[x.canvas]]: the board drawn into `element`; the function Slate calls to take it away. */
   async function drawBoardIn(element: HTMLElement, name: string, editable: boolean): Promise<() => void> {
@@ -4101,7 +4108,7 @@
     }
   }
 
-  /** A .base file (Obsidian's bases) shows as its grid cards unless View › Source is on. */
+  /** A .base file (Obsidian's bases) shows as its views unless View › Source is on. */
   const baseShown = $derived(!!path && /\.base$/i.test(path) && workspaceMode !== 'source' && !picture);
   let baseText = $state('');
   $effect(() => {
@@ -4118,10 +4125,17 @@
       for (let i = 0; i < 100 && !editor?.renderInto; i++) await new Promise(r => setTimeout(r, 100));
       if (!editor?.renderInto) { element.textContent = t; return; }
       const fence = '`'.repeat(Math.max(4, ...[...t.matchAll(/`{3,}/g)].map(m => m[0].length + 1)));
-      await editor.renderInto(element, `${fence}base\n${t.replace(/\n$/, '')}\n${fence}\n`, { footnotes: false, title: false, properties: false });
+      await editor.renderInto(element, `${fence}base\n${t.replace(/\n$/, '')}\n${fence}\n`, { footnotes: false, title: false, properties: false, saveBase: saveBaseFile });
     };
     void draw(what.text);
     return { update: (next: { text: string; root: string }) => void draw(next.text) };
+  }
+
+  /** A change to one of the open .base file's views (Slate 0.41.0): the file's new text, saved like an edit. */
+  async function saveBaseFile(text: string) {
+    if (!editor || readOnly || lockReason || (web && !editing)) throw new Error('Turn editing on to change this base.');
+    await editor.setMarkdown(text);
+    dirty = missingOnDisk || editor.getMarkdown() !== baseline;
   }
 
   /** A change made in the grid: it becomes the document's text, saved like any other edit. */
@@ -6557,8 +6571,8 @@
 
   /**
    * New Lens on This Folder (0.89.0, Obsidian release F): a note beside the open note's folder (the
-   * top of the space when none is open) whose grid card lists that folder's notes with their
-   * properties, cells editable. An existing lens is opened instead.
+   * top of the space when none is open) whose base (0.100.0; a grid card before) lists that
+   * folder's notes with their properties, cells editable. An existing lens is opened instead.
    */
   async function newLens() {
     const dir = root;
@@ -6697,7 +6711,7 @@
       const folder = lensTarget;
       // Columns from the folder's templates and what its notes use; without an answer, just names.
       const info = await (backend.sync.properties?.(folder ? joinPath(dir, folder) : dir) ?? Promise.resolve(null)).catch(() => null);
-      await backend.files.write(full, lensText(folder, info, title), false);
+      await backend.files.write(full, lensText(folder, info, title, baseRootFolder), false);
       showMade(relative, 'file');
       await openDocument(full);
       return true;
@@ -7582,6 +7596,11 @@
           changed: () => { kickActivity(); void refreshFolder(); },
           useTemplate: () => { void pickTemplateFolder(path); },
           baseRoot: () => baseRootFolder,
+          pictureUrl: name => {
+            const found = embeddedFile(name);
+            return found ? backend.files.url(found) : '';
+          },
+          canWrite: canWriteBoards,
         }),
         outlineOpen: sections.outline,
       });
@@ -7997,7 +8016,7 @@
       {/if}
       {#if baseShown && path}
         <div class="base-file slate-editor-host" data-theme={canvasTheme}>
-          <p class="base-file-bar">An Obsidian base: its views as grids. Click a cell to change that note; change the base itself in View › Source.</p>
+          <p class="base-file-bar">An Obsidian base. Click a property to change that note; sort, filter, group and add views with the buttons, or change the base's text in View › Source.</p>
           <div class="preview-pane view-only markdown-body" use:drawBase={{ text: baseText, root: baseRootFolder }}></div>
         </div>
       {/if}
@@ -8296,7 +8315,7 @@
   .nav-strip span { writing-mode: vertical-rl; }
   .nav-strip svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   .host-area { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  /* A .base file (0.98.0): its views as grids over the editor, like a canvas board. */
+  /* A .base file (0.98.0; whole bases 0.100.0): its views over the editor, like a canvas board. */
   .base-file { position: absolute; inset: 0; z-index: 4; overflow: auto; background: var(--bg, #fff); padding: 12px 24px 40px; }
   .base-file-bar { margin: 0 0 10px; font-size: 13px; color: var(--text-muted); }
   .host { flex: 1; min-height: 0; }

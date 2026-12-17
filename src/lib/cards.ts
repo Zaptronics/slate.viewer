@@ -5,7 +5,7 @@
 
 import { backend } from './backend';
 import { dirname, joinPath } from './paths';
-import { changeNoteProperties, oneAtATime } from './lens';
+import { changeNoteProperties, newNotePath, oneAtATime } from './lens';
 import type { SlateCardHost, SlateCardQuery, SlateCardQueryResult, SlateNoticeStatus, SlatePropertyInfo, SlatePropertyValue, SlateProperties } from '../../public/slate/slate-editor';
 
 export type { SlateCardQuery as CardQuery, SlateCardQueryResult as CardQueryResult, SlateNoticeStatus as NoticeStatus };
@@ -28,6 +28,10 @@ export interface CardHostContext {
   useTemplate?(): void;
   /** Where an Obsidian base's folders start in the space (0.98.0): "/" or "/Vault/". */
   baseRoot?(): string;
+  /** The address of a picture a base's card shows (0.100.0): a file of the space by name, or "". */
+  pictureUrl?(name: string): string;
+  /** Whether notes may be made and changed here (0.100.0): false while the website is only reading. */
+  canWrite?(): boolean;
 }
 
 /** A card's file as a full path, refused when it would leave the open folder. */
@@ -105,6 +109,23 @@ export function cardHost(ctx: CardHostContext): SlateCardHost {
     },
     // Changes to one note go one after another (0.93.0): quick clicks on a lens used to save
     // from the same reading and the second was refused as "changed on the server".
+    // A base's "+ New note" and a Kanban column's "+ New" (0.100.0, Slate 0.41.0): `name`.md in the
+    // base's folder (a space path such as "/Jobs/") with the properties the view gives it.
+    async createNote(folder: string, name: string, properties: Record<string, SlatePropertyValue>) {
+      if (ctx.canWrite && !ctx.canWrite()) throw new Error('Turn editing on to add notes.');
+      const root = ctx.root();
+      if (!root) throw new Error('Open the base from its space to add notes.');
+      const full = newNotePath(root, folder, name);
+      const there = await backend.files.read(full).then(() => true, () => false);
+      if (there) throw new Error(`There is already a note called ${name} there.`);
+      const text = slateProperties().set('', properties, []);
+      await backend.files.write(full, text.endsWith('\n') ? text : `${text}\n`, false);
+      ctx.changed?.(full);
+      return full;
+    },
+    pictureUrl(name: string) {
+      return ctx.pictureUrl?.(name) ?? '';
+    },
     async setProperties(file: string, set: Record<string, SlatePropertyValue>, remove?: string[]) {
       const full = rowFile(ctx, file);
       const open = ctx.dashboard();

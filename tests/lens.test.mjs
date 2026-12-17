@@ -38,12 +38,22 @@ test('lens columns: name, declared, then most used; no repeats, settings or comm
   assert.deepEqual(lens.lensColumns(null), ['name']);
 });
 
-test('lens text: an editable grid card over the folder', () => {
+test('lens text: an Obsidian base over the folder (0.100.0)', () => {
   const text = lens.lensText('Work/Jobs', { declared: [{ name: 'status' }], used: [{ name: 'due', count: 3 }] });
   assert.match(text, /^# Jobs lens\n/);
-  const card = text.slice(text.indexOf('```card\n') + 8, text.lastIndexOf('```')).trim().split('\n');
-  assert.deepEqual(card, ['title: Jobs', 'size: full', 'show: grid', 'source: Jobs/', 'columns: name, status, due', 'search: name', 'edit: yes']);
-  assert.match(lens.lensText('', null), /source: \.\/\ncolumns: name\n/);
+  const base = text.slice(text.indexOf('```base\n') + 8, text.lastIndexOf('```'));
+  assert.equal(base, 'filters:\n  and:\n    - file.inFolder("Work/Jobs")\nviews:\n  - type: table\n    name: Jobs\n    order:\n      - file.name\n      - note.status\n      - note.due\n');
+  assert.doesNotMatch(lens.lensText('', null), /filters:/, 'the top of the space: every note');
+  assert.match(lens.lensText('Vault/Jobs', null, 'Work: jobs', '/Vault/'), /file\.inFolder\("Jobs"\)\nviews:\n  - type: table\n    name: "Work: jobs"\n/, 'folders from where the vault starts; a name that needs quotes');
+});
+
+test('newNotePath: a base\'s new note in its folder, never outside or hidden', () => {
+  assert.equal(lens.newNotePath('/s', '/Jobs/', 'Fix roof'), '/s/Jobs/Fix roof.md');
+  assert.equal(lens.newNotePath('/s/', '/', 'A.md'), '/s/A.md');
+  assert.equal(lens.newNotePath('C:\\Notes', '/Work/Jobs/', 'B'), 'C:\\Notes\\Work\\Jobs\\B.md');
+  for (const [folder, name] of [['/../x/', 'a'], ['/.obsidian/', 'a'], ['/', 'a/b'], ['/', '.hidden'], ['/', ' '], ['/', 'a:b']]) {
+    assert.throws(() => lens.newNotePath('/s', folder, name));
+  }
 });
 
 test('changeNoteProperties: writes the rewrite, keeps the BOM, skips no-ops, refuses a changed note', async () => {
