@@ -3,7 +3,7 @@
 Prepared 2026-12-17 by Claude (thread "Build Excalidraw, calendar, tasks, Gantt and reporting", Dave's roadmap
 phases 3 to 8). Tier: Core (one person drawing, planning and reporting over their own notes), except the business
 templates' content (Company). On top of 0.100.0, for Company 0.96.134 with Core 0.145.0 and Slate 0.42.0.
-Previous guide: [release-0.100.0.md](released/release-0.100.0.md).
+Previous guide: [release-0.100.0.md](release-0.100.0.md).
 
 ## What changes
 
