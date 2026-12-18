@@ -29,6 +29,7 @@ export function registerViews(): boolean {
         const module = loaded.get(type);
         if (module) {
           module.draw(body, ctx as ViewContext);
+          (ctx as ViewContext).fitWidth?.();
           return;
         }
         const wait = document.createElement('div');
@@ -41,6 +42,7 @@ export function registerViews(): boolean {
           body.replaceChildren();
           try {
             m.draw(body, ctx as ViewContext);
+            (ctx as ViewContext).fitWidth?.();
           } catch (error) {
             wait.textContent = error instanceof Error ? error.message : String(error);
             wait.classList.add('is-error');
@@ -54,4 +56,10 @@ export function registerViews(): boolean {
     });
   }
   return true;
+}
+
+/** Paints the bases on the page again (0.101.2): the website switched between reading and editing. */
+export function repaintBases(): void {
+  const bases = (window as unknown as { SlateMarkdownEditor?: { bases?: { repaint?(root: Element): void } } }).SlateMarkdownEditor?.bases;
+  bases?.repaint?.(document.body);
 }

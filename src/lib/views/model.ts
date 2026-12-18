@@ -341,6 +341,8 @@ export function categoryOf(value: unknown, by: '' | 'month' | 'year' = ''): stri
   if (Array.isArray(value)) return value.length ? categoryOf(value[0], by) : '(none)';
   const s = String(value ?? '').trim();
   if (by && toDate(s)) return categoryOf(toDate(s), by);
+  // A link shows as the note's name (0.101.2): [[Mere Thompson]] is Mere Thompson.
+  if (/^\[\[[^\]]+\]\]$/.test(s)) return linkNames(s)[0] || s;
   return s || '(none)';
 }
 
@@ -391,6 +393,35 @@ export function colourFor(value: unknown): string {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   return PALETTE[h % PALETTE.length];
+}
+
+/** A value as a colour key: "[[Sam]]" and "Sam" are the same person. */
+export function colourKey(value: unknown): string {
+  const s = String(Array.isArray(value) ? value[0] ?? '' : value ?? '').trim();
+  return (linkNames(s)[0] || s).toLowerCase();
+}
+
+/**
+ * Colours for the values a view shows (0.101.2): each value its own palette colour, in the order
+ * the values sort, so ten or fewer never share one (a hash put Sam and Jo both in teal).
+ */
+export function colourScale(values: unknown[]): { index(value: unknown): number; colour(value: unknown): string; entries: { label: string; colour: string; index: number }[] } {
+  const labels = new Map<string, string>();
+  for (const v of values) {
+    const key = colourKey(v);
+    if (key && !labels.has(key)) {
+      const raw = String(Array.isArray(v) ? v[0] ?? '' : v ?? '').trim();
+      labels.set(key, linkNames(raw)[0] || raw);
+    }
+  }
+  const keys = [...labels.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const at = new Map(keys.map((k, i) => [k, i % PALETTE.length]));
+  const index = (value: unknown) => at.get(colourKey(value)) ?? -1;
+  return {
+    index,
+    colour: value => { const i = index(value); return i >= 0 ? PALETTE[i] : ''; },
+    entries: keys.map(k => ({ label: labels.get(k)!, colour: PALETTE[at.get(k)!], index: at.get(k)! })),
+  };
 }
 
 /** The place of a value's colour in PALETTE (for a class such as color-3), or -1 for none. */

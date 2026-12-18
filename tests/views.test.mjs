@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addDays, barDates, bucketOf, categoryOf, chartData, colourFor, colourIndex, day, dayOf, describeRule, escapeHtml, fromLocal, isDone, linkNames,
+  addDays, barDates, bucketOf, categoryOf, chartData, colourFor, colourIndex, colourScale, PALETTE, day, dayOf, describeRule, escapeHtml, fromLocal, isDone, linkNames,
   nextOccurrence, numberOf, occurrences, pickProperty, priorityRank, progressOf, propertyId, propertyText, ruleText, summaryOf, tickChange, toDate,
   writableName,
 } from '../src/lib/views/model.ts';
@@ -111,4 +111,16 @@ test('business templates: names, dates and the files to write', async () => {
   assert.deepEqual(templateFolders(files.map(f => f.path)), ['Clients', 'Clients/Work', 'Clients/Work/Examples']);
   const set = templateFiles({ id: 'x', name: 'X', description: '', folder: 'Jobs', files: { 'AGENTS.md': '#' }, settings: { templates: ['Templates/Job.md'], defaultTemplate: 'Templates/Job.md' } }, 'Jobs', '', now, '.mt.json');
   assert.deepEqual(JSON.parse(set.find(f => f.path === 'Jobs/.mt.json').text), { templates: ['Templates/Job.md'], defaultTemplate: 'Templates/Job.md' });
+});
+
+test('colours: each value its own, links as names, charts name links (0.101.2)', () => {
+  const scale = colourScale(['[[Sam]]', '[[Jo]]', 'Alex', '[[Sam]]', '', null]);
+  assert.deepEqual(scale.entries.map(e => e.label), ['Alex', 'Jo', 'Sam']);
+  assert.equal(new Set(scale.entries.map(e => e.colour)).size, 3, 'no two values share a colour');
+  assert.equal(scale.colour('Sam'), scale.colour('[[Sam]]'));
+  assert.equal(scale.index('Alex'), 0);
+  assert.equal(scale.colour(''), '');
+  assert.equal(scale.entries[1].colour, PALETTE[1]);
+  assert.equal(categoryOf('[[Mere Thompson]]'), 'Mere Thompson');
+  assert.equal(categoryOf(['[[Kauri School|the school]]']), 'Kauri School');
 });

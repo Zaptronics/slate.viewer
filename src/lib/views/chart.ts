@@ -13,12 +13,76 @@
 
 import { Chart, registerables } from 'chart.js';
 import './views.css';
-import { PALETTE, categoryOf, chartData, numberOf, propertyId, summaryOf, type Summary } from './model';
-import { el, keep, rowsOf, valueOf, type ViewContext } from './shared';
+import { PALETTE, categoryOf, chartData, linkNames, numberOf, propertyId, summaryOf, type Summary } from './model';
+import { el, keep, rowsOf, valueOf, type Scope, type ViewContext } from './shared';
 
 Chart.register(...registerables);
 
 const TYPES = ['bar', 'line', 'pie', 'doughnut'];
+const TYPE_LABELS: Record<string, string> = { bar: 'Bars', line: 'Line', pie: 'Pie', doughnut: 'Doughnut' };
+const SUMMARIES: Summary[] = ['sum', 'average', 'min', 'max'];
+
+/** A group's label as a name: "[[Alex]]" shows as Alex. */
+const plain = (label: string) => (/^\[\[.*\]\]$/.test(label.trim()) ? linkNames(label)[0] || label : label);
+
+/** The properties the notes hold (and the view's columns), for the pickers. */
+function propertiesOf(ctx: ViewContext, rows: Scope[]): { all: string[]; numbers: string[] } {
+  const all = new Set<string>(ctx.result.columns.filter(c => c !== 'file.name'));
+  for (const scope of rows.slice(0, 300)) for (const k of Object.keys(scope.row.values || {})) if (!['file', 'folder', 'name'].includes(k)) all.add(`note.${k}`);
+  all.add('file.folder');
+  const numbers = [...all].filter(id => {
+    let n = 0, other = 0;
+    for (const scope of rows.slice(0, 300)) {
+      const v = valueOf(ctx, id, scope);
+      if (v === null || v === '') continue;
+      if (numberOf(v) !== null) n++; else other++;
+    }
+    return n > 0 && n >= other;
+  });
+  return { all: [...all], numbers };
+}
+
+/**
+ * The chart's own bar (0.101.2): what kind of chart, what the notes are counted by, and count or
+ * sum of a number. A change is the view's (kept in the base when it can be, else until reload).
+ */
+function chartBar(ctx: ViewContext, keys: ReturnType<typeof chartKeys>): HTMLElement {
+  const bar = el('div', 'mt-view-bar mt-chart-bar');
+  const rows = rowsOf(ctx);
+  const { all, numbers } = propertiesOf(ctx, rows);
+  const pick = (label: string, options: [string, string][], value: string, change: (v: string) => void) => {
+    const wrap = el('label', 'mt-view-pick');
+    const s = el('select');
+    for (const [v, t] of options) { const o = el('option', '', t); o.value = v; s.append(o); }
+    s.value = value;
+    s.addEventListener('change', () => change(s.value));
+    wrap.append(el('span', '', label), s);
+    return wrap;
+  };
+  const save = (change: (raw: Record<string, unknown>) => void) => void ctx.saveView(change);
+  bar.append(
+    pick('Chart', TYPES.map(t => [t, TYPE_LABELS[t]]), keys.type, v => save(raw => { raw.chart = v; })),
+    pick('By', all.map(id => [id, ctx.label(id)]), keys.x, v => save(raw => { raw.x = v; })),
+    pick('Show', [['count', 'Number of notes'], ...numbers.flatMap(id => SUMMARIES.map(sm => [`${sm}\u0000${id}`, `${sm[0].toUpperCase()}${sm.slice(1)} of ${ctx.label(id)}`] as [string, string]))],
+      keys.summary === 'count' || !keys.y ? 'count' : `${keys.summary}\u0000${keys.y}`,
+      v => save(raw => {
+        if (v === 'count') { delete raw.y; delete raw.summary; return; }
+        const [sm, id] = v.split('\u0000');
+        raw.y = id;
+        raw.summary = sm;
+      })),
+  );
+  if (keys.type === 'bar' && ctx.view.groupBy?.property) {
+    const wrap = el('label', 'mt-view-pick');
+    const box = el('input');
+    box.type = 'checkbox';
+    box.checked = keys.stacked;
+    box.addEventListener('change', () => save(raw => { raw.stacked = box.checked; }));
+    wrap.append(box, el('span', '', 'Stacked'));
+    bar.append(wrap);
+  }
+  return bar;
+}
 
 export function chartKeys(ctx: ViewContext): { type: string; x: string; y: string; summary: Summary; by: '' | 'month' | 'year'; stacked: boolean } {
   const raw = ctx.view.raw || {};
@@ -42,8 +106,9 @@ export function draw(body: HTMLElement, ctx: ViewContext): void {
   const keys = chartKeys(ctx);
   const box = el('div', 'mt-view mt-chart');
   body.append(box);
+  box.append(chartBar(ctx, keys));
   const grouped = Boolean(ctx.view.groupBy?.property) && ctx.view.groupBy?.property !== keys.x && keys.type !== 'pie' && keys.type !== 'doughnut';
-  const groups = (grouped ? ctx.result.groups.map(g => ({ label: g.label || '(none)', rows: g.rows })) : [{ label: keys.y ? ctx.label(keys.y) : 'Notes', rows: rowsOf(ctx) }])
+  const groups = (grouped ? ctx.result.groups.map(g => ({ label: plain(g.label || '(none)'), rows: g.rows })) : [{ label: keys.y ? ctx.label(keys.y) : 'Notes', rows: rowsOf(ctx) }])
     .map(g => ({ label: g.label, points: g.rows.map(scope => ({ x: categoryOf(valueOf(ctx, keys.x, scope), keys.by), y: keys.y ? numberOf(valueOf(ctx, keys.y, scope)) : null })) }));
   const data = chartData(groups, keys.summary);
   if (!data.labels.length) {
@@ -71,8 +136,9 @@ export function draw(body: HTMLElement, ctx: ViewContext): void {
       datasets: data.series.map((s, i) => ({
         label: s.label,
         data: s.values,
-        backgroundColor: round ? data.labels.map((_, j) => PALETTE[j % PALETTE.length]) : PALETTE[i % PALETTE.length],
-        borderColor: round ? 'transparent' : PALETTE[i % PALETTE.length],
+        // One series of bars: each bar its own colour (0.101.2), as a pie's slices are.
+        backgroundColor: round || (keys.type === 'bar' && data.series.length === 1) ? data.labels.map((_, j) => PALETTE[j % PALETTE.length]) : PALETTE[i % PALETTE.length],
+        borderColor: round ? 'transparent' : keys.type === 'bar' && data.series.length === 1 ? data.labels.map((_, j) => PALETTE[j % PALETTE.length]) : PALETTE[i % PALETTE.length],
         borderWidth: round ? 0 : 2,
         tension: 0.25,
       })),

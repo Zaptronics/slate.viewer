@@ -11,7 +11,7 @@ import Gantt from 'frappe-gantt';
 import '../../../node_modules/frappe-gantt/dist/frappe-gantt.css';
 import './views.css';
 import { dayOf, escapeHtml, fromLocal, writableName } from './model';
-import { barChange, barKeys, barsOf, type Bar } from './timeline';
+import { barChange, barKeys, barLegend, barsOf, type Bar } from './timeline';
 import { el, keep, placeOf, writeNote, type ViewContext } from './shared';
 
 const ZOOMS = ['Day', 'Week', 'Month', 'Year'];
@@ -84,6 +84,8 @@ export function draw(body: HTMLElement, ctx: ViewContext): void {
       window.setTimeout(() => void writeNote(ctx, bar.scope, { [progressName]: Math.round(progress) }), 0);
     },
   });
+  const legend = barLegend(ctx, keys);
+  if (legend) box.append(legend);
   keep(holder, () => holder.replaceChildren());
   void gantt;
 }

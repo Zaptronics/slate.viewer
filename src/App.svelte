@@ -101,6 +101,7 @@
   import TourBubble from './lib/demo/TourBubble.svelte';
   import { tourRunner, type TourHost } from './lib/demo/runner.svelte';
   import { demoStagedOnly, onDemoChange, rememberTourPage, wasTourPage } from './lib/demo/overlay';
+  import { repaintBases } from './lib/views/register';
 
   /** The open folder is a Metatrash space that mtsync keeps in sync. */
   interface OpenedSpace { space: string; server: string; access: string; folder: string; state: string }
@@ -4270,6 +4271,14 @@
     canvasTheme = document.documentElement.dataset.theme || 'light';
   });
 
+  // Bases on the page follow reading and editing (0.101.2): reading can't change notes or save views.
+  $effect(() => {
+    void readOnly;
+    void editing;
+    void lockReason;
+    untrack(() => queueMicrotask(repaintBases));
+  });
+
   /** Draws the base's text as Slate's cards into `element` (Slate 0.39.0). */
   function drawBase(element: HTMLElement, what: { text: string; root: string }) {
     const draw = async (t: string) => {
@@ -4285,15 +4294,33 @@
   /** A change to one of the open .base file's views (Slate 0.41.0): the file's new text, saved like an edit. */
   async function saveBaseFile(text: string) {
     if (!editor || readOnly || lockReason || (web && !editing)) throw new Error('Turn editing on to change this base.');
-    await editor.setMarkdown(text);
+    await replaceText(text);
     dirty = missingOnDisk || editor.getMarkdown() !== baseline;
+  }
+
+  /**
+   * The open document's whole text becomes `text`, as typing would change it (0.101.2): with live
+   * editing on, only typing reaches the server, so a view changed in a .base file and then Reading
+   * switched on before the autosave was lost. The part that changed is replaced; setMarkdown is
+   * kept for an editor that can't (not editing, an older Slate).
+   */
+  async function replaceText(text: string) {
+    if (!editor) return;
+    const now = editor.getMarkdown();
+    if (now === text) return;
+    let from = 0;
+    while (from < now.length && from < text.length && now[from] === text[from]) from++;
+    let end = 0;
+    while (end < now.length - from && end < text.length - from && now[now.length - 1 - end] === text[text.length - 1 - end]) end++;
+    if (editor.replaceRanges?.([[from, now.length - end, text.slice(from, text.length - end)]])) return;
+    await editor.setMarkdown(text);
   }
 
   /** A change made in the grid: it becomes the document's text, saved like any other edit. */
   async function onGridChange(text: string) {
     if (!editor) return;
     gridText = text;
-    await editor.setMarkdown(text);
+    await replaceText(text);
     dirty = missingOnDisk || editor.getMarkdown() !== baseline;
   }
   let formSync: Promise<void> = Promise.resolve();

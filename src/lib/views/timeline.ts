@@ -11,8 +11,8 @@
 import { Timeline } from 'frappe-gantt/timeline';
 import 'frappe-gantt/timeline.css';
 import './views.css';
-import { barDates, colourIndex, escapeHtml, isDone, linkNames, pickProperty, progressOf, writableName } from './model';
-import { anyHas, askNewNote, resumeAsking, dateOf, el, keep, placeOf, rowsOf, textOf, valueOf, writeNote, type Scope, type ViewContext } from './shared';
+import { barDates, colourScale, escapeHtml, isDone, linkNames, pickProperty, progressOf, writableName } from './model';
+import { anyHas, askNewNote, colourLegend, resumeAsking, dateOf, el, keep, placeOf, rowsOf, textOf, valueOf, writeNote, type Scope, type ViewContext } from './shared';
 
 export interface BarKeys {
   start: string;
@@ -62,12 +62,13 @@ export function barsOf(ctx: ViewContext, keys: BarKeys): Bar[] {
   for (const s of scopes) byName.set(s.file.basename.toLowerCase(), s.file.path);
   const canMove = ctx.editable && Boolean(writableName(keys.start));
   const bars: Bar[] = [];
+  const scale = colourScale(scopes.map(scope => (keys.colorBy ? valueOf(ctx, keys.colorBy, scope) : null)));
   for (const scope of scopes) {
     const start = dateOf(ctx, keys.start, scope);
     if (!start) continue;
     const end = keys.end ? dateOf(ctx, keys.end, scope) : null;
     const dates = barDates(start, end);
-    const colour = keys.colorBy ? colourIndex(valueOf(ctx, keys.colorBy, scope)) : -1;
+    const colour = keys.colorBy ? scale.index(valueOf(ctx, keys.colorBy, scope)) : -1;
     const waits = keys.dependsOn ? linkNames(valueOf(ctx, keys.dependsOn, scope)).map(n => byName.get(n.toLowerCase())).filter((p): p is string => Boolean(p)) : [];
     bars.push({
       id: scope.file.path,
@@ -86,6 +87,12 @@ export function barsOf(ctx: ViewContext, keys: BarKeys): Bar[] {
     });
   }
   return bars;
+}
+
+/** The key to the bars' colours, or null when the view colours nothing. */
+export function barLegend(ctx: ViewContext, keys: BarKeys): HTMLElement | null {
+  if (!keys.colorBy) return null;
+  return colourLegend(ctx, keys.colorBy, colourScale(rowsOf(ctx).map(scope => valueOf(ctx, keys.colorBy, scope))).entries);
 }
 
 /** What a dragged bar writes: the dates that changed, to the start and end properties. */
@@ -197,6 +204,8 @@ export function draw(body: HTMLElement, ctx: ViewContext): void {
   });
   const first = bars.reduce((a, b) => (a.start < b.start ? a : b));
   timeline.render(place.zoom ? { keep_scroll: true } : { show: { date: first.start } });
+  const legend = barLegend(ctx, keys);
+  if (legend) box.append(legend);
   keep(holder, () => timeline.destroy());
   resumeAsking(ctx, box, place);
 }

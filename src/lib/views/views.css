@@ -25,7 +25,11 @@
   --fc-classic-today: color-mix(in srgb, var(--accent, #facc15) 12%, transparent);
   font-size: .9em;
 }
-.mt-calendar .mt-cal-event{ cursor: pointer; }
+.mt-calendar .mt-cal-event{ cursor: pointer; user-select: none; -webkit-user-select: none; }
+.mt-calendar .mt-cal-event:not(.is-fixed):not(.is-repeat){ cursor: grab; }
+.mt-view-legend{ display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: .82em; color: var(--text-muted); }
+.mt-view-legend-item{ display: inline-flex; align-items: center; gap: 5px; color: var(--text); }
+.mt-view-swatch{ width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .mt-calendar .mt-cal-event.is-done{ opacity: .55; text-decoration: line-through; }
 
 /* Tasks */
@@ -53,7 +57,33 @@
 /* Timeline and Gantt */
 .mt-timeline-box{ width: 100%; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .mt-gantt-box{ width: 100%; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-:root[data-theme="dark"] .mt-timeline-box{ background: var(--panel, #17181c); }
+/* The timeline's own colour names (Frappe UI's) on Slate's theme, so dark and paper shade it too (0.101.2). */
+.mt-timeline{
+  --bg-color: var(--panel, #fff);
+  --border-color: var(--border);
+  --surface-gray-1: color-mix(in srgb, var(--text) 3%, var(--panel, #fff));
+  --surface-gray-2: color-mix(in srgb, var(--text) 5%, var(--panel, #fff));
+  --surface-gray-3: color-mix(in srgb, var(--text) 8%, var(--panel, #fff));
+  --surface-gray-4: color-mix(in srgb, var(--text) 12%, var(--panel, #fff));
+  --surface-gray-5: color-mix(in srgb, var(--text) 22%, var(--panel, #fff));
+  --ink-gray-3: color-mix(in srgb, var(--text) 25%, var(--panel, #fff));
+  --ink-gray-4: color-mix(in srgb, var(--text) 40%, var(--panel, #fff));
+  --ink-gray-5: var(--text-muted);
+  --ink-gray-6: color-mix(in srgb, var(--text) 75%, var(--panel, #fff));
+  --ink-gray-7: color-mix(in srgb, var(--text) 85%, var(--panel, #fff));
+  --ink-gray-8: var(--text);
+  --ink-gray-9: var(--text);
+  --outline-gray-3: var(--border);
+  --outline-gray-4: var(--border-strong, var(--border));
+  --ink-blue-6: var(--accent);
+  --outline-blue-5: var(--accent);
+  --surface-blue-3: color-mix(in srgb, var(--accent) 22%, var(--panel, #fff));
+  --surface-blue-4: color-mix(in srgb, var(--accent) 32%, var(--panel, #fff));
+  --surface-blue-5: color-mix(in srgb, var(--accent) 60%, var(--panel, #fff));
+  --surface-blue-7: var(--accent);
+  --gantt-label-halo: var(--panel, #fff);
+}
+.mt-timeline-box{ background: var(--panel, #fff); }
 .mt-gantt{
   --g-bar-color: color-mix(in srgb, var(--accent, #3b82f6) 22%, var(--panel, #fff));
   --g-bar-border: var(--accent, #3b82f6);
@@ -65,7 +95,19 @@
   --g-border-color: var(--border);
   --g-row-border-color: var(--border);
   --g-arrow-color: var(--text-muted);
+  /* The rest of Frappe Gantt's colours on Slate's theme (0.101.2): weekends, ticks, buttons, today. */
+  --g-text-light: var(--panel, #fff);
+  --g-tick-color: color-mix(in srgb, var(--text) 6%, var(--panel, #fff));
+  --g-tick-color-thick: color-mix(in srgb, var(--text) 12%, var(--panel, #fff));
+  --g-actions-background: var(--panel-muted, color-mix(in srgb, var(--text) 6%, var(--panel, #fff)));
+  --g-popup-actions: var(--panel-muted, color-mix(in srgb, var(--text) 6%, var(--panel, #fff)));
+  --g-handle-color: var(--text);
+  --g-weekend-label-color: color-mix(in srgb, var(--text) 14%, var(--panel, #fff));
+  --g-weekend-highlight-color: color-mix(in srgb, var(--text) 5%, var(--panel, #fff));
+  --g-expected-progress: color-mix(in srgb, var(--accent, #3b82f6) 30%, var(--panel, #fff));
+  --g-today-highlight: var(--accent, #3b82f6);
 }
+.mt-gantt-box{ background: var(--panel, #fff); }
 .mt-gantt .bar-wrapper.is-done .bar{ opacity: .5; }
 .mt-gantt .bar-wrapper[class*=color-] .bar{ fill: var(--g-bar-color); }
 .mt-view .color-0{ --gantt-bar-color: #3b82f6; --g-bar-color: #3b82f6; }
@@ -80,6 +122,9 @@
 .mt-view .color-9{ --gantt-bar-color: #4f46e5; --g-bar-color: #4f46e5; }
 
 /* Chart */
+.mt-chart-bar{ justify-content: flex-start; flex-wrap: wrap; }
+.mt-view-pick{ display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); }
+.mt-view-pick select{ max-width: 16em; }
 .mt-chart-figure{ margin: 0; display: grid; gap: 4px; }
 .mt-chart-caption{ font-size: .85em; color: var(--text-muted); }
 .mt-chart-canvas{ position: relative; height: 320px; }

@@ -23,10 +23,10 @@ import 'fullcalendar/themes/classic/theme.css';
 import 'fullcalendar/themes/classic/palette.css';
 import './views.css';
 import {
-  addDays, colourFor, dayOf, fromLocal, isDone, occurrences, pickProperty, propertyText, ruleText, toDate, toLocal, writableName,
+  addDays, colourScale, dayOf, fromLocal, isDone, occurrences, pickProperty, propertyText, ruleText, toDate, toLocal, writableName,
   type DateValue,
 } from './model';
-import { anyHas, askNewNote, resumeAsking, dateOf, el, keep, placeOf, rowsOf, textOf, valueOf, writeNote, type Scope, type ViewContext } from './shared';
+import { anyHas, askNewNote, colourLegend, resumeAsking, dateOf, el, keep, placeOf, rowsOf, textOf, valueOf, writeNote, type Scope, type ViewContext } from './shared';
 
 const LAYOUTS: Record<string, string> = {
   month: 'dayGridMonth', week: 'timeGridWeek', day: 'timeGridDay', year: 'multiMonthYear', agenda: 'listMonth', list: 'listMonth',
@@ -60,6 +60,7 @@ interface Built {
   end?: Date | string;
   allDay: boolean;
   editable: boolean;
+  startEditable: boolean;
   durationEditable: boolean;
   color?: string;
   contrastColor?: string;
@@ -67,7 +68,7 @@ interface Built {
   extendedProps: { scope: Scope; repeat: boolean };
 }
 
-function eventsFor(ctx: ViewContext, keys: CalendarKeys, from: string, to: string): Built[] {
+function eventsFor(ctx: ViewContext, keys: CalendarKeys, from: string, to: string, scale: ReturnType<typeof colourScale>): Built[] {
   const out: Built[] = [];
   const canMoveStart = ctx.editable && Boolean(writableName(keys.start));
   const canMoveEnd = canMoveStart && Boolean(writableName(keys.end));
@@ -76,7 +77,7 @@ function eventsFor(ctx: ViewContext, keys: CalendarKeys, from: string, to: strin
     if (!start) continue;
     const end = keys.end ? dateOf(ctx, keys.end, scope) : null;
     const title = keys.title ? textOf(valueOf(ctx, keys.title, scope)) || scope.file.basename : scope.file.basename;
-    const colour = keys.colorBy ? colourFor(valueOf(ctx, keys.colorBy, scope)) : '';
+    const colour = keys.colorBy ? scale.colour(valueOf(ctx, keys.colorBy, scope)) : '';
     const done = isDone(scope.note.status);
     const rule = keys.recurrence ? ruleText(valueOf(ctx, keys.recurrence, scope)) : '';
     const length = end ? Math.max(0, end.ms - start.ms) : 0;
@@ -89,6 +90,7 @@ function eventsFor(ctx: ViewContext, keys: CalendarKeys, from: string, to: strin
         start: when.hasTime ? toLocal(when) : dayOf(when),
         allDay: !when.hasTime,
         editable: canMoveStart && !repeat,
+        startEditable: canMoveStart && !repeat,
         durationEditable: canMoveEnd && !repeat,
         className: 'mt-cal-event',
         extendedProps: { scope, repeat },
@@ -98,6 +100,7 @@ function eventsFor(ctx: ViewContext, keys: CalendarKeys, from: string, to: strin
       if (colour) { event.color = colour; event.contrastColor = '#fff'; }
       if (done || finished.has(dayOf(when))) event.className += ' is-done';
       if (repeat) event.className += ' is-repeat';
+      if (!canMoveStart) event.className += ' is-fixed';
       return event;
     };
     if (rule) {
@@ -133,6 +136,8 @@ export function draw(body: HTMLElement, ctx: ViewContext): void {
     return;
   }
   const place = placeOf(ctx, 'calendar');
+  const scale = colourScale(rowsOf(ctx).map(scope => (keys.colorBy ? valueOf(ctx, keys.colorBy, scope) : null)));
+  const legend = colourLegend(ctx, keys.colorBy, scale.entries);
   const layout = LAYOUTS[String(ctx.view.raw?.layout || '').toLowerCase()] || 'dayGridMonth';
   const holder = el('div', 'mt-calendar-box');
   box.append(holder);
@@ -149,8 +154,13 @@ export function draw(body: HTMLElement, ctx: ViewContext): void {
     dayMaxEvents: true,
     editable: ctx.editable,
     eventDisplay: 'block',
+    // A short bar is dragged, not its text selected (0.101.2); a repeating note says why it stays.
+    eventDidMount: (info: { el: HTMLElement; event: { extendedProps: { repeat: boolean } } }) => {
+      if (info.event.extendedProps.repeat) info.el.title = 'A repeating note: open it to change when it repeats.';
+      else if (!ctx.editable) info.el.title = 'Turn editing on to move notes.';
+    },
     events: (info: { start: Date; end: Date }, success: (events: Built[]) => void) => {
-      success(eventsFor(ctx, keys, dayOf(fromLocal(info.start, true)), dayOf(fromLocal(info.end, true))));
+      success(eventsFor(ctx, keys, dayOf(fromLocal(info.start, true)), dayOf(fromLocal(info.end, true)), scale));
     },
     datesSet: (info: { view: { type: string } }) => {
       place.view = info.view.type;
@@ -179,6 +189,7 @@ export function draw(body: HTMLElement, ctx: ViewContext): void {
     later(() => void writeNote(ctx, scope, set));
   }
   calendar.render();
+  if (legend) box.append(legend);
   resumeAsking(ctx, box, place);
   keep(holder, () => calendar.destroy());
 }

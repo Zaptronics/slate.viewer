@@ -30,6 +30,8 @@ export interface ViewContext {
   saveView(change: (raw: Record<string, unknown>) => void): Promise<void>;
   redraw(): void;
   refresh(): void;
+  /** Slate 0.42.2: widens the view's box into the page's margins when the view is wider than the text. */
+  fitWidth?(): void;
 }
 
 export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
@@ -191,4 +193,19 @@ export function askNewNote(ctx: ViewContext, body: HTMLElement, label: string, p
 export function resumeAsking(ctx: ViewContext, body: HTMLElement, place: object): void {
   const a = asking.get(place);
   if (a) askNewNote(ctx, body, a.label, a.properties, place, a.value);
+}
+
+/** A key to a view's colours: "Colour by assignee: ■ Alex ■ Jo ■ Sam" (0.101.2). */
+export function colourLegend(ctx: ViewContext, id: string, entries: { label: string; colour: string }[]): HTMLElement | null {
+  if (!id || !entries.length) return null;
+  const legend = el('div', 'mt-view-legend');
+  legend.append(el('span', 'mt-view-legend-label', `Colour by ${ctx.label(id)}:`));
+  for (const e of entries.slice(0, 20)) {
+    const item = el('span', 'mt-view-legend-item');
+    const swatch = el('span', 'mt-view-swatch');
+    swatch.style.background = e.colour;
+    item.append(swatch, document.createTextNode(e.label));
+    legend.append(item);
+  }
+  return legend;
 }

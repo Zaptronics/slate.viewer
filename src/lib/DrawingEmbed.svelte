@@ -48,17 +48,59 @@
     await saving;
   }
 
-  onDestroy(() => { void flush(); });
+  // Full screen (0.101.2): the drawing over the whole window, with a Close button always in the same
+  // place (and Escape), then back into the note. The box moves to the page's end while it is big, so
+  // no scrolling or clipping box of the note holds it in.
+  let box = $state<HTMLDivElement>();
+  let expanded = $state(false);
+  let home: { parent: Node; next: Node | null } | null = null;
+
+  function setExpanded(on: boolean) {
+    if (!box || on === expanded) return;
+    if (on) {
+      home = { parent: box.parentNode!, next: box.nextSibling };
+      document.body.append(box);
+      window.addEventListener('keydown', onKey, true);
+    } else {
+      if (home && home.parent.isConnected) home.parent.insertBefore(box, home.next);
+      else box.remove();
+      home = null;
+      window.removeEventListener('keydown', onKey, true);
+    }
+    expanded = on;
+  }
+
+  function onKey(event: KeyboardEvent) {
+    // Escape closes, unless Excalidraw is using it (a menu, a text being typed).
+    if (event.key !== 'Escape' || !expanded) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('textarea, input, [role=dialog], .dropdown-menu')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setExpanded(false);
+  }
+
+  onDestroy(() => {
+    if (expanded) { window.removeEventListener('keydown', onKey, true); box?.remove(); }
+    void flush();
+  });
 </script>
 
-<div class="drawing-embed">
+<div class="drawing-embed" class:expanded bind:this={box} data-theme={theme}>
   {#if problem}
     <p class="drawing-embed-problem">{problem}</p>
   {:else if text !== null}
-    <DrawingView {path} {text} {editable} {theme} onChange={changed} {onLink} {loadPicture} {savePicture} embedded />
-    <button type="button" class="drawing-open" title="Open the drawing full size (Ctrl+click: new window)" aria-label="Open {name} full size"
-      onclick={ev => onOpenDrawing(ev.ctrlKey || ev.metaKey)}>↗</button>
-    {#if status}<span class="drawing-status" role="status">{status}</span>{/if}
+    <DrawingView {path} {text} {editable} {theme} onChange={changed} {onLink} {loadPicture} {savePicture} embedded={!expanded} />
+    <div class="drawing-actions">
+      {#if status}<span class="drawing-status" role="status">{status}</span>{/if}
+      {#if expanded}
+        <button type="button" class="drawing-action" title="Back to the note (Esc)" aria-label="Close full screen" onclick={() => setExpanded(false)}>✕ Close</button>
+      {:else}
+        <button type="button" class="drawing-action" title="Full screen" aria-label="Show {name} full screen" onclick={() => setExpanded(true)}>⤢</button>
+        <button type="button" class="drawing-action" title="Open the drawing's own page (Ctrl+click: new window)" aria-label="Open {name} on its own page"
+          onclick={ev => onOpenDrawing(ev.ctrlKey || ev.metaKey)}>↗</button>
+      {/if}
+    </div>
   {:else}
     <p class="drawing-embed-problem">Loading…</p>
   {/if}
@@ -66,10 +108,16 @@
 
 <style>
   .drawing-embed { position: absolute; inset: 0; }
-  .drawing-open {
-    position: absolute; right: 8px; bottom: 8px; z-index: 6; font: inherit; padding: 2px 8px; cursor: pointer;
-    border: 1px solid var(--border, #ded9e7); border-radius: 6px; background: var(--bg, #fff); color: var(--text, #222);
+  .drawing-embed.expanded { position: fixed; inset: 0; z-index: 2000; background: var(--bg, #fff); }
+  /* One place for the drawing's own buttons, small or full screen: bottom right, beside Excalidraw's
+     help button (its menu stays top left, its zoom bottom left). */
+  .drawing-actions { position: absolute; bottom: 16px; right: 64px; z-index: 6; display: flex; gap: 6px; }
+  .drawing-action {
+    font: inherit; font-size: 14px; line-height: 1; min-width: 36px; height: 36px; padding: 0 10px; cursor: pointer;
+    border: 1px solid var(--border, #ded9e7); border-radius: 8px; background: var(--bg, #fff); color: var(--text, #222);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .12);
   }
-  .drawing-status { position: absolute; left: 8px; bottom: 8px; z-index: 6; font-size: .8em; color: var(--text-muted, #756d7e); background: var(--bg, #fff); padding: 1px 6px; border-radius: 4px; }
+  .drawing-action:hover { background: var(--panel-hover, #f3f1f6); }
+  .drawing-status { align-self: center; font-size: .8em; color: var(--text-muted, #756d7e); background: var(--bg, #fff); padding: 1px 6px; border-radius: 4px; }
   .drawing-embed-problem { margin: 12px; color: var(--text-muted, #756d7e); }
 </style>
