@@ -104,7 +104,8 @@
   import { repaintBases } from './lib/views/register';
 
   /** The open folder is a Metatrash space that mtsync keeps in sync. */
-  interface OpenedSpace { space: string; server: string; access: string; folder: string; state: string }
+  /** data: may change notes' properties without Editing though access is read only (0.102.0, Metatrash 0.148.0). */
+  interface OpenedSpace { space: string; server: string; access: string; folder: string; state: string; data?: boolean }
   const MARKDOWN_EXTENSIONS = ['md', 'markdown', 'mdown', 'mkd'];
   const MARKDOWN_FILTERS = [{ name: 'Markdown', extensions: MARKDOWN_EXTENSIONS }, { name: 'All files', extensions: ['*'] }];
   /** Where pictures and files added to a document go, beside it: the hidden .mt.assets/ from 0.90.0
@@ -4036,9 +4037,22 @@
     return null;
   }
 
-  /** Boards in a note change their own file: only where this reader may change files. */
+  /** Boards in a note change their own file: only where this reader may change files. This is
+   *  also whether a base's own setup (its views, columns, filters, card order) is kept: the page. */
   function canWriteBoards(): boolean {
     return !readOnly && !lockReason && !(web && !editing);
+  }
+
+  /**
+   * Whether notes' properties may be changed from a base, a Kanban board, a calendar or a task list
+   * (0.102.0, Dave 2026-12-19): data, apart from the page. On the website that needs no Editing:
+   * editors and members who change data only may tick, pick a status and move cards while reading;
+   * readers may not. On the desktop it follows the note, as before.
+   */
+  function canChangeData(): boolean {
+    if (!web) return canWriteBoards();
+    if (!openedSpace) return false;
+    return openedSpace.access !== 'read only' || openedSpace.data === true;
   }
 
   async function openBoardFile(full: string, newWindow: boolean) {
@@ -4276,6 +4290,8 @@
     void readOnly;
     void editing;
     void lockReason;
+    void openedSpace?.access;
+    void openedSpace?.data;
     untrack(() => queueMicrotask(repaintBases));
   });
 
@@ -5564,7 +5580,7 @@
   /** Why the space file at `rel` (relative to the open space) can't be changed here, or null. */
   function spaceLock(rel: string): string | null {
     if (!openedSpace) return null;
-    if (openedSpace.access === 'read only') return `${openedSpace.space} is a read-only space.`;
+    if (openedSpace.access === 'read only') return openedSpace.data ? `In ${openedSpace.space} you can change data (tick, pick a status, move cards) but not edit pages.` : `${openedSpace.space} is a read-only space.`;
     if (lockedForEveryone(rel)) return `${rel} ${everyoneReason}.`;
     if (recordFiles[rel]) return `${rel} is a workflow record: Collumii keeps it, so it can't be edited. Use the bar above it.`;
     const source = virtualFiles[rel]?.source;
@@ -5639,7 +5655,7 @@
       const row = await mtsync.spaces(server).then(rows => rows.find(r => r.space === registration.space), () => undefined);
       const access = row?.access ?? 'read and write';
       if (dir !== root) return;
-      openedSpace = { space: registration.space, server, access, folder: registration.folder, state: registration.state };
+      openedSpace = { space: registration.space, server, access, folder: registration.folder, state: registration.state, data: row?.data === true };
       // On the website the space picker lists the spaces this browser opened.
       if (web && registration.space !== siteSession?.docsSpace) rememberSpace(registration.space, row && row.name !== row.space ? row.name : undefined, row?.web ?? false);
       void loadDescriptions();
@@ -6000,7 +6016,7 @@
     return {
       label: parts.join(' · '),
       tone: conflictCount || docBytes > SPACE_FILE_LIMIT ? ('warn' as const) : tone,
-      title: `${openedSpace.space}${openedSpace.access === 'read only' ? ' (read only)' : ''}: ${openedSpace.state}`,
+      title: `${openedSpace.space}${openedSpace.access === 'read only' ? (openedSpace.data ? ' (change data)' : ' (read only)') : ''}: ${openedSpace.state}`,
       hint: conflictCount ? 'Click to see the conflicts and resolve them' : undefined,
     };
   });
@@ -7848,7 +7864,8 @@
             const found = embeddedFile(name);
             return found ? backend.files.url(found) : '';
           },
-          canWrite: canWriteBoards,
+          canWrite: canChangeData,
+          canEditPage: canWriteBoards,
         }),
         outlineOpen: sections.outline,
       });

@@ -26,6 +26,8 @@
     account, AccountError, browserZone, downloadAddress, formatBytes, formatDay, measuredAgo, openAddress, timeZones,
     type Account, type AccountSpace, type Notice, type Security, type Services, type Sharing,
   } from './siteAccount';
+  /** The three levels of a member (0.102.0, Metatrash 0.148.0): read, change data, edit. */
+  const LEVEL_HELP = 'Can read: read and fill in forms. Can change data: also tick, pick a status and move cards, without changing the page. Can edit: everything.';
 
   interface Props {
     /** The address without '#': settings, settings/spaces, settings/spaces/<id or owner/slug>, settings/profile… */
@@ -476,12 +478,13 @@
                 {#each s.invitations as i (i.id)}
                   <li class="member">
                     <span class="main"><strong>{i.email}</strong><span class="sub">{i.status === 'expired' ? 'expired' : 'expires'} {ago(i.expires)}</span></span>
-                    {#if s.apps && i.agentPermission}
-                      <label class="vh" for="inv-perm-{i.id}">Once they accept, their connected apps may</label>
-                      <select id="inv-perm-{i.id}" title="What their connected AI apps may do here once they accept" value={i.agentPermission} disabled={busy}
+                    {#if i.agentPermission}
+                      <label class="vh" for="inv-perm-{i.id}">Once they accept, they</label>
+                      <select id="inv-perm-{i.id}" title={LEVEL_HELP} value={i.agentPermission} disabled={busy}
                         onchange={event => void run(() => account.space(s.id, 'invitation-agent', { invitation: i.id, permission: (event.currentTarget as HTMLSelectElement).value }))}>
-                        <option value="read_write">Apps: read and write</option>
-                        <option value="read_only">Apps: read only</option>
+                        <option value="read_write">Can edit</option>
+                        <option value="read_data">Can change data</option>
+                        <option value="read_only">Can read</option>
                       </select>
                     {/if}
                     <button class="icon" title="Cancel invitation" aria-label="Cancel invitation for {i.email}" disabled={busy} onclick={() => void run(() => account.space(s.id, 'cancel', { invitation: i.id }))}>×</button>
@@ -501,14 +504,13 @@
                 <li class="member">
                   <span class="main"><strong>{m.email}</strong>{#if m.username}<span class="sub">{m.username}</span>{/if}</span>
                   <span class="pill" class:ok={m.status === 'active'}>{m.status}</span>
-                  {#if s.apps}
-                    <label class="vh" for="perm-{m.id}">Their connected apps may</label>
-                    <select id="perm-{m.id}" title="What their connected AI apps may do here" value={m.agentPermission} disabled={busy}
-                      onchange={event => void run(() => account.space(s.id, 'agent', { member: m.id, permission: (event.currentTarget as HTMLSelectElement).value }))}>
-                      <option value="read_write">Apps: read and write</option>
-                      <option value="read_only">Apps: read only</option>
-                    </select>
-                  {/if}
+                  <label class="vh" for="perm-{m.id}">In this space they</label>
+                  <select id="perm-{m.id}" title={LEVEL_HELP} value={m.agentPermission} disabled={busy}
+                    onchange={event => void run(() => account.space(s.id, 'agent', { member: m.id, permission: (event.currentTarget as HTMLSelectElement).value }))}>
+                    <option value="read_write">Can edit</option>
+                    <option value="read_data">Can change data</option>
+                    <option value="read_only">Can read</option>
+                  </select>
                   {#if m.status === 'active'}
                     <button disabled={busy} onclick={() => void run(() => account.space(s.id, 'suspend', { member: m.id }))}>Suspend</button>
                   {:else if m.status === 'suspended'}
@@ -525,7 +527,7 @@
                 <li class="empty">No invited members yet.</li>
               {/each}
             </ul>
-            <p class="hint">Suspending, restoring and removing apply only to this space.{s.apps ? ' What their connected apps may do here applies from their next operation; you always have full access to your own space.' : ''}{s.apps && s.invitations.some(i => i.agentPermission) ? ' What you choose on an invitation is what they start with when they accept it.' : ''}</p>
+            <p class="hint">Can read: they read and fill in forms. Can change data: they also tick, pick a status, move cards and change notes' properties without Editing, but can't change the pages, forms or lenses. Can edit: everything. {s.apps ? 'Their connected apps may write only where they can edit. ' : ''}A change applies from their next step. Suspending, restoring and removing apply only to this space.{s.invitations.some(i => i.agentPermission) ? ' What you choose on an invitation is what they start with when they accept it.' : ''}</p>
 
             {:else}
             {#if s.moveTo?.length}

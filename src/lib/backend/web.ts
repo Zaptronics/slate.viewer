@@ -918,7 +918,7 @@ export const backend: Backend = {
     spaces: async (): Promise<SpaceRow[]> => {
       const rows: SpaceRow[] = (await siteSession()).spaces.map(s => ({
         space: s.space, name: s.name, access: s.access === 'read_write' ? 'read and write' : 'read only',
-        web: s.web === true || !s.owner, member: !!s.owner,
+        web: s.web === true || !s.owner, member: !!s.owner, data: s.access === 'read_data',
       }));
       // An open space the person isn't a member of is one readable on the web (the docs, say).
       const open = watchedRoot ? locate(watchedRoot).space : null;
@@ -1046,6 +1046,23 @@ export const backend: Backend = {
         return { kind: 'rows', fields, rows, count: rows.length, value: rows.length, measure: 'count', truncated: answer.truncated, total: answer.total };
       }
       return call<CardQueryResult>('POST', spaceUrl(space, 'query'), { ...query, base: rel });
+    },
+    changeData: async change => {
+      const where = 'note' in change ? change.note : `${change.folder.replace(/[\\/]+$/, '')}/x`;
+      const { space, rel } = locate(where);
+      const body = 'note' in change
+        ? { action: 'properties', path: rel, set: change.set, remove: change.remove }
+        : { action: 'create', folder: rel.slice(0, -1), name: change.name, properties: change.properties };
+      try {
+        return await call<{ path: string; changed: boolean; created?: boolean }>('POST', spaceUrl(space, 'data'), body);
+      } catch (error) {
+        if (error instanceof SiteError && (error.status === 404 || error.status === 405)) {
+          const missing = new Error('This server has no data route (Metatrash 0.148.0).');
+          missing.name = 'DataRouteMissing';
+          throw missing;
+        }
+        throw error;
+      }
     },
     properties: async folder => {
       const { space, rel } = locate(`${folder.replace(/[\\/]+$/, '')}/x`);

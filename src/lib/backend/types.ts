@@ -311,6 +311,11 @@ export interface Backend {
      *  space's notes use (Metatrash 0.132.0; mtsync properties on the desktop). Template paths come
      *  back relative to the space (or synced folder). */
     properties?(folder: string): Promise<import('../../../public/slate/slate-editor').SlatePropertyInfo>;
+    /** Changes a note's properties, or adds a note holding only properties, through the space's data
+     *  route (Metatrash 0.148.0): the server makes the change on the note as it is now, for editors and
+     *  for members who change data only. `note` and `folder` are full paths. Throws DataRouteMissing
+     *  (error.name) on an older server. */
+    changeData?(change: { note: string; set: Record<string, unknown>; remove: string[] } | { folder: string; name: string; properties: Record<string, unknown> }): Promise<{ path: string; changed: boolean; created?: boolean }>;
     /** Whether the person has done each notice or form (full paths), in the same order. */
     notices?(files: string[]): Promise<NoticeStatus[]>;
     /** Acknowledges a notice as its text is now (`blob` from notices). */

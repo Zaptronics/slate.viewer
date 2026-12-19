@@ -4,7 +4,7 @@
 // relative to the dashboard (a leading / is the top of the space).
 
 import { backend } from './backend';
-import { dirname, joinPath } from './paths';
+import { basename, dirname, joinPath } from './paths';
 import { changeNoteProperties, newNotePath, oneAtATime } from './lens';
 import type { SlateCardHost, SlateCardQuery, SlateCardQueryResult, SlateNoticeStatus, SlatePropertyInfo, SlatePropertyValue, SlateProperties } from '../../public/slate/slate-editor';
 
@@ -30,8 +30,12 @@ export interface CardHostContext {
   baseRoot?(): string;
   /** The address of a picture a base's card shows (0.100.0): a file of the space by name, or "". */
   pictureUrl?(name: string): string;
-  /** Whether notes may be made and changed here (0.100.0): false while the website is only reading. */
+  /** Whether notes may be made and changed here (0.100.0): false for someone who may only read. Since
+   *  0.102.0 this is data only: editors and members who change data only may change notes while reading. */
   canWrite?(): boolean;
+  /** Whether a base's own setup (views, columns, filters, card order) is kept (0.102.0): the page,
+   *  which needs Editing. */
+  canEditPage?(): boolean;
 }
 
 /** A card's file as a full path, refused when it would leave the open folder. */
@@ -101,6 +105,9 @@ export function cardHost(ctx: CardHostContext): SlateCardHost {
       ctx.open(relative);
     },
     ...(ctx.useTemplate ? { useTemplate: () => ctx.useTemplate!() } : {}),
+    // Data and the page apart (0.102.0, Slate 0.43.0): notes may change while the page can't.
+    ...(ctx.canWrite ? { canWrite: () => ctx.canWrite!() } : {}),
+    ...(ctx.canEditPage ? { canEditPage: () => ctx.canEditPage!() } : {}),
     // Typed properties (0.89.0, Slate 0.36.0, Metatrash 0.132.0): for the open note's panel ('./')
     // and a lens grid's folder.
     async properties(source: string): Promise<SlatePropertyInfo | null> {
@@ -112,10 +119,21 @@ export function cardHost(ctx: CardHostContext): SlateCardHost {
     // A base's "+ New note" and a Kanban column's "+ New" (0.100.0, Slate 0.41.0): `name`.md in the
     // base's folder (a space path such as "/Jobs/") with the properties the view gives it.
     async createNote(folder: string, name: string, properties: Record<string, SlatePropertyValue>) {
-      if (ctx.canWrite && !ctx.canWrite()) throw new Error('Turn editing on to add notes.');
+      if (ctx.canWrite && !ctx.canWrite()) throw new Error('You can read this space but not change it.');
       const root = ctx.root();
       if (!root) throw new Error('Open the base from its space to add notes.');
       const full = newNotePath(root, folder, name);
+      // The server makes it (Metatrash 0.148.0): also for someone who changes data only.
+      if (sync.changeData) {
+        try {
+          const made = await sync.changeData({ folder: dirname(full), name: basename(full), properties });
+          const at = joinPath(root, made.path);
+          ctx.changed?.(at);
+          return at;
+        } catch (error) {
+          if (!(error instanceof Error && error.name === 'DataRouteMissing')) throw error;
+        }
+      }
       const there = await backend.files.read(full).then(() => true, () => false);
       if (there) throw new Error(`There is already a note called ${name} there.`);
       const text = slateProperties().set('', properties, []);
@@ -130,6 +148,16 @@ export function cardHost(ctx: CardHostContext): SlateCardHost {
       const full = rowFile(ctx, file);
       const open = ctx.dashboard();
       if (open && samePath(open, full)) throw new Error('This note is open here: change its properties in its own Properties panel.');
+      // The server changes only these keys on the note as it is now (Metatrash 0.148.0).
+      if (sync.changeData) {
+        try {
+          await oneAtATime(full, () => sync.changeData!({ note: full, set, remove: remove ?? [] }));
+          ctx.changed?.(full);
+          return;
+        } catch (error) {
+          if (!(error instanceof Error && error.name === 'DataRouteMissing')) throw error;
+        }
+      }
       await oneAtATime(full, () => changeNoteProperties(full, set, remove ?? [], {
         read: path => backend.files.read(path),
         write: (path, text, hasBom) => backend.files.write(path, text, hasBom),

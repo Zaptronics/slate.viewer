@@ -1,7 +1,7 @@
 # Slate Viewer 0.101.2: fixes from Dave's Collumii 0.96.135 test (Slate 0.42.2)
 
 Prepared 2026-12-18 by Claude (thread "Build Excalidraw, calendar, tasks, Gantt and reporting"). On top of 0.101.1.
-Ships in Collumii 0.96.136 with Metatrash 0.145.1 (unchanged). Previous guide: [release-0.101.1.md](released/release-0.101.1.md).
+Ships in Collumii 0.96.136 with Metatrash 0.145.1 (unchanged). Previous guide: [release-0.101.1.md](release-0.101.1.md).
 Tier: Core (Dave's ten notes from testing 0.96.135 on testserver).
 
 ## What changes

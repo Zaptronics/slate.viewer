@@ -217,6 +217,9 @@ export interface SpaceRow {
   space: string; access: string; name: string;
   /** metatrash.com only: anyone can read it on the website, and whether the person is its owner or a member. */
   web?: boolean; member?: boolean;
+  /** metatrash.com only (Metatrash 0.148.0): the person may change notes' properties here without Editing,
+   *  though access says read only (a member who changes data only). */
+  data?: boolean;
 }
 /** mtsync -json whoami: account is '' when the server is older than Metatrash 0.49.1. */
 export interface Whoami { server: string; signedIn: boolean; account: string }
