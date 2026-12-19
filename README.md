@@ -1,21 +1,21 @@
 # Slate Viewer
 
-Slate Viewer is a Rust+Svelte+Tauri desktop app that integrates the Slate module to read and edit .md files.
+Slate Viewer is a Rust+Svelte+Tauri desktop app that integrates the Slate module to read and edit .md files. The same Svelte app, built for the web (`npm run build:web`), is Metatrash's website and Collumii's (https://collumii.com).
 
 ## How Metatrash, Slate and Slate Viewer fit together
 
 These three projects are parts of one whole, kept in sibling folders:
 
-- **Metatrash** (`metatrash.com - 2026`) is the service: shared spaces of text files backed by Git,
+- **Metatrash** (`metatrash`) is the service: shared spaces of text files backed by Git,
   reached over MCP and REST, plus `mtsync`, which syncs a space with a local folder.
 - **Slate** (`Slate`) is the Markdown editor component. Slate Viewer and other hosts embed its
   built `slate.js` and `slate.css`; fix editor bugs here, not in a host's copy.
-- **Slate Viewer** (`Slate_Viewer`) is the desktop app. It vendors Slate in `public/slate/`. For now it
-  is a handy Markdown editor that can also open Metatrash spaces (through `mtsync`). Over time it
-  becomes the desktop companion for managing Metatrash spaces, and those features come later.
+- **Slate Viewer** (`Slate_Viewer`) is the app: on the desktop it opens local folders and Metatrash
+  spaces (through `mtsync`); built for the web it is Metatrash's website. It vendors Slate in
+  `public/slate/`.
 
-Metatrash's website embeds Slate too, read-only (Slate 0.20.0 since Metatrash 0.64.1), in
-`internal/service/web/`; copy `slate.js`, `slate.css` and `mermaid/` there to update it.
+Metatrash serves the website build from its `internal/service/web/app/` (`scripts/build-frontends.ps1`
+in the Metatrash checkout rebuilds it); Collumii builds its own copy with its edition at release time.
 
 ## Download
 
@@ -172,7 +172,7 @@ and the package manager updates and removes it.
     in a read-only Slate (`public/notes.html`, in an iframe because Slate allows one editor per page).
     Older notes are listed down the side, taken from the docs' file tree. To publish notes for a release,
     write `docs/change-notes/changenotes_<version>.md` in this repository and copy it to
-    `tools/slate-viewer/change-logs/` in the docs space (`dave-zap/metatrash-com`).
+    `tools/slate-viewer/change-logs/` in the docs space (`dave-zap/collumii`, formerly `dave-zap/metatrash-com`).
   - When there is a newer version, **Update** on Windows downloads the setup, checks it and runs it
     unattended (`/P /UPDATE /R`): just a progress bar, no questions, installed over the current version,
     and the new version starts when it's done. On macOS and Linux it opens the download. **Later** (or ×)
@@ -569,6 +569,27 @@ The app only runs `mtsync` commands; it never reads mtsync's settings, sign-in o
   straight in the home folder; and no program, script or shortcut file (`.exe`, `.cmd`, `.ps1`, `.js`, `.lnk`,
   `.url`, `.sh`, `.desktop`, ...) is ever saved, renamed to or copied into being. Such files can still be moved
   to the bin. A space can't be synced into the home folder itself or a whole drive.
+
+### Notes, views and tools (0.72.0 to 0.101.2)
+
+Most of these work on the website and in the desktop app; the [change notes](docs/change-notes/) have the detail of each release.
+
+- **Live editing** (website, 0.72.0): with autosave on, everyone editing a file shares one live copy, with each other's cursors; a "live" mark shows who is editing.
+- **Guided tours** (0.73.0): a space's `tours/*.md` files are step-by-step tours started by a `#tour/<id>` link.
+- **Back and Forward** (website, 0.75.0): each document opened is a step in the browser's history.
+- **Obsidian's Markdown** (0.84.0, with Slate 0.33.0): embeds found by name anywhere in the space, heading and block links, maths, YouTube and Vimeo players.
+- **Finding** (0.86.0): Go to File (Ctrl+O on the website, Ctrl+T on the desktop), the Links panel (Ctrl+Shift+L), the Tags panel (Ctrl+Shift+G), search operators `path:`, `file:`, `tag:`, renames rewrite wiki links.
+- **Keyboard** (0.87.0): Command Palette (Ctrl+Shift+P) with your own hotkeys, Today's Note (Ctrl+Alt+D), templates at the cursor, Replace (Ctrl+H), folding, word count.
+- **Import Obsidian Vault (.zip)** (website, 0.88.0).
+- **Lenses and typed properties** (0.89.0): New Lens on This Folder writes an ordinary base (0.100.0); a property panel in Edit.
+- **Converted notes, deleted files, storage** (0.91.0): Converted / Original bar and Convert Again; Files' bin lists deleted files to restore; Settings > a space shows storage and lets the owner wipe old history.
+- **Tool layout, Pins, choosing several** (0.94.0 to 0.96.0): tools left, right or bottom; Pins (Ctrl+Shift+B); Alt/Shift+click to move, pin or delete several; Merge This Note Into and Extract Selection to a New Note; the layout and pins kept with the account.
+- **Several accounts in one browser** (website, 0.95.0): up to 5, switched from the account menu.
+- **Graph, canvas, slides** (0.98.0): Local Graph and Graph View (Ctrl+G); `.canvas` boards (JSON Canvas) and Insert Canvas in a note; Present as Slides (Ctrl+Alt+P); `.base` files and base blocks drawn as views.
+- **Your Own Theme and Export As** (0.99.0, 0.99.1): colours, fonts, text size, line length, line and paragraph spacing; File > Export As Word, PDF or HTML (Pandoc and Typst; the desktop app runs them locally, set up in one click since 0.99.2).
+- **Bases and Kanban** (0.100.0): whole Obsidian bases with a toolbar, cell editing and Kanban boards.
+- **Drawings, calendar, tasks, timeline, Gantt, charts** (0.101.0): Excalidraw drawings (File > Insert Drawing, `/drawing`); base views `calendar`, `tasks`, `timeline`, `gantt` and `chart` (`src/lib/views/`); File > New from Business Template (the templates come from the host's edition); New Lens on a folder's right-click.
+- **Reading mode and bases** (0.101.2): while reading, a base changes no notes; cell editing, Kanban order, wide views, colour keys and chart pickers.
 
 ## When something goes wrong
 
