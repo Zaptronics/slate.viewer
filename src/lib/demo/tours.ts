@@ -45,6 +45,16 @@ export interface Tour {
   next?: { tour: string; title: string };
   /** The page Finish opens (0.78.0); without it Finish leaves the visitor where they are. */
   finish?: string;
+  /**
+   * Each step shows its page for reading (the default). `reading: false` (0.103.0) leaves the
+   * editing switch alone, for a tour that has the visitor make notes and folders themselves.
+   */
+  reading: boolean;
+  /**
+   * The steps are said by the cast (the default): the edition's characters stand beside the bubble
+   * and each line starts with who says it. `characters: false` (0.103.0) shows the words alone.
+   */
+  characters: boolean;
   setup: TourOp[];
   steps: TourStep[];
 }
@@ -105,6 +115,8 @@ export function parseTour(file: string, text: string): Tour {
     ...(str(front.start) ? { start: str(front.start) } : {}),
     ...(str(obj(front.next).tour) ? { next: { tour: str(obj(front.next).tour), title: str(obj(front.next).title) || str(obj(front.next).tour) } } : {}),
     ...(str(front.finish) ? { finish: str(front.finish) } : {}),
+    reading: front.reading !== false,
+    characters: front.characters !== false,
     setup: ops(front.setup),
     steps,
   };

@@ -56,7 +56,7 @@
   import CsvGrid from './lib/CsvGrid.svelte';
   import PdfView from './lib/PdfView.svelte';
   import CanvasView from './lib/CanvasView.svelte';
-  import { businessTemplates } from '$edition';
+  import { brand, businessTemplates } from '$edition';
   import type { BusinessTemplate } from './lib/editionTypes';
   import { templateFiles, templateFolderProblem, templateFolders } from './lib/businessTemplates';
   import DrawingView from './lib/DrawingView.svelte';
@@ -65,6 +65,8 @@
   import ConvertedBar from './lib/ConvertedBar.svelte';
   import { readConvertedPage, convertedFrontMatter, convertedToday, pageEdited, pageForOriginal, pdfPageOf, pdfPageLink, type ConvertedPage } from './lib/converted';
   import OpenSpace from './lib/OpenSpace.svelte';
+  import GettingStarted, { type GettingStartedResult } from './lib/GettingStarted.svelte';
+  import { GUIDE_PAGE, gettingStartedFiles } from './lib/gettingStartedGuide';
   import UpdateDialog, { type UpdateCheck } from './lib/UpdateDialog.svelte';
   import FolderProperties from './lib/FolderProperties.svelte';
   import {
@@ -152,6 +154,10 @@
   /** When this window last saved into the space: the status shows Syncing… until mtsync finishes a pass after it. */
   let syncPendingSince = $state<number | null>(null);
   let spaceDialog = $state(false);
+  /** metatrash.com: the getting-started wizard (0.103.0), for an account with no username yet or from #getting-started. */
+  let gettingStarted = $state(false);
+  /** The signed-in account has no username yet (Metatrash 0.149.0): the getting-started wizard asks for one. */
+  let needsUsername = $state(false);
   /** Import Obsidian Vault is open (0.88.0). */
   let importDialog = $state(false);
   /** Graph View (0.98.0, Ctrl+G) is open. */
@@ -285,6 +291,7 @@
   function setEditing(on: boolean) {
     editing = on;
     try { localStorage.setItem(EDITING_KEY, on ? 'on' : 'off'); } catch { /* private window: this page only */ }
+    if (on) tourRunner.event('editing-on');
   }
 
   const name = $derived(path ? basename(path) : 'Untitled');
@@ -1088,6 +1095,7 @@
     const inFolder = relativeFolder ? joinPath(root, relativeFolder) : root;
     const created = template && openedSpace ? await createFromTemplate(noteName, inFolder, template) : await createNote(noteName, inFolder);
     if (created) await openNewNote(created);
+    if (created) tourRunner.event('note-created');
     return created !== null;
   }
 
@@ -1323,6 +1331,7 @@
     }
     // Shown now; the listing behind it can take seconds in a big space (0.51.0).
     showMade(rel, 'folder');
+    tourRunner.event('folder-created');
     return rel;
   }
 
@@ -2200,7 +2209,62 @@
     }
   }
 
+  /** #getting-started opens the getting-started wizard (0.103.0) and leaves the address as it was. */
+  function readGettingStartedHash() {
+    if (!web || location.hash !== '#getting-started') return;
+    gettingStarted = true;
+    window.history.replaceState(window.history.state, '', location.pathname + location.search);
+  }
+
+  /** Signing in the first time: an account without a username gets the wizard once per browser until it has one. */
+  const GETTING_STARTED_SKIPPED = 'metatrash.gettingStarted.skipped';
+  function offerGettingStarted(signedInNow: boolean, needsName: boolean) {
+    if (!web || !signedInNow || !needsName) return;
+    try { if (localStorage.getItem(GETTING_STARTED_SKIPPED) === '1') return; } catch { /* private window: offer it */ }
+    gettingStarted = true;
+  }
+  function closeGettingStarted() {
+    gettingStarted = false;
+    if (needsUsername) {
+      try { localStorage.setItem(GETTING_STARTED_SKIPPED, '1'); } catch { /* private window: offered again next time */ }
+    }
+  }
+
+  /**
+   * The wizard is done (0.103.0): writes the getting started guide (a page and its tour) to the
+   * Private space, or to the space just made where the site has no Private spaces, and opens the
+   * page; without the guide, opens the new space. A guide already there is left as it is.
+   */
+  async function finishGettingStarted(result: GettingStartedResult) {
+    if (!result.guide) {
+      if (result.space) location.href = spaceAddress(result.space);
+      return;
+    }
+    // The Private space is made when the account is read after choosing a username; give it a moment.
+    let found: PickerSession | null = null;
+    for (let tries = 0; tries < 6; tries++) {
+      found = await pickerSession().catch(() => null);
+      if (privateSpaceOf(found) || result.space && tries >= 2) break;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    if (found) siteSession = found;
+    const own = privateSpaceOf(found);
+    const target = own?.space ?? result.space;
+    if (!target) throw new Error('Your space isn\'t ready yet. Choose Getting Started in the command palette in a minute to try again.');
+    const at = `/spaces/${target}`;
+    const files = gettingStartedFiles(brand, {
+      privateSpace: !!own,
+      spaceName: own?.name ?? found?.spaces.find(s => s.space === target)?.name ?? target,
+    });
+    for (const [rel, text] of Object.entries(files)) {
+      const there = await backend.files.read(joinPath(at, rel)).then(() => true, () => false);
+      if (!there) await backend.files.write(joinPath(at, rel), text, false);
+    }
+    location.href = spaceAddress(target) + GUIDE_PAGE.split('/').map(encodeURIComponent).join('/');
+  }
+
   function onPageHash() {
+    readGettingStartedHash();
     // Forward onto a Settings page that Close left behind: back to the document instead (0.77.0).
     const entry = navState();
     if (web && settingsClosed && settings === null && typeof entry.mtSettings === 'number' && location.hash.startsWith('#settings')) {
@@ -4741,6 +4805,7 @@
         : await backend.files.createNote(inFolder, noteName, noteName);
       await listPrivate();
       await openNewNote(created);
+      tourRunner.event('note-created');
       return true;
     } catch (error) {
       await showError(error);
@@ -4779,6 +4844,7 @@
     }
     privateEmptyFolders = [...privateEmptyFolders, rel];
     void listPrivate();
+    tourRunner.event('folder-created');
     return rel;
   }
 
@@ -6477,6 +6543,7 @@
       out.push(
         { id: 'space/change-space', title: 'Change Space', group: 'Space', enabled: true, run: () => followAppLink('command/change-space') },
         { id: 'space/settings', title: 'Settings', group: 'Account', enabled: !!siteSession, run: () => { location.hash = '#settings'; } },
+        { id: 'space/getting-started', title: 'Getting Started', group: 'Account', enabled: !!siteSession, run: () => { gettingStarted = true; } },
       );
       if (canShowDeleted) {
         out.push({ id: 'view/show-deleted', title: showDeleted ? 'Hide Deleted Files' : 'Show Deleted Files', group: 'View', enabled: true, run: toggleShowDeleted });
@@ -7189,7 +7256,7 @@
       if (path && target.toLowerCase() === path.toLowerCase()) await loadHere(target, { pushHistory: false, quiet: true, atTop: true });
       else if (!dirty) await loadHere(target, { atTop: true });
       else await openDocument(target);
-      await tourHost.reading();
+      if (tourRunner.tour?.reading !== false) await tourHost.reading();
     },
     current: () => (root && path ? relativeIn(root, path) : null),
     reading: async () => {
@@ -7725,6 +7792,7 @@
     if (web) {
       readSettingsHash();
       readTaskHash();
+      readGettingStartedHash();
       // A "view in Collumii only" record isn't copied to the clipboard (slice 6).
       const noCopy = (event: ClipboardEvent) => { if (currentRecord && recordView?.viewOnly) event.preventDefault(); };
       document.addEventListener('copy', noCopy, true);
@@ -7744,7 +7812,9 @@
         const who = text ? JSON.parse(text) : null;
         signedIn = who?.signedIn === true;
         account = typeof who?.account === 'string' ? who.account : '';
+        needsUsername = who?.needsUsername === true;
         rememberPlacesWhile(signedIn, account);
+        offerGettingStarted(signedIn, needsUsername);
         if (signedIn) void pickerSession().then(found => { siteSession = found; }, () => {});
         if (signedIn) void loadLayoutFromAccount();
       }, () => rememberPlacesWhile(false));
@@ -8414,6 +8484,14 @@
     onOpen={(relative, newWindow) => void openFromFolder(relative, { newWindow })}
     onCreate={name => void followWikiLink(name, false)}
     onClose={() => (graphView = false)}
+  />
+{/if}
+{#if gettingStarted && web && signedIn}
+  <GettingStarted
+    username={needsUsername ? '' : account}
+    onUsername={name => { account = name; needsUsername = false; void pickerSession().then(found => { siteSession = found; }, () => {}); }}
+    onFinish={finishGettingStarted}
+    onClose={closeGettingStarted}
   />
 {/if}
 {#if spaceDialog}

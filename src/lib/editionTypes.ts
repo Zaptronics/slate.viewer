@@ -31,7 +31,25 @@ export interface SecurityAddition {
  * page title. The public edition is Metatrash, shown as the text wordmark; an edition may give
  * its own name and a wordmark component (an inline SVG, sized by the header's .brand rule).
  */
-export interface Brand { name: string; wordmark?: Component; footerMarks?: Record<string, FooterMark>; spaceOffer?: SpaceOffer }
+export interface Brand {
+  name: string; wordmark?: Component; footerMarks?: Record<string, FooterMark>; spaceOffer?: SpaceOffer;
+  gettingStarted?: GettingStartedWords;
+  /** The account menu's help row (0.103.0), such as the edition's docs; absent hides it. */
+  help?: HelpLink;
+}
+export interface HelpLink { label: string; text: string; href: string }
+/**
+ * The getting-started wizard's words that differ by site (0.103.0). Absent keeps the public
+ * edition's.
+ */
+export interface GettingStartedWords {
+  /** Step 1, after "Your username is public…": why one is needed now. */
+  usernameWhy?: string;
+  /** Step 1's checkbox: the getting started guide (written to the Private space, else the first space). */
+  guideBox?: string;
+  /** Step 2: how a space differs from the Private space (or what a space is, where there is none). */
+  spaceWhy?: string;
+}
 /**
  * What Settings → Spaces shows in place of the count and the Create space form when the account
  * can't create a space without a plan (0.43.0; the server's createNeeds): the edition's offer,

@@ -149,3 +149,30 @@ test('the overlay keeps tour-only pages off the server and reads a folder once (
   assert.equal(calls.filter(c => c === 'query').length, 0);
   endDemo();
 });
+
+// 0.103.0: the getting started guide the wizard writes is a page and a hands-on tour.
+test('the getting started guide has a Start Tour link and a tour that waits for the visitor', async () => {
+  const { gettingStartedFiles, GUIDE_PAGE, GUIDE_TOUR } = await import('../src/lib/gettingStartedGuide.ts');
+  const brand = { name: 'Collumii', help: { label: 'Collumii docs', text: 'Guides', href: '/docs/' } };
+  const files = gettingStartedFiles(brand, { privateSpace: true, spaceName: 'Private space' });
+  assert.deepEqual(Object.keys(files), [GUIDE_PAGE, GUIDE_TOUR]);
+  const page = files[GUIDE_PAGE];
+  assert.match(page, /^# Welcome to your Collumii space\n/);
+  assert.match(page, /\[Start Tour\]\(#tour\/getting-started\)/);
+  assert.match(page, /\[Collumii docs\]\(\/docs\/\)/);
+  assert.match(page, /Private space/);
+  // tours.ts reads the same front matter (its imports don't load under node, so the fields are checked here).
+  const tour = frontMatterYaml(files[GUIDE_TOUR]);
+  assert.equal(tour.tour, 'getting-started');
+  assert.equal(tour.reading, false);
+  assert.equal(tour.characters, false);
+  assert.equal(tour.start, GUIDE_PAGE);
+  assert.deepEqual(tour.steps.filter(s => s.wait).map(s => s.wait), ['editing-on', 'note-created', 'folder-created', 'menu-opened account']);
+  assert.equal(tour.steps.at(-1).done, true);
+  assert.ok(tour.steps.find(s => s.id === 'settings').say.includes('Collumii docs'));
+  // Without a help link or a Private space the words still make sense.
+  const plain = gettingStartedFiles({ name: 'Metatrash' }, { privateSpace: false, spaceName: 'Team notes' });
+  assert.match(plain[GUIDE_PAGE], /This is \*\*Team notes\*\*/);
+  assert.doesNotMatch(plain[GUIDE_PAGE], /docs/i);
+  assert.equal(frontMatterYaml(plain[GUIDE_TOUR]).steps.length, 10);
+});

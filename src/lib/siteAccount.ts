@@ -318,6 +318,10 @@ export const account = {
   sharing: (id: string) => call<Sharing>('GET', `/spaces/${encodeURIComponent(id)}/sharing`),
   confirmWays: () => call<ConfirmWays>('GET', '/confirm'),
   post: (path: string, body: Record<string, unknown> = {}) => call<Notice>('POST', path, body),
+  /** The username, or the one the server suggests for a new account (Metatrash 0.149.0). */
+  usernameState: () => call<{ username?: string; suggestion?: string }>('GET', '/username'),
+  /** Whether a username may be chosen now, and why not (Metatrash 0.149.0). */
+  checkUsername: (username: string) => call<{ available: boolean; message?: string }>('POST', '/username/check', { username }),
   space: (id: string, action: string, body: Record<string, unknown> = {}) => call<Notice>('POST', `/spaces/${encodeURIComponent(id)}/${action}`, body),
   services: () => call<Services>('GET', '/services'),
   appSpaces: (id: string) => call<AppSpaces>('GET', `/services/apps/${encodeURIComponent(id)}`),

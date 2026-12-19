@@ -87,6 +87,11 @@
     if (!wait) return '';
     if (wait.startsWith('form-submitted')) return 'Choose Send on the form to carry on.';
     if (wait.startsWith('panel-opened')) return `Open ${wait.split(' ')[1] ?? 'the panel'} on the left to carry on.`;
+    if (wait === 'editing-on') return 'Switch on Editing to carry on.';
+    if (wait === 'note-created') return 'Make a note to carry on.';
+    if (wait === 'folder-created') return 'Make a folder to carry on.';
+    if (wait === 'spaces-opened') return 'Open Change Space to carry on.';
+    if (wait.startsWith('menu-opened')) return 'Open the menu to carry on.';
     return '';
   };
 </script>
@@ -94,7 +99,7 @@
 <svelte:window onkeydown={onKey} />
 
 {#if runner.tour && runner.folded}
-  <button class="tour-pill" type="button" onclick={() => runner.fold(false)}>Guided demo: {runner.tour.title} · Resume</button>
+  <button class="tour-pill" type="button" onclick={() => runner.fold(false)}>Guided tour: {runner.tour.title} · Resume</button>
 {:else if runner.tour && step}
   {#if target && !runner.finished}
     <div class="tour-ring" aria-hidden="true" style:top="{target.top - 6}px" style:left="{target.left - 6}px" style:width="{target.width + 12}px" style:height="{target.height + 12}px"></div>
@@ -104,11 +109,11 @@
     class:sheet={narrow}
     bind:this={bubble}
     role="dialog"
-    aria-label="Guided demo: {runner.tour.title}"
+    aria-label="Guided tour: {runner.tour.title}"
     style:top={place ? `${place.top}px` : null}
     style:left={place ? `${place.left}px` : null}
   >
-    {#if tourGuide}
+    {#if tourGuide && runner.tour.characters}
       {@const Guide = tourGuide.component}
       <div class="tour-guide"><Guide who={runner.finished ? step.who : step.who} cameo={runner.finished ? undefined : step.cameo?.who} finished={runner.finished} cast={runner.tour.cast} /></div>
     {/if}
@@ -117,7 +122,7 @@
       <span class="tour-count">{runner.finished ? 'Done' : `${runner.index + 1} of ${runner.count}`}</span>
     </div>
     {#if runner.finished}
-      <p class="tour-line"><strong>{speaker(step.who)}:</strong> {step.say}</p>
+      <p class="tour-line">{#if runner.tour.characters}<strong>{speaker(step.who)}:</strong> {/if}{step.say}</p>
       {#if step.links.length}
         <ul class="tour-links">
           {#each step.links as link (link.path)}
@@ -136,7 +141,7 @@
         <button type="button" class:primary={!runner.tour.next} onclick={() => runner.finish()}>Finish</button>
       </div>
     {:else}
-      <p class="tour-line"><strong>{speaker(step.who)}:</strong> {step.say}</p>
+      <p class="tour-line">{#if runner.tour.characters}<strong>{speaker(step.who)}:</strong> {/if}{step.say}</p>
       {#if step.cameo}
         <p class="tour-line cameo"><strong>{speaker(step.cameo.who)}:</strong> {step.cameo.say}</p>
       {/if}

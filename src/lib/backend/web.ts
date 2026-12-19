@@ -26,7 +26,7 @@ const API = '/api/v1/site';
 const SPACES = '/spaces/';
 const POLL_MS = 5000;
 
-interface SiteSession { signedIn: boolean; account?: string; email?: string; csrf?: string; spaces: { space: string; name: string; owner: string; access: string; web?: boolean }[] }
+interface SiteSession { signedIn: boolean; account?: string; email?: string; csrf?: string; needsUsername?: boolean; spaces: { space: string; name: string; owner: string; access: string; web?: boolean }[] }
 
 let session: Promise<SiteSession> | null = null;
 function siteSession(): Promise<SiteSession> {
@@ -929,7 +929,7 @@ export const backend: Backend = {
     list: async () => watchedRoot ? [{ folder: watchedRoot, space: locate(watchedRoot).space, state: 'in sync', server: location.origin }] : [],
     whoami: async () => {
       const s = await siteSession();
-      return JSON.stringify({ server: location.origin, signedIn: s.signedIn, account: s.account ?? '', email: s.email ?? '' });
+      return JSON.stringify({ server: location.origin, signedIn: s.signedIn, account: s.account ?? '', email: s.email ?? '', ...(s.needsUsername ? { needsUsername: true } : {}) });
     },
     add: () => notOnTheSite('Adding a space'),
     start: async () => {},

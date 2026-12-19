@@ -65,7 +65,7 @@ class TourRunner {
       return;
     }
     startDemo(root, tour.file);
-    this.returnMode = (await host.reading()) ?? this.returnMode;
+    if (tour.reading) this.returnMode = (await host.reading()) ?? this.returnMode;
     this.busy = true;
     try { await runStage(tour.setup); } catch (error) { this.problem = `The tour couldn't set up: ${(error as Error).message}`; }
     finally { this.busy = false; }
@@ -133,8 +133,10 @@ class TourRunner {
     this.busy = true;
     try {
       if (fresh && !step.wait && step.stage.length) await runStage(step.stage);
-      await host.reading();
-      const page = this.pageFor(this.index);
+      if (tour.reading) await host.reading();
+      // A hands-on tour (reading: false) goes to a page only when the step names one: the note the
+      // visitor just made stays open for the next step.
+      const page = tour.reading || step.open ? this.pageFor(this.index) : null;
       const here = host.current()?.toLowerCase() ?? null;
       // Coming back to a step (Back, Resume, a reload) leaves its page alone when it is already open,
       // so a form being filled in keeps what the visitor typed.
@@ -185,7 +187,11 @@ class TourRunner {
     await this.enter(this.index - 1, false);
   }
 
-  /** Something the visitor did, such as "form-submitted gb-problem" or "panel-opened history". */
+  /**
+   * Something the visitor did, such as "form-submitted gb-problem" or "panel-opened history"; and
+   * since 0.103.0 "editing-on", "note-created", "folder-created", "spaces-opened" and
+   * "menu-opened account".
+   */
   event(name: string) {
     const step = this.step;
     if (!step?.wait || this.busy || this.finished || this.folded && step.wait === 'action') return;

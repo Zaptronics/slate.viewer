@@ -9,6 +9,7 @@
   import { keepInView } from './keepInView';
   import { EXPORT_FORMATS, type ExportFormat } from './pandoc';
   import { customTitleBar, type MenuItem } from './menu';
+  import { tourRunner } from './demo/runner.svelte';
   import type { ThemePref } from './prefs';
   import type { WorkingFile } from './backend';
 
@@ -135,6 +136,7 @@
     accountOpen = false;
     themeOpen = false;
     picker = picker ? null : (event.currentTarget as HTMLElement).getBoundingClientRect();
+    if (picker) tourRunner.event('spaces-opened');
   }
 
   /**
@@ -311,6 +313,7 @@
            is never mistaken for editing; it was a small Edit switch before. -->
       <button
         class="mode"
+        data-tour="editing"
         class:on={editing}
         aria-pressed={editing}
         title={editing ? 'Editing: changes save to the space (Ctrl+S). Click to switch to Reading.' : 'Reading: nothing here can be changed. Click to switch to Editing.'}
@@ -464,6 +467,7 @@
       <button
         class="change"
         data-space-picker
+        data-tour="spaces"
         title="Open another space"
         aria-haspopup="dialog"
         aria-expanded={!!picker}
@@ -477,7 +481,8 @@
             aria-label={todo ? `Your account, ${todo} waiting for you` : 'Your account'}
             aria-haspopup="menu"
             aria-expanded={accountOpen}
-            onclick={() => { picker = null; themeOpen = false; accountOpen = !accountOpen; if (accountOpen) void loadAccounts(); }}
+            data-tour="account"
+            onclick={() => { picker = null; themeOpen = false; accountOpen = !accountOpen; if (accountOpen) { void loadAccounts(); tourRunner.event('menu-opened account'); } }}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8a4 4 0 0 0 0 8zM4 20a8 8 0 0 1 16 0" /></svg>
             {#if todo}<span class="count" aria-hidden="true">{todo > 99 ? '99+' : todo}</span>{/if}
@@ -530,9 +535,14 @@
                   <span class="dropdown-what"><span>My Submissions</span><span class="dropdown-sub">Forms you sent or started, in all your spaces</span></span>
                 </button>
               {/if}
-              <a role="menuitem" class="dropdown-row" href="#settings/spaces" onclick={() => (accountOpen = false)}>
+              <a role="menuitem" class="dropdown-row" data-tour="settings" href="#settings/spaces" onclick={() => (accountOpen = false)}>
                 <span class="dropdown-tick menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6a3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3a1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8a1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg></span><span class="dropdown-what"><span>Settings</span><span class="dropdown-sub">Your spaces, sharing and account</span></span>
               </a>
+              {#if brand.help}
+                <a role="menuitem" class="dropdown-row" data-tour="help" href={brand.help.href} target={brand.help.href.startsWith('http') ? '_blank' : undefined} rel={brand.help.href.startsWith('http') ? 'noopener' : undefined} onclick={() => (accountOpen = false)}>
+                  <span class="dropdown-tick menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18a9 9 0 0 0 0 18zM9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01" /></svg></span><span class="dropdown-what"><span>{brand.help.label}</span><span class="dropdown-sub">{brand.help.text}</span></span>
+                </a>
+              {/if}
               <hr />
               {#if others && others.length}
                 <button role="menuitem" class="dropdown-row" disabled={!!busy} title={`Sign out of ${account} only; ${others[0].account} takes over`} onclick={() => void signOutOne(account)}>
