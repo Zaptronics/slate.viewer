@@ -168,6 +168,9 @@ class TourRunner {
     if (!tour || !step || this.busy) return;
     this.problem = '';
     if (step.done || this.index >= tour.steps.length - 1) {
+      // A plain tour's last step says all there is (0.108.0, Dave): Finish ends it there, without
+      // the closing card, which repeats it to offer Start Again, a next tour or links.
+      if (!tour.characters && !tour.next && !step.links.length) { await this.finish(); return; }
       this.finished = true;
       this.generation++;
       return;

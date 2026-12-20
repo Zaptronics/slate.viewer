@@ -13,6 +13,8 @@ Collumii 0.96.143. On top of 0.107.0; ships in Collumii 0.96.144 with Metatrash 
   (or its name box) goes on to New folder, past the name box and "your note is open"; skipping New folder goes on to
   Change Space.
 - **Skip on "switch on Editing" switches it on** (TourHost `perform`): the rest of the tour needs it.
+- **Finish on the getting started tour's last step ends it** (`runner.next`; Dave): a tour without characters, a next
+  tour or links skips the closing card, which only repeated the last step, and opens Getting started.
 - **The wizard's second step without a plan reads as the trial offer** (`GettingStarted.svelte`; Dave): its heading is
   the offer's ("Make spaces of your own"), not "Create your first space" over a page with nowhere to make one, and it
   says they come straight back to name their first space.
