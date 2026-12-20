@@ -43,6 +43,9 @@ export interface HelpLink { label: string; text: string; href: string }
  * edition's.
  */
 export interface GettingStartedWords {
+  /** The welcome before step 1 (0.104.0): its heading, and its paragraphs (the first larger). */
+  welcomeTitle?: string;
+  welcomeText?: string[];
   /** Step 1, after "Your username is public…": why one is needed now. */
   usernameWhy?: string;
   /** Step 1's checkbox: the getting started guide (written to the Private space, else the first space). */

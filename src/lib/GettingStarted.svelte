@@ -18,6 +18,7 @@
   import { onMount } from 'svelte';
   import { account, browserZone, type Account } from './siteAccount';
   import { brand } from '$edition';
+  import Confetti from './Confetti.svelte';
 
   interface Props {
     /** The account's username, '' when it has none yet. */
@@ -31,7 +32,7 @@
 
   let { username, onUsername, onFinish, onClose }: Props = $props();
 
-  type Step = 'loading' | 'username' | 'space' | 'finishing';
+  type Step = 'loading' | 'welcome' | 'username' | 'space' | 'finishing';
   let step = $state<Step>('loading');
   /** Step 1 was shown, so step 2 is "2 of 2". */
   let askedName = $state(false);
@@ -49,6 +50,8 @@
   const words = brand.gettingStarted ?? {};
   const usernameWhy = words.usernameWhy ?? 'You need one before you can make a space.';
   const guideBox = words.guideBox ?? 'Include a getting started guide';
+  const welcomeTitle = words.welcomeTitle ?? `Welcome to ${brand.name}!`;
+  const welcomeText = words.welcomeText ?? ["We're really glad you're here.", 'Let\'s set you up. It takes about a minute: choose your username, then make your first space.'];
   const spaceWhy = words.spaceWhy ?? 'A space holds notes, files and forms. Invite people to it and you work on them together; you choose what each of them can do.';
   const site = typeof location === 'undefined' ? '' : location.host;
 
@@ -68,11 +71,16 @@
         error = message(e);
       }
       askedName = true;
-      step = 'username';
-      queueMicrotask(() => field?.select());
+      // A new account starts with a welcome (0.104.0), then the username.
+      step = 'welcome';
     })();
     return () => clearTimeout(timer);
   });
+
+  function toUsername() {
+    step = 'username';
+    queueMicrotask(() => field?.select());
+  }
 
   function typed() {
     check = null;
@@ -167,6 +175,19 @@
   <div class="panel" role="dialog" aria-modal="true" aria-labelledby="getting-started-title">
     {#if step === 'loading'}
       <p class="muted">Getting things ready…</p>
+    {:else if step === 'welcome'}
+      <Confetti />
+      <div class="welcome">
+        <div class="popper" aria-hidden="true">🎉</div>
+        <h2 id="getting-started-title">{welcomeTitle}</h2>
+        {#each welcomeText as line, i (i)}<p class:lead={i === 0}>{line}</p>{/each}
+      </div>
+      <div class="buttons">
+        <button type="button" class="link skip" onclick={onClose}>Skip for now</button>
+        <span class="grow"></span>
+        <!-- svelte-ignore a11y_autofocus -->
+        <button type="button" class="primary" autofocus onclick={toUsername}>Next</button>
+      </div>
     {:else if step === 'username'}
       <p class="step">Step 1 of 2</p>
       <h2 id="getting-started-title">Welcome to {brand.name}</h2>
@@ -258,6 +279,10 @@
   }
   h2 { margin: 0 0 10px; font-size: 19px; }
   p { margin: 0 0 10px; }
+  .welcome { text-align: center; padding: 6px 4px 4px; }
+  .welcome h2 { font-size: 24px; margin-bottom: 12px; }
+  .welcome .lead { font-size: 16px; }
+  .popper { font-size: 44px; line-height: 1; margin-bottom: 8px; }
   .step { margin-bottom: 4px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--side-muted); }
   .muted { color: var(--side-muted); font-size: 13px; }
   .error { color: #c0392b; }

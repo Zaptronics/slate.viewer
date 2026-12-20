@@ -2216,17 +2216,20 @@
     window.history.replaceState(window.history.state, '', location.pathname + location.search);
   }
 
-  /** Signing in the first time: an account without a username gets the wizard once per browser until it has one. */
+  /**
+   * An account without a username gets the wizard on every visit until it has one (0.104.0, Dave):
+   * Skip for now hides it for this tab only. It needs a username for a space of its own.
+   */
   const GETTING_STARTED_SKIPPED = 'metatrash.gettingStarted.skipped';
   function offerGettingStarted(signedInNow: boolean, needsName: boolean) {
     if (!web || !signedInNow || !needsName) return;
-    try { if (localStorage.getItem(GETTING_STARTED_SKIPPED) === '1') return; } catch { /* private window: offer it */ }
+    try { if (sessionStorage.getItem(GETTING_STARTED_SKIPPED) === '1') return; } catch { /* storage blocked: offer it */ }
     gettingStarted = true;
   }
   function closeGettingStarted() {
     gettingStarted = false;
     if (needsUsername) {
-      try { localStorage.setItem(GETTING_STARTED_SKIPPED, '1'); } catch { /* private window: offered again next time */ }
+      try { sessionStorage.setItem(GETTING_STARTED_SKIPPED, '1'); } catch { /* storage blocked: offered again on the next page */ }
     }
   }
 
