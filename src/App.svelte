@@ -102,7 +102,7 @@
   import { describeAuthor } from './lib/history';
   import TourBubble from './lib/demo/TourBubble.svelte';
   import { tourRunner, type TourHost } from './lib/demo/runner.svelte';
-  import { demoStagedOnly, onDemoChange, rememberTourPage, wasTourPage } from './lib/demo/overlay';
+  import { demoSession, demoStagedOnly, onDemoChange, rememberTourPage, wasTourPage } from './lib/demo/overlay';
   import { repaintBases } from './lib/views/register';
 
   /** The open folder is a Metatrash space that mtsync keeps in sync. */
@@ -2235,9 +2235,9 @@
 
   /**
    * The wizard is done (0.103.0): writes the getting started guide (a page and its tour) and opens
-   * the page; without the guide, opens the new space. Since 0.105.0 (Dave) a space made in the
-   * wizard comes first: the guide goes in it, so they land in their new space; without one it goes
-   * in the Private space. A guide already there is left as it is.
+   * the page; without the guide, opens the new space. One guide, in the Private space (0.106.0,
+   * Dave; in the space just made where the site has no Private spaces): a space made in the wizard
+   * opens with the guide beside it, as a Private page always is. A guide already there is left as it is.
    */
   async function finishGettingStarted(result: GettingStartedResult) {
     if (!result.guide) {
@@ -2248,23 +2248,28 @@
     let found: PickerSession | null = null;
     for (let tries = 0; tries < 6; tries++) {
       found = await pickerSession().catch(() => null);
-      if (privateSpaceOf(found) || result.space) break;
+      if (privateSpaceOf(found) || result.space && tries >= 2) break;
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
     if (found) siteSession = found;
     const own = privateSpaceOf(found);
-    const target = result.space ?? own?.space;
+    const target = own?.space ?? result.space;
     if (!target) throw new Error('Your space isn\'t ready yet. Choose Getting Started in the command palette in a minute to try again.');
     const at = `/spaces/${target}`;
-    const inPrivate = !result.space && !!own;
     const files = gettingStartedFiles(brand, {
-      privateSpace: inPrivate,
-      privateToo: !inPrivate && !!own,
-      spaceName: (inPrivate ? own?.name : found?.spaces.find(s => s.space === target)?.name) ?? target.split('/').pop() ?? target,
+      privateSpace: !!own,
+      spaceName: own?.name ?? found?.spaces.find(s => s.space === target)?.name ?? target,
     });
     for (const [rel, text] of Object.entries(files)) {
       const there = await backend.files.read(joinPath(at, rel)).then(() => true, () => false);
       if (!there) await backend.files.write(joinPath(at, rel), text, false);
+    }
+    if (own && result.space) {
+      // Into the new space, with the guide open beside it (see BESIDE_KEY).
+      try { sessionStorage.setItem(BESIDE_KEY, `${at}/${GUIDE_PAGE}`); } catch { /* the space still opens */ }
+      setSection('private', true);
+      location.href = spaceAddress(result.space);
+      return;
     }
     location.href = spaceAddress(target) + GUIDE_PAGE.split('/').map(encodeURIComponent).join('/');
   }
@@ -7252,11 +7257,20 @@
   // lib/demo plays a space's tours/*.md. What a tour changes is staged for this tab only
   // (lib/demo/overlay.ts); the app reads through it, so pages, lists and cards show it.
 
+  // A tour started from a page of the Private space, open beside this space, plays in the Private
+  // space (0.106.0): its files, its pages, its own section in the side bar.
+  let tourInPrivate = $state(false);
+  const tourRoot = () => (tourInPrivate ? privateRoot : openedSpace ? root : null);
   const tourHost: TourHost = {
-    root: () => (openedSpace ? root : null),
-    files: () => folderFiles,
-    read: async rel => (await backend.files.read(joinPath(root!, rel))).text,
+    root: tourRoot,
+    files: () => (tourInPrivate ? privateFiles : folderFiles),
+    read: async rel => (await backend.files.read(joinPath(tourRoot()!, rel))).text,
     open: async rel => {
+      if (tourInPrivate) {
+        if (privateRoot) await openFromFolder(rel, {}, privateRoot);
+        if (tourRunner.tour?.reading !== false) await tourHost.reading();
+        return;
+      }
       if (!root) return;
       const target = joinPath(root, rel);
       if (path && target.toLowerCase() === path.toLowerCase()) await loadHere(target, { pushHistory: false, quiet: true, atTop: true });
@@ -7264,7 +7278,7 @@
       else await openDocument(target);
       if (tourRunner.tour?.reading !== false) await tourHost.reading();
     },
-    current: () => (root && path ? relativeIn(root, path) : null),
+    current: () => (tourInPrivate ? besideRelative : root && path ? relativeIn(root, path) : null),
     reading: async () => {
       // On the website reading is the editing switch turned off (0.83.0): 0.78.0 put the page in
       // Preview with the switch still on, which the toolbar showed as Editing.
@@ -7290,11 +7304,13 @@
       else setSection(id as SectionId, true);
     },
     reload: async () => {
-      await refreshFolder();
+      if (tourInPrivate) await listPrivate();
+      else await refreshFolder();
       if (path && !dirty) await loadHere(path, { pushHistory: false, quiet: true });
     },
     prefill: (rel, answers, note) => {
-      if (root) saveDraft(joinPath(root, rel), answers, note);
+      const at = tourRoot();
+      if (at) saveDraft(joinPath(at, rel), answers, note);
     },
   };
 
@@ -7309,7 +7325,11 @@
   $effect(() => onDemoChange(() => { if (!tourRunner.busy) void tourHost.reload(); }));
   // A tour this tab was playing carries on after a reload, once the space's files are listed.
   $effect(() => {
-    if (openedSpace && root && folderFiles.length) untrack(() => void tourRunner.resume(tourHost));
+    if (openedSpace && root && folderFiles.length) untrack(() => {
+      const running = demoSession();
+      tourInPrivate = !!(web && running && privateRoot && running.root.toLowerCase() === privateRoot.toLowerCase());
+      void tourRunner.resume(tourHost);
+    });
   });
 
   // ---- Links that work the app ------------------------------------------------------
@@ -7340,6 +7360,9 @@
     if (kind === 'tour' && parts[0]) {
       // A guided tour (0.73.0): #tour/<id>[/<step>]. What it changes stays in this tab.
       if (!openedSpace || !root) { linkProblem('A guided tour plays in a space. Open the space first.'); return true; }
+      // From a page of the Private space, open beside this space: the tour is there (0.106.0).
+      tourInPrivate = !!(web && privateRoot && besideRelative !== null);
+      if (tourInPrivate) { setSection('private', true); await listPrivate(); }
       await tourRunner.start(tourHost, parts[0], parts[1]);
       return true;
     }
@@ -8084,6 +8107,7 @@
         {#if acrossBusy}<p class="side-note">{acrossBusy}</p>{/if}
         <FilesSection
           root={privateRoot}
+          tourPrefix="private-"
           spaceName={privateSpace?.name}
           files={privateSidebarFiles}
           virtualFiles={privateVirtual}

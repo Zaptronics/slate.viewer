@@ -25,6 +25,8 @@
 
   interface Props {
     root: string | null;
+    /** Put before the names a guided tour points at (new-note, new-folder): the Private space's section is "private-" (0.106.0). */
+    tourPrefix?: string;
     files: string[];
     /** Folders with nothing in them yet (relative), shown so a new folder can be filled. */
     emptyFolders?: string[];
@@ -126,7 +128,7 @@
   }
 
   let {
-    root, files, truncated, current, recentFolders, rootKind = 'folder', onOpen, onCreate, onCloseFolder, onChooseFolder, onOpenFolder,
+    root, tourPrefix = '', files, truncated, current, recentFolders, rootKind = 'folder', onOpen, onCreate, onCloseFolder, onChooseFolder, onOpenFolder,
     descriptions = [], reveal = null, onOpenSpace, emptyFolders = [], editable = true, locked = [],
     onCreateFolder, onCreateLens, onNewLens, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
     virtualFiles = {}, spaceName, onConvert, onUpload, onDropWhileReading, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName, onDropAcross,
@@ -1004,14 +1006,14 @@
   {#snippet actions()}
     {#if root}
       {#if editable}
-        <button title="New file in {folderLabel(currentFolder)} (Ctrl+Alt+N)" aria-label="New file" data-tour="new-note" onclick={() => void startCreate()}>
+        <button title="New file in {folderLabel(currentFolder)} (Ctrl+Alt+N)" aria-label="New file" data-tour="{tourPrefix}new-note" onclick={() => void startCreate()}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8.5 1.5h-4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h4M8.5 1.5l4 4V8M8.5 1.5v4h4M12 10v5M9.5 12.5h5" /></svg>
         </button>
         <button title="New file in {folderLabel('')}" aria-label="New file in root" onclick={() => void startCreate('')}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 1.5h11M8.5 4h-4a1 1 0 0 0-1 1v8.5a1 1 0 0 0 1 1h4M8.5 4l3 3v1M12 10v5M9.5 12.5h5" /></svg>
         </button>
         {#if onCreateFolder}
-          <button title="New folder in {folderLabel(currentFolder)}" aria-label="New folder" data-tour="new-folder" onclick={() => void startCreate(currentFolder, 'folder')}>
+          <button title="New folder in {folderLabel(currentFolder)}" aria-label="New folder" data-tour="{tourPrefix}new-folder" onclick={() => void startCreate(currentFolder, 'folder')}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13.5H2.5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3.5l1.5 2h6a1 1 0 0 1 1 1V8M12 10v5M9.5 12.5h5" /></svg>
           </button>
         {/if}

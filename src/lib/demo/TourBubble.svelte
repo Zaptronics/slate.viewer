@@ -52,6 +52,9 @@
     }
     const clampX = (x: number) => Math.max(12, Math.min(vw - w - 12, x));
     const clampY = (y: number) => Math.max(12, Math.min(vh - h - 12, y));
+    // A button in the side bar (New file, New folder): beside it, not below, where the name box it
+    // opens would be hidden under the bubble (0.106.0, Dave).
+    if (target.right < vw * 0.4 && target.right + gap + w < vw) { place = { top: clampY(target.top), left: target.right + gap }; return; }
     if (target.bottom + gap + h < vh) place = { top: target.bottom + gap, left: clampX(target.left) };
     else if (target.top - gap - h > 0) place = { top: target.top - gap - h, left: clampX(target.left) };
     else if (target.right + gap + w < vw) place = { top: clampY(target.top), left: target.right + gap };
@@ -175,7 +178,7 @@
     position: fixed;
     right: 24px;
     bottom: 24px;
-    z-index: 900;
+    z-index: 5001;
     width: min(380px, calc(100vw - 24px));
     box-sizing: border-box;
     padding: 14px 16px 10px;
@@ -214,7 +217,7 @@
   .tour-note { margin: 8px 0 0; font-size: 11px; opacity: 0.6; }
   .tour-ring {
     position: fixed;
-    z-index: 899;
+    z-index: 5000;
     pointer-events: none;
     border-radius: 8px;
     box-shadow: 0 0 0 3px var(--accent, #0969da), 0 0 0 9999px rgba(0, 0, 0, 0.08);
@@ -224,7 +227,7 @@
     position: fixed;
     right: 16px;
     bottom: 16px;
-    z-index: 900;
+    z-index: 5001;
     font: inherit;
     font-size: 13px;
     padding: 6px 12px;

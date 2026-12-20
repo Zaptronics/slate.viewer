@@ -154,19 +154,18 @@ test('the overlay keeps tour-only pages off the server and reads a folder once (
 test('the getting started guide has a Start Tour link and a tour that waits for the visitor', async () => {
   const { gettingStartedFiles, GUIDE_PAGE, GUIDE_TOUR } = await import('../src/lib/gettingStartedGuide.ts');
   const brand = { name: 'Collumii', help: { label: 'Collumii docs', text: 'Guides', href: '/docs/' } };
-  // 0.105.0: a Private space only opens beside another space, so its page has no tour.
-  const own = gettingStartedFiles(brand, { privateSpace: true, spaceName: 'Private space' });
-  assert.deepEqual(Object.keys(own), [GUIDE_PAGE]);
-  assert.match(own[GUIDE_PAGE], /Private space/);
-  assert.match(own[GUIDE_PAGE], /Getting Started/);
-  assert.doesNotMatch(own[GUIDE_PAGE], /#tour\//);
-  const files = gettingStartedFiles(brand, { privateSpace: false, privateToo: true, spaceName: 'Team notes' });
+  // 0.106.0: one guide, in the Private space, with its tour (it plays in the Private space's section).
+  const files = gettingStartedFiles(brand, { privateSpace: true, spaceName: 'Private space' });
   assert.deepEqual(Object.keys(files), [GUIDE_PAGE, GUIDE_TOUR]);
   const page = files[GUIDE_PAGE];
   assert.match(page, /^# Welcome to your Collumii space /);
   assert.match(page, /^\[Start Tour\]\(#tour\/getting-started\)$/m);
   assert.match(page, /\[Collumii docs\]\(\/docs\/\)/);
-  assert.match(page, /This is \*\*Team notes\*\*[^\n]*Private space/);
+  assert.match(page, /Private space/);
+  assert.match(page, /Ctrl\+Shift\+P/);
+  const own = frontMatterYaml(files[GUIDE_TOUR]);
+  assert.deepEqual(own.steps.filter(s => s.panel).map(s => [s.point, s.panel]),
+    [['panel-private', 'private'], ['private-new-note', 'private'], ['private-new-folder', 'private']]);
   // tours.ts reads the same front matter (its imports don't load under node, so the fields are checked here).
   const tour = frontMatterYaml(files[GUIDE_TOUR]);
   assert.equal(tour.tour, 'getting-started');
