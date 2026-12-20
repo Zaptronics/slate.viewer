@@ -208,7 +208,7 @@
         {#if step.action}
           <button type="button" class="primary" disabled={runner.busy} onclick={() => runner.act()}>{step.action}</button>
         {:else if step.wait}
-          <button type="button" disabled={runner.busy} onclick={() => runner.next()} title="Do this step for me and carry on">Skip</button>
+          <button type="button" disabled={runner.busy} onclick={() => runner.skip()} title="Leave this step out and carry on">Skip</button>
         {:else}
           <button type="button" class="primary" disabled={runner.busy} onclick={() => runner.next()}>{step.done || runner.index === runner.count - 1 ? 'Finish' : 'Next'}</button>
         {/if}

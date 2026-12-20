@@ -102,6 +102,9 @@ export function gettingStartedFiles(brand: Brand, place: GuidePlace): Record<str
       ? `That's the tour, and you're all set! Next, try the five things on the Getting started page: Finish takes you there. It stays in your Private space, with Start Tour to take this tour again.`
       : `That's the tour, and you're all set! Next, try the five things on the Getting started page: Finish takes you there. Start Tour on it takes this tour again.`],
   ];
+  // Skip on New file or its name box goes past the note (there isn't one) to New folder; on New
+  // folder or its name box, to Change Space (0.107.0, Dave).
+  const skipTo: Record<string, string> = { note: 'folder', name: 'folder', folder: 'spaces', 'folder-name': 'spaces' };
   const panelOf = (point: string) =>
     point === 'panel-private' || point.startsWith('private-') || point.includes('|private-') ? 'private'
       : point === 'panel-files' || /(^|\|)new-(note|folder)$/.test(point) ? 'files' : '';
@@ -122,6 +125,7 @@ export function gettingStartedFiles(brand: Brand, place: GuidePlace): Record<str
       ...(panelOf(point) ? [`    panel: ${panelOf(point)}`] : []),
       ...(point ? [`    point: ${q(point)}`] : []),
       ...(wait ? [`    wait: ${wait}`] : []),
+      ...(skipTo[id] ? [`    skip-to: ${skipTo[id]}`] : []),
       `    say: ${q(say)}`,
       ...(i === steps.length - 1 ? ['    done: true'] : []),
     ]),

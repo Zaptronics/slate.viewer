@@ -26,6 +26,11 @@ export interface TourHost {
   reload(): Promise<void>;
   /** Puts answers in a form (relative path) before it opens. */
   prefill(rel: string, answers: Record<string, string | string[]>, note: string): void;
+  /**
+   * Does what a skipped step waited for, when the app can (0.107.0, Dave): Skip on "switch on
+   * Editing" switches it on, as the rest of a hands-on tour needs it.
+   */
+  perform?(wait: string): void;
 }
 
 class TourRunner {
@@ -178,6 +183,30 @@ class TourRunner {
       this.busy = false;
     }
     await this.enter(this.index + 1, true);
+  }
+
+  /**
+   * Skip on a step that waits for the visitor (0.107.0): the app does it when it can (Editing on),
+   * and a step naming `skip-to` goes on there, past steps that only follow from this one.
+   */
+  async skip() {
+    const tour = this.tour;
+    const step = this.step;
+    if (!tour || !step || this.busy) return;
+    const at = this.index;
+    if (step.wait) this.host?.perform?.(step.wait);
+    // Doing it was the step's own event, which has moved the tour on already.
+    if (this.index !== at || this.step !== step) return;
+    const to = step.skipTo ? tour.steps.findIndex(s => s.id === step.skipTo) : -1;
+    if (to <= this.index) { await this.next(); return; }
+    this.problem = '';
+    if (step.stage.length) {
+      this.busy = true;
+      try { await runStage(step.stage); await this.host?.reload(); }
+      catch (error) { this.problem = (error as Error).message; }
+      finally { this.busy = false; }
+    }
+    await this.enter(to, true);
   }
 
   /** Back: shows the step before. What happened in later steps stays as it is. */

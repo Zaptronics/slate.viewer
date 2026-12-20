@@ -181,6 +181,10 @@ test('the getting started guide has a Start Tour link and a tour that waits for 
     ['doc', 'panel-private', 'doc', 'spaces-list|spaces', 'settings-dialog']);
   assert.equal(tour.steps.at(-1).done, true);
   assert.equal(tour.steps.at(-1).point, undefined, 'the last step rings nothing');
+  // Skip on New file or its name box goes past the note to New folder, then on to Change Space.
+  assert.deepEqual(tour.steps.filter(s => s['skip-to']).map(s => [s.id, s['skip-to']]),
+    [['note', 'folder'], ['name', 'folder'], ['folder', 'spaces'], ['folder-name', 'spaces']]);
+  for (const s of tour.steps.filter(s => s['skip-to'])) assert.ok(tour.steps.some(t => t.id === s['skip-to']));
   assert.ok(tour.steps.find(s => s.id === 'settings-dialog').say.includes('Collumii docs'));
   // Without a help link or a Private space the words still make sense.
   const plain = gettingStartedFiles({ name: 'Metatrash' }, { privateSpace: false, spaceName: 'Team notes' });

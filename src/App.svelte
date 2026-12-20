@@ -2240,6 +2240,41 @@
    * Skip for now hides it for this tab only. It needs a username for a space of its own.
    */
   const GETTING_STARTED_SKIPPED = 'metatrash.gettingStarted.skipped';
+  /**
+   * Off to start the free trial from the wizard's second step (0.107.0, Dave): once it has started
+   * the site comes back to Collumii, but not to the page they were on, the Private page beside it,
+   * or the wizard. Kept for a day: the next page of the app goes back to where they were, and then
+   * opens the wizard again at its space step.
+   */
+  const AFTER_TRIAL = 'metatrash.gettingStarted.afterTrial';
+  let resumeGuide = $state<boolean | null>(null);
+  function leavingForTrial(guide: boolean) {
+    const beside = privateRoot && besideRelative !== null ? `${privateRoot}/${besideRelative}` : '';
+    try { localStorage.setItem(AFTER_TRIAL, JSON.stringify({ guide, place: location.pathname, beside, at: Date.now() })); } catch { /* not brought back */ }
+  }
+  /** Back from the trial: true while the page moves on to where they were. */
+  function backFromTrial(): boolean {
+    if (!web) return false;
+    let saved: { guide?: unknown; place?: unknown; beside?: unknown; at?: unknown; back?: boolean } | null = null;
+    try { saved = JSON.parse(localStorage.getItem(AFTER_TRIAL) ?? 'null'); } catch { saved = null; }
+    if (!saved) return false;
+    const fresh = typeof saved.at === 'number' && Date.now() - saved.at < 86_400_000;
+    const place = typeof saved.place === 'string' && saved.place.startsWith('/') && !saved.place.startsWith('//') ? saved.place : '';
+    try {
+      if (fresh && place && !saved.back) {
+        localStorage.setItem(AFTER_TRIAL, JSON.stringify({ ...saved, back: true }));
+        sessionStorage.setItem(BESIDE_KEY, typeof saved.beside === 'string' ? saved.beside : '');
+        location.replace(place);
+        return true;
+      }
+      localStorage.removeItem(AFTER_TRIAL);
+    } catch { return false; }
+    if (!fresh) return false;
+    resumeGuide = saved.guide !== false;
+    gettingStarted = true;
+    return false;
+  }
+
   function offerGettingStarted(signedInNow: boolean, needsName: boolean) {
     if (!web || !signedInNow || !needsName) return;
     try { if (sessionStorage.getItem(GETTING_STARTED_SKIPPED) === '1') return; } catch { /* storage blocked: offer it */ }
@@ -2941,7 +2976,8 @@
   let liveStopping = 0;
 
   function liveEligible(): boolean {
-    return web && autosave && editing && !!liveApi && liveOn && !!editor && keepsWorking() && !workingKept && !publishedView;
+    // Not a Private page beside the space: only its owner ever has it open, and it autosaves.
+    return web && autosave && editing && !!liveApi && liveOn && !!editor && keepsWorking() && besideRelative === null && !workingKept && !publishedView;
   }
 
   // Live editing is for the people editing (0.82.0): in reading view this window leaves the live
@@ -3135,7 +3171,9 @@
 
   /** The open document's changes go to the server: an editable file in a space, on the website. */
   function keepsWorking(): boolean {
-    return workingOn && !!workingApi && !!path && !!openedSpace && spaceRelative(path) !== null && !lockReason && !missingOnDisk;
+    // A Private page open beside the space too (0.107.0, Dave): its notes never autosaved, so leaving
+    // asked about unsaved changes.
+    return workingOn && !!workingApi && !!path && !!openedSpace && (spaceRelative(path) !== null || besideRelative !== null) && !lockReason && !missingOnDisk;
   }
 
   /** A change was made: send it a second after typing stops, or every few seconds while it goes on. */
@@ -7289,6 +7327,7 @@
   const tourRoot = () => (tourInPrivate ? privateRoot : openedSpace ? root : null);
   const tourHost: TourHost = {
     root: tourRoot,
+    perform: wait => { if (wait === 'editing-on' && !editing) setEditing(true); },
     files: () => (tourInPrivate ? privateFiles : folderFiles),
     read: async rel => (await backend.files.read(joinPath(tourRoot()!, rel))).text,
     open: async rel => {
@@ -7870,6 +7909,7 @@
         needsUsername = who?.needsUsername === true;
         // Signed in again on the home page: off to where this account left off (0.107.0).
         if (rememberPlacesWhile(signedIn, account)) return;
+        if (signedIn && !needsUsername && backFromTrial()) return;
         offerGettingStarted(signedIn, needsUsername);
         if (signedIn) void pickerSession().then(found => { siteSession = found; }, () => {});
         if (signedIn) void loadLayoutFromAccount();
@@ -8549,6 +8589,8 @@
     onUsername={name => { account = name; needsUsername = false; void pickerSession().then(found => { siteSession = found; }, () => {}); }}
     onFinish={finishGettingStarted}
     onClose={closeGettingStarted}
+    onOffer={leavingForTrial}
+    {resumeGuide}
   />
 {/if}
 {#if spaceDialog}

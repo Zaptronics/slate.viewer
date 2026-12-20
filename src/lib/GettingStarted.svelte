@@ -28,9 +28,13 @@
     /** The wizard is done: the app writes the guide and opens what comes next. */
     onFinish: (result: GettingStartedResult) => Promise<void>;
     onClose: () => void;
+    /** Off to start the free trial (0.107.0): the app brings them back here afterwards, where they were. */
+    onOffer?: (guide: boolean) => void;
+    /** Back from starting the trial (0.107.0): the guide box as they left it. */
+    resumeGuide?: boolean | null;
   }
 
-  let { username, onUsername, onFinish, onClose }: Props = $props();
+  let { username, onUsername, onFinish, onClose, onOffer, resumeGuide = null }: Props = $props();
 
   type Step = 'loading' | 'welcome' | 'username' | 'space' | 'finishing';
   let step = $state<Step>('loading');
@@ -38,7 +42,8 @@
   let askedName = $state(false);
   let name = $state('');
   let check = $state<{ available: boolean; message?: string; suggestions?: string[]; unchecked?: boolean } | null>(null);
-  let guide = $state(true);
+  // svelte-ignore state_referenced_locally
+  let guide = $state(resumeGuide ?? true);
   let error = $state('');
   let busy = $state(false);
   let spaceName = $state('');
@@ -160,6 +165,7 @@
   }
 
   function go(href: string) {
+    onOffer?.(guide);
     onClose();
     location.href = href;
   }
@@ -230,13 +236,16 @@
         </div>
       </form>
     {:else if step === 'space'}
+      {@const offer = !!acct && !acct.canCreate && (!!brand.spaceOffer || !!acct.createNeeds)}
       {#if askedName}<p class="step">Step 2 of 2</p>{/if}
-      <h2 id="getting-started-title">Create your first space</h2>
+      <!-- Without a plan the step offers the trial (0.107.0, Dave): it says so from its heading down,
+           rather than "Create your first space" over a page with nowhere to make one. -->
+      <h2 id="getting-started-title">{offer && brand.spaceOffer ? brand.spaceOffer.heading : 'Create your first space'}</h2>
       <p>{spaceWhy}</p>
-      {#if acct && !acct.canCreate && (brand.spaceOffer || acct.createNeeds)}
+      {#if offer && acct}
         {#if brand.spaceOffer}
-          <p><strong>{brand.spaceOffer.heading}</strong></p>
           <p>{brand.spaceOffer.text}</p>
+          <p class="muted">Once it has started you come straight back here to name your first space.</p>
         {:else}
           <p>{acct.createNeeds}</p>
         {/if}

@@ -30,6 +30,8 @@ export interface TourStep {
   wait?: string;
   stage: TourOp[];
   thenOpen?: string;
+  /** Skip goes on to this step (0.107.0): past the name box after a New file the visitor skipped. */
+  skipTo?: string;
   done: boolean;
   links: TourLink[];
 }
@@ -98,6 +100,7 @@ export function parseTour(file: string, text: string): Tour {
       ...(str(s.wait) ? { wait: str(s.wait) } : {}),
       stage: ops(s.stage),
       ...(str(s['then-open']) ? { thenOpen: str(s['then-open']) } : {}),
+      ...(str(s['skip-to']) ? { skipTo: str(s['skip-to']) } : {}),
       done: s.done === true,
       links: arr(s.links).map(l => {
         const pair = arr(l);
