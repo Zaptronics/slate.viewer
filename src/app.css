@@ -122,3 +122,14 @@ html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *
   transition-delay: 0s !important;
 }
 body.exporting, body.exporting * { cursor: progress !important; }
+
+/* A link that starts a guided tour (#tour/<id>) is drawn as a button (0.105.0, Dave): the getting
+   started guide's Start Tour stands out. Slate's own link colours would win without !important. */
+.slate-editor-host .cm-slate-link[data-md-url^="#tour/"] {
+  display: inline-block; margin: 4px 0; padding: 9px 20px 9px 16px; border-radius: 9px;
+  background: var(--accent-strong); color: var(--bg) !important; text-decoration: none !important;
+  font-weight: 650; font-size: 1.05em; line-height: 1.3; cursor: pointer;
+  box-shadow: 0 3px 10px rgb(0 0 0 / .18); transition: transform .12s ease, box-shadow .12s ease;
+}
+.slate-editor-host .cm-slate-link[data-md-url^="#tour/"]::before { content: "\25B6\FE0E"; margin-right: 9px; font-size: .85em; }
+.slate-editor-host .cm-slate-link[data-md-url^="#tour/"]:hover { transform: translateY(-1px); box-shadow: 0 5px 14px rgb(0 0 0 / .22); }

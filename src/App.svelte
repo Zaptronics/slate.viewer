@@ -2234,9 +2234,10 @@
   }
 
   /**
-   * The wizard is done (0.103.0): writes the getting started guide (a page and its tour) to the
-   * Private space, or to the space just made where the site has no Private spaces, and opens the
-   * page; without the guide, opens the new space. A guide already there is left as it is.
+   * The wizard is done (0.103.0): writes the getting started guide (a page and its tour) and opens
+   * the page; without the guide, opens the new space. Since 0.105.0 (Dave) a space made in the
+   * wizard comes first: the guide goes in it, so they land in their new space; without one it goes
+   * in the Private space. A guide already there is left as it is.
    */
   async function finishGettingStarted(result: GettingStartedResult) {
     if (!result.guide) {
@@ -2247,17 +2248,19 @@
     let found: PickerSession | null = null;
     for (let tries = 0; tries < 6; tries++) {
       found = await pickerSession().catch(() => null);
-      if (privateSpaceOf(found) || result.space && tries >= 2) break;
+      if (privateSpaceOf(found) || result.space) break;
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
     if (found) siteSession = found;
     const own = privateSpaceOf(found);
-    const target = own?.space ?? result.space;
+    const target = result.space ?? own?.space;
     if (!target) throw new Error('Your space isn\'t ready yet. Choose Getting Started in the command palette in a minute to try again.');
     const at = `/spaces/${target}`;
+    const inPrivate = !result.space && !!own;
     const files = gettingStartedFiles(brand, {
-      privateSpace: !!own,
-      spaceName: own?.name ?? found?.spaces.find(s => s.space === target)?.name ?? target,
+      privateSpace: inPrivate,
+      privateToo: !inPrivate && !!own,
+      spaceName: (inPrivate ? own?.name : found?.spaces.find(s => s.space === target)?.name) ?? target.split('/').pop() ?? target,
     });
     for (const [rel, text] of Object.entries(files)) {
       const there = await backend.files.read(joinPath(at, rel)).then(() => true, () => false);
