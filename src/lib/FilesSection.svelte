@@ -12,6 +12,7 @@
   import { backend, capabilities } from './backend';
   import { basename, joinPath } from './paths';
   import { siteAddress } from './site';
+  import { tourRunner } from './demo/runner.svelte';
   import { conflictOriginal, sizeLabel, type FolderDescription, type VirtualFile } from './space';
   import Section from './Section.svelte';
   import KindIcon from './KindIcon.svelte';
@@ -452,6 +453,8 @@
     newName = '';
     await tick();
     newInput?.focus();
+    // The getting started tour rings the name box next (0.107.0).
+    tourRunner.event(kind === 'folder' ? 'naming folder' : 'naming note');
     if (kind !== 'file' || template === null) return;
     const chosen = template ?? (templatesFor ? (await templatesFor(folder).catch(() => null))?.defaultTemplate || null : null);
     if (!chosen || !creating || createIn !== folder) return;
@@ -1144,6 +1147,7 @@
           <li class="new-entry">
             <input
               class="field rename"
+              data-tour="name-box"
               style:margin-left="{(createKind === 'folder' ? 8 : 22) + depth * 14}px"
               style:width="calc(100% - {(createKind === 'folder' ? 18 : 32) + depth * 14}px)"
               bind:this={newInput}

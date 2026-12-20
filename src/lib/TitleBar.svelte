@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { brand, headerAdditions } from '$edition';
   import { backend, capabilities } from './backend';
   import MenuBar from './MenuBar.svelte';
   import SpacePicker from './SpacePicker.svelte';
   import { pickerSession, type OtherAccount } from './siteSpaces';
-  import { forgetAccountPlace, forgetAllPlaces, goingHome, placeAfterSwitch } from './site';
+  import { forgetPlace, goingHome, placeAfterSwitch } from './site';
   import { keepInView } from './keepInView';
   import { EXPORT_FORMATS, type ExportFormat } from './pandoc';
   import { customTitleBar, type MenuItem } from './menu';
@@ -126,6 +126,19 @@
 
   /** metatrash.com: the space picker's anchor while it is open. */
   let picker = $state<DOMRect | null>(null);
+
+  // A guided tour's step that isn't about the space picker or the account menu closes them
+  // (0.107.0): the step after Change Space's list, or after Settings, starts clear.
+  $effect(() => {
+    void tourRunner.generation;
+    if (!tourRunner.tour || tourRunner.folded) return;
+    const point = tourRunner.finished ? '' : tourRunner.step?.point ?? '';
+    const names = point.split('|').map(name => name.trim());
+    untrack(() => {
+      if (picker && !names.includes('spaces-list')) picker = null;
+      if (accountOpen && !names.includes('settings') && !names.includes('help')) accountOpen = false;
+    });
+  });
   let accountOpen = $state(false);
   /** metatrash.com: the theme menu (0.36.0, the space picker's look instead of the browser's list). */
   let themeOpen = $state(false);
@@ -148,7 +161,8 @@
     try {
       const { csrf } = await pickerSession();
       const res = await fetch('/api/v1/site/logout', { method: 'POST', headers: csrf ? { 'X-Metatrash-CSRF': csrf } : {}, credentials: 'same-origin' });
-      if (res.ok) forgetAllPlaces();
+      // The browser-wide place goes; the account keeps its own, so signing in again opens it (0.107.0).
+      if (res.ok) forgetPlace();
       location.href = res.ok ? '/' : '/account';
     } catch {
       location.href = '/account';
@@ -219,7 +233,6 @@
     if (busy) return;
     const done = await accountAction('signout', name);
     if (!done) return;
-    forgetAccountPlace(name);
     if (name !== account) { void loadAccounts(); return; }
     accountOpen = false;
     location.href = done.signedIn && done.account ? placeAfterSwitch(done.account) : '/';

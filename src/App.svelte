@@ -66,7 +66,7 @@
   import { readConvertedPage, convertedFrontMatter, convertedToday, pageEdited, pageForOriginal, pdfPageOf, pdfPageLink, type ConvertedPage } from './lib/converted';
   import OpenSpace from './lib/OpenSpace.svelte';
   import GettingStarted, { type GettingStartedResult } from './lib/GettingStarted.svelte';
-  import { GUIDE_PAGE, gettingStartedFiles } from './lib/gettingStartedGuide';
+  import { GUIDE_PAGE, gettingStartedFiles, spaceWelcomeFiles } from './lib/gettingStartedGuide';
   import UpdateDialog, { type UpdateCheck } from './lib/UpdateDialog.svelte';
   import FolderProperties from './lib/FolderProperties.svelte';
   import {
@@ -273,8 +273,25 @@
   let settings = $state<string | null>(null);
   function readSettingsHash() {
     const hash = decodeURIComponent(location.hash.slice(1));
+    const was = settings;
     settings = web && (hash === 'settings' || hash.startsWith('settings/')) ? hash : null;
+    if (was === null && settings !== null) tourRunner.event('settings-opened');
   }
+  /** A guided tour closed Settings (0.107.0): going back past its pages doesn't fold the tour away. */
+  let tourClosingSettings = false;
+  // A tour step that isn't about Settings closes it (0.107.0, Dave): the tour's last step showed its
+  // ring down the page with Settings still open over it.
+  $effect(() => {
+    void tourRunner.generation;
+    if (!tourRunner.tour || tourRunner.folded) return;
+    const point = tourRunner.finished ? '' : tourRunner.step?.point ?? '';
+    if (point.split('|').some(name => name.trim() === 'settings-dialog')) return;
+    untrack(() => {
+      if (settings === null) return;
+      tourClosingSettings = settingsDepth > 0;
+      closeSettings();
+    });
+  });
   function closeSettings() {
     settings = null;
     // Opened in this visit (0.75.0): its pages are entries of the browser's history, so going back
@@ -1997,7 +2014,9 @@
     // An entry the page didn't make: a #heading or #settings link (hashchange sees to those).
     if (typeof state.mtIndex !== 'number') return;
     // Back or Forward to another document leaves a guided tour: its bubble folds away (0.78.0).
-    tourRunner.navigatedAway();
+    // Not when the tour itself closed Settings, which goes back past its pages (0.107.0).
+    if (tourClosingSettings) tourClosingSettings = false;
+    else tourRunner.navigatedAway();
     const steps = state.mtIndex - navIndex;
     navIndex = state.mtIndex;
     settingsDepth = typeof state.mtSettings === 'number' ? state.mtSettings : 0;
@@ -2265,6 +2284,13 @@
       if (!there) await backend.files.write(joinPath(at, rel), text, false);
     }
     if (own && result.space) {
+      // The space they made gets a welcome page of its own (0.107.0, Dave: it was empty).
+      const shared = `/spaces/${result.space}`;
+      const sharedName = found?.spaces.find(s => s.space === result.space)?.name ?? result.space;
+      for (const [rel, text] of Object.entries(spaceWelcomeFiles(brand, sharedName))) {
+        const there = await backend.files.read(joinPath(shared, rel)).then(() => true, () => false);
+        if (!there) await backend.files.write(joinPath(shared, rel), text, false).catch(() => {});
+      }
       // Into the new space, with the guide open beside it (see BESIDE_KEY).
       try { sessionStorage.setItem(BESIDE_KEY, `${at}/${GUIDE_PAGE}`); } catch { /* the space still opens */ }
       setSection('private', true);
@@ -7842,7 +7868,8 @@
         signedIn = who?.signedIn === true;
         account = typeof who?.account === 'string' ? who.account : '';
         needsUsername = who?.needsUsername === true;
-        rememberPlacesWhile(signedIn, account);
+        // Signed in again on the home page: off to where this account left off (0.107.0).
+        if (rememberPlacesWhile(signedIn, account)) return;
         offerGettingStarted(signedIn, needsUsername);
         if (signedIn) void pickerSession().then(found => { siteSession = found; }, () => {});
         if (signedIn) void loadLayoutFromAccount();

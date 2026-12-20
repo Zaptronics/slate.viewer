@@ -139,7 +139,7 @@
   </div>
 {/snippet}
 
-<div class="picker" bind:this={box} {style} role="dialog" aria-label="Change space" tabindex="-1" onkeydown={onKeydown}>
+<div class="picker" data-tour="spaces-list" bind:this={box} {style} role="dialog" aria-label="Change space" tabindex="-1" onkeydown={onKeydown}>
   <input
     bind:this={input}
     bind:value={filter}

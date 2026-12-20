@@ -94,6 +94,11 @@ const placeAddress = (address: string) => address === '/' || /^\/(spaces|docs)\/
  * was, so signing in again opened it. null until the page knows; addresses shown meanwhile wait.
  */
 let remembering: boolean | null = null;
+/**
+ * The home page opened as an arrival (not a reload, Back or the home link) with no browser-wide
+ * place to go back to, as after signing in again: the account's own place may still say (0.107.0).
+ */
+let homeLanding = false;
 let waitingPlace: string | null = null;
 /**
  * The signed-in account (0.95.0): each account of the browser also keeps its own last place, so
@@ -114,29 +119,37 @@ function rememberPlace(address: string) {
 }
 
 /** The page found out whether it is signed in, and as whom: remember places from now on only if it is. */
-export function rememberPlacesWhile(signedIn: boolean, account = '') {
+export function rememberPlacesWhile(signedIn: boolean, account = ''): boolean {
   remembering = signedIn;
   placeAccount = signedIn ? account : '';
+  const landed = homeLanding;
+  homeLanding = false;
+  // Signed in again on the home page (0.107.0): signing out forgot the browser's place but not
+  // this account's, so open that, before the home page is remembered in its stead.
+  if (signedIn && account && landed) {
+    try {
+      const last = localStorage.getItem(accountPlace(account));
+      if (last && last !== '/' && placeAddress(last)) {
+        waitingPlace = null;
+        localStorage.setItem(LAST_PLACE, last);
+        location.replace(last);
+        return true;
+      }
+    } catch { /* nothing remembered */ }
+  }
   const waiting = waitingPlace;
   waitingPlace = null;
   if (waiting) rememberPlace(waiting);
+  return false;
 }
 
-/** Forgets the last place (signing out: the next person on this browser starts at the home page). */
+/**
+ * Forgets the browser-wide last place (signing out: the next person on this browser starts at the
+ * home page). Each account's own place stays (0.107.0, Dave): it is used only once that account
+ * signs in again, and then the site opens where they left off, as it did before they signed out.
+ */
 export function forgetPlace() {
   try { localStorage.removeItem(LAST_PLACE); } catch { /* nothing remembered */ }
-}
-
-/** Signing out of every account: forgets each account's own last place too (0.95.0). */
-export function forgetAllPlaces() {
-  try {
-    for (const key of Object.keys(localStorage)) if (key === LAST_PLACE || key.startsWith(`${LAST_PLACE}:`)) localStorage.removeItem(key);
-  } catch { /* nothing remembered */ }
-}
-
-/** Signing out of one account of several: forgets that account's last place (0.95.0). */
-export function forgetAccountPlace(account: string) {
-  try { localStorage.removeItem(accountPlace(account)); } catch { /* nothing remembered */ }
 }
 
 /**
@@ -177,7 +190,8 @@ export function restoreLastPlace(): boolean {
     return false;
   }
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
-  if (!last || last === '/' || !placeAddress(last) || navigation?.type === 'reload' || navigation?.type === 'back_forward') return false;
+  if (navigation?.type === 'reload' || navigation?.type === 'back_forward') return false;
+  if (!last || last === '/' || !placeAddress(last)) { homeLanding = true; return false; }
   // Forgotten on the way (0.80.0): the page that opens remembers itself again when it is there,
   // but a page that has gone (a 404) doesn't, so Home then shows the home page instead of sending
   // the person back to the missing page every time.

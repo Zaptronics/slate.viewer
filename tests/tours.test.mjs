@@ -165,20 +165,42 @@ test('the getting started guide has a Start Tour link and a tour that waits for 
   assert.match(page, /Ctrl\+Shift\+P/);
   const own = frontMatterYaml(files[GUIDE_TOUR]);
   assert.deepEqual(own.steps.filter(s => s.panel).map(s => [s.point, s.panel]),
-    [['panel-private', 'private'], ['private-new-note', 'private'], ['private-new-folder', 'private']]);
+    [['panel-private', 'private'], ['private-new-note', 'private'], ['name-box|private-new-note', 'private'],
+      ['private-new-folder', 'private'], ['name-box|private-new-folder', 'private']]);
   // tours.ts reads the same front matter (its imports don't load under node, so the fields are checked here).
   const tour = frontMatterYaml(files[GUIDE_TOUR]);
   assert.equal(tour.tour, 'getting-started');
   assert.equal(tour.reading, false);
   assert.equal(tour.characters, false);
   assert.equal(tour.start, GUIDE_PAGE);
-  assert.deepEqual(tour.steps.filter(s => s.wait).map(s => s.wait), ['editing-on', 'note-created', 'folder-created', 'menu-opened account']);
+  // 0.107.0 (Dave): what the tour has them open gets a step that rings it; Finish opens the page.
+  assert.equal(tour.finish, GUIDE_PAGE);
+  assert.deepEqual(tour.steps.filter(s => s.wait).map(s => s.wait),
+    ['editing-on', 'naming note', 'note-created', 'naming folder', 'folder-created', 'spaces-opened', 'menu-opened account', 'settings-opened']);
+  assert.deepEqual(tour.steps.filter(s => !s.wait && s.point).map(s => s.point),
+    ['doc', 'panel-private', 'doc', 'spaces-list|spaces', 'settings-dialog']);
   assert.equal(tour.steps.at(-1).done, true);
-  assert.ok(tour.steps.find(s => s.id === 'settings').say.includes('Collumii docs'));
+  assert.equal(tour.steps.at(-1).point, undefined, 'the last step rings nothing');
+  assert.ok(tour.steps.find(s => s.id === 'settings-dialog').say.includes('Collumii docs'));
   // Without a help link or a Private space the words still make sense.
   const plain = gettingStartedFiles({ name: 'Metatrash' }, { privateSpace: false, spaceName: 'Team notes' });
   assert.match(plain[GUIDE_PAGE], /This is \*\*Team notes\*\*/);
   assert.doesNotMatch(plain[GUIDE_PAGE], /Private space/);
   assert.doesNotMatch(plain[GUIDE_PAGE], /docs/i);
-  assert.equal(frontMatterYaml(plain[GUIDE_TOUR]).steps.length, 10);
+  const plainTour = frontMatterYaml(plain[GUIDE_TOUR]);
+  assert.equal(plainTour.steps.length, 14);
+  assert.deepEqual(plainTour.steps.filter(s => s.panel).map(s => [s.point, s.panel]),
+    [['panel-files', 'files'], ['new-note', 'files'], ['name-box|new-note', 'files'], ['new-folder', 'files'], ['name-box|new-folder', 'files']]);
+});
+
+// 0.107.0 (Dave): the space made in the wizard gets a welcome page of its own.
+test('the space made in the wizard gets a welcome page about sharing', async () => {
+  const { spaceWelcomeFiles } = await import('../src/lib/gettingStartedGuide.ts');
+  const files = spaceWelcomeFiles({ name: 'Collumii' }, 'Team notes');
+  assert.deepEqual(Object.keys(files), ['Welcome.md']);
+  const page = files['Welcome.md'];
+  assert.match(page, /^# Welcome to Team notes /);
+  assert.match(page, /\(#settings\/spaces\)/);
+  for (const level of ['Read', 'Change data', 'Edit']) assert.match(page, new RegExp(`\\*\\*${level}\\*\\*`));
+  assert.match(page, /Private space has a Getting started page/);
 });

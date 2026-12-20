@@ -8,6 +8,7 @@
 //   row:<text>           the table row or list item (a card's too) holding that text (0.78.0)
 //   panel-<id>           the side panel's button: files, search, outline, history
 //   any other name       the element with data-tour="<name>"
+//   a|b                  the first of them shown (0.107.0): the name box, or else the New file button
 
 const norm = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -21,6 +22,13 @@ const all = <T extends Element>(within: ParentNode, selector: string) => [...wit
 
 export function findAnchor(point: string | undefined): HTMLElement | null {
   if (!point) return null;
+  if (point.includes('|') && !/^(card|heading|row):/.test(point)) {
+    for (const one of point.split('|')) {
+      const found = findAnchor(one.trim());
+      if (found) return found;
+    }
+    return null;
+  }
   const doc = document.querySelector<HTMLElement>('[data-tour="doc"]');
   const within = doc ?? document.body;
   if (point === 'doc') return doc;

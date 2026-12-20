@@ -14,6 +14,8 @@
   let bubble = $state<HTMLElement | null>(null);
   let target = $state<DOMRect | null>(null);
   let place = $state<{ top: number; left: number } | null>(null);
+  let nudging = $state(false);
+  let nudgeTimer: ReturnType<typeof setTimeout> | undefined;
   let scrolledFor = -1;
   let scrolledAt = 0;
   let settled = false;
@@ -45,13 +47,18 @@
     const gap = 14;
     const vw = innerWidth;
     const vh = innerHeight;
+    const clampX = (x: number) => Math.max(12, Math.min(vw - w - 12, x));
+    const clampY = (y: number) => Math.max(12, Math.min(vh - h - 12, y));
+    if (target && target.width > vw * 0.4 && target.height > vh * 0.5 && target.width < vw * 0.9) {
+      // A dialog such as Settings (0.107.0): beside it where there is room, so it stays in view.
+      if (target.left - gap - w > 0) { place = { top: clampY(target.top + 24), left: target.left - gap - w }; return; }
+      if (target.right + gap + w < vw) { place = { top: clampY(target.top + 24), left: target.right + gap }; return; }
+    }
     if (!target || (target.width > vw * 0.6 && target.height > vh * 0.5)) {
       // Nothing to point at, or the whole page: the lower right corner.
       place = { top: vh - h - 24, left: vw - w - 24 };
       return;
     }
-    const clampX = (x: number) => Math.max(12, Math.min(vw - w - 12, x));
-    const clampY = (y: number) => Math.max(12, Math.min(vh - h - 12, y));
     // A button in the side bar (New file, New folder): beside it, not below, where the name box it
     // opens would be hidden under the bubble (0.106.0, Dave).
     if (target.right < vw * 0.4 && target.right + gap + w < vw) { place = { top: clampY(target.top), left: target.right + gap }; return; }
@@ -82,6 +89,48 @@
     return () => { removeEventListener('resize', onMove); removeEventListener('scroll', onMove, true); };
   });
 
+  /**
+   * While a step shows, only what it rings can be clicked, and the bubble (0.107.0, Dave): a click
+   * anywhere else could open a menu or dialog over the tour, or close one the tour opened. Pause and
+   * explore folds the tour away for anyone who wants to look around. A page that a step waits on
+   * for a form keeps working, and so does the name box New file and New folder open.
+   */
+  function allowed(element: Element): boolean {
+    if (bubble?.contains(element) || element.closest('.tour-bubble, .tour-pill')) return true;
+    const current = runner.step;
+    if (runner.finished || runner.busy || !current) return false;
+    const anchor = findAnchor(current.point);
+    if (anchor?.contains(element)) return true;
+    const wait = current.wait ?? '';
+    if (wait.startsWith('form-submitted') && element.closest('[data-tour="doc"]')) return true;
+    if ((wait === 'note-created' || wait === 'folder-created') && element.closest('[data-tour="name-box"]')) return true;
+    return false;
+  }
+
+  function nudge() {
+    nudging = false;
+    clearTimeout(nudgeTimer);
+    requestAnimationFrame(() => { nudging = true; nudgeTimer = setTimeout(() => (nudging = false), 450); });
+  }
+
+  $effect(() => {
+    const guard = (event: Event) => {
+      if (!runner.tour || runner.folded) return;
+      const element = event.target instanceof Element ? event.target : null;
+      if (!element || allowed(element)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.type === 'pointerdown') nudge();
+    };
+    const names = ['pointerdown', 'mousedown', 'click', 'dblclick', 'auxclick', 'contextmenu', 'dragstart'];
+    const opts = { capture: true, passive: false };
+    for (const name of names) addEventListener(name, guard, opts);
+    return () => { for (const name of names) removeEventListener(name, guard, opts); clearTimeout(nudgeTimer); };
+  });
+
+  /** The tour changes nothing but what the visitor does themselves (the getting started tour): no demo note. */
+  const staged = $derived(!!runner.tour && (runner.tour.setup.length > 0 || runner.tour.steps.some(s => s.stage.length > 0 || !!s.prefill)));
+
   function onKey(event: KeyboardEvent) {
     if (event.key === 'Escape' && runner.tour && !runner.folded) { event.stopPropagation(); runner.fold(true); }
   }
@@ -94,6 +143,9 @@
     if (wait === 'note-created') return 'Make a note to carry on.';
     if (wait === 'folder-created') return 'Make a folder to carry on.';
     if (wait === 'spaces-opened') return 'Open Change Space to carry on.';
+    if (wait === 'naming note') return 'Choose New file to carry on.';
+    if (wait === 'naming folder') return 'Choose New folder to carry on.';
+    if (wait === 'settings-opened') return 'Choose Settings to carry on.';
     if (wait.startsWith('menu-opened')) return 'Open the menu to carry on.';
     return '';
   };
@@ -110,6 +162,7 @@
   <div
     class="tour-bubble"
     class:sheet={narrow}
+    class:nudge={nudging}
     bind:this={bubble}
     role="dialog"
     aria-label="Guided tour: {runner.tour.title}"
@@ -140,7 +193,7 @@
       {/if}
       <div class="tour-buttons">
         <button type="button" onclick={() => runner.restart()}>Start Again</button>
-        <button type="button" onclick={() => runner.fold(true)}>Explore Freely</button>
+        <button type="button" onclick={() => runner.fold(true)}>Pause and explore</button>
         <button type="button" class:primary={!runner.tour.next} onclick={() => runner.finish()}>Finish</button>
       </div>
     {:else}
@@ -160,11 +213,11 @@
           <button type="button" class="primary" disabled={runner.busy} onclick={() => runner.next()}>{step.done || runner.index === runner.count - 1 ? 'Finish' : 'Next'}</button>
         {/if}
         <span class="spacer"></span>
-        <button type="button" class="quiet" onclick={() => runner.fold(true)} title="Hide the guide and look around; your place is kept">Explore</button>
+        <button type="button" class="quiet" onclick={() => runner.fold(true)} title="Hide the guide and click anything; Resume brings you back to this step">Pause and explore</button>
         <button type="button" class="quiet" onclick={() => runner.exit()} title="End the demo and forget its changes">Exit</button>
       </div>
     {/if}
-    <p class="tour-note">Demo: what you do here is kept in this tab only and saved for nobody.</p>
+    {#if staged}<p class="tour-note">Demo: what you do here is kept in this tab only and saved for nobody.</p>{/if}
   </div>
 {:else if runner.problem}
   <div class="tour-bubble error" role="alert">
@@ -238,7 +291,17 @@
     cursor: pointer;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15);
   }
+  /* A click the tour held back: the bubble gives a little shake to say where to look. */
+  .tour-bubble.nudge { animation: tour-nudge 0.4s ease; }
+  @keyframes tour-nudge {
+    0%, 100% { transform: translateX(0); }
+    20% { transform: translateX(-6px); }
+    40% { transform: translateX(6px); }
+    60% { transform: translateX(-4px); }
+    80% { transform: translateX(3px); }
+  }
   @media (prefers-reduced-motion: reduce) {
     .tour-ring { transition: none; }
+    .tour-bubble.nudge { animation: none; outline: 2px solid var(--accent, #0969da); }
   }
 </style>

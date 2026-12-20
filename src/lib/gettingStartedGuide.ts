@@ -72,37 +72,39 @@ export function gettingStartedFiles(brand: Brand, place: GuidePlace): Record<str
     '',
   ].filter((line, i, all) => line !== '' || all[i - 1] !== '').join('\n');
 
-  // [id, point, wait, say]; a step pointing into a side panel opens it first.
-  const steps: string[][] = own ? [
+  // [id, point, wait, say]; a step pointing into a side panel opens it first. Since 0.107.0 (Dave)
+  // each thing the tour has them open gets its own step that rings it: the name box New file and New
+  // folder open, Change Space's list and Settings, so the bubble moves out of their way. "a|b"
+  // points at a, or at b when a isn't open (Back to the step after the box closed).
+  const p = own ? 'private-' : '';
+  const settingsWords = help
+    ? `Everything about your account lives here: your spaces and who can use them, connected apps and how you sign in. Any question about ${name}? ${help.label} are in the account menu, just below Settings.`
+    : `Everything about your account lives here: your spaces and who can use them, connected apps and how you sign in.`;
+  const steps: string[][] = [
     ['welcome', 'doc', '', `Welcome to ${name}! This page is yours to keep or delete. Let's find our way around: choose Next.`],
     ['editing', 'editing', 'editing-on', `Pages open for reading, so nothing changes by accident. Switch on Editing here to make changes.`],
-    ['files', 'panel-private', '', `This is your Private space: only you can see what's in it. It stays here beside whichever space you open.`],
-    ['note', 'private-new-note', 'note-created', `Now make your first note: choose New file, type a name and press Enter.`],
+    own
+      ? ['files', 'panel-private', '', `This is your Private space: only you can see what's in it. It stays here beside whichever space you open.`]
+      : ['files', 'panel-files', '', `Files lists everything in this space. Open it any time from this button.`],
+    ['note', `${p}new-note`, 'naming note', `Now make your first note. Choose New file.`],
+    ['name', `name-box|${p}new-note`, 'note-created', `Type a name for your note and press Enter.`],
     ['write', 'doc', '', `Your note is open. Type anything you like: it saves as you go, and Ctrl+S saves straight away.`],
-    ['folder', 'private-new-folder', 'folder-created', `Folders keep things tidy. Choose New folder, give it a name and press Enter. You can drag notes onto it later.`],
-    ['spaces', 'spaces', '', `Change Space switches between the spaces you make and the ones people share with you. Files, at the top of the left side, lists the open space.`],
+    ['folder', `${p}new-folder`, 'naming folder', `Folders keep things tidy. Choose New folder.`],
+    ['folder-name', `name-box|${p}new-folder`, 'folder-created', `Give your folder a name and press Enter. You can drag notes onto it later.`],
+    ['spaces', 'spaces', 'spaces-opened', `Change Space switches between your spaces. Open it to have a look.`],
+    ['spaces-list', 'spaces-list|spaces', '', own
+      ? `Here are the spaces you make and the ones people share with you. Pick one to switch. Files, at the top of the left side, lists the open space, and your Private space stays beside it.`
+      : `Here are the spaces you make and the ones people share with you. Pick one any time to switch.`],
     ['account', 'account', 'menu-opened account', `Your account menu is here. Open it to carry on.`],
-    ['settings', 'settings', '', help
-      ? `Settings is where you make spaces, invite people, connect AI apps and choose how you sign in. Just below it, ${help.label} answer any question about ${name}.`
-      : `Settings is where you make spaces, invite people, connect AI apps and choose how you sign in.`],
-    ['done', 'doc', '', `That's the tour! This page stays in your Private space: choose Start Tour to take it again.`],
-  ] : [
-    ['welcome', 'doc', '', `Welcome to ${name}! This page is yours to keep or delete. Let's find our way around: choose Next.`],
-    ['editing', 'editing', 'editing-on', `Pages open for reading, so nothing changes by accident. Switch on Editing here to make changes.`],
-    ['files', 'panel-files', '', `Files lists everything in this space. Open it any time from this button.`],
-    ['note', 'new-note', 'note-created', `Now make your first note: choose New file, type a name and press Enter.`],
-    ['write', 'doc', '', `Your note is open. Type anything you like: it saves as you go, and Ctrl+S saves straight away.`],
-    ['folder', 'new-folder', 'folder-created', `Folders keep things tidy. Choose New folder, give it a name and press Enter. You can drag notes onto it later.`],
-    ['spaces', 'spaces', '', `Change Space switches between your spaces: the spaces you make and the ones people share with you.`],
-    ['account', 'account', 'menu-opened account', `Your account menu is here. Open it to carry on.`],
-    ['settings', 'settings', '', help
-      ? `Settings is where you make spaces, invite people, connect AI apps and choose how you sign in. Just below it, ${help.label} answer any question about ${name}.`
-      : `Settings is where you make spaces, invite people, connect AI apps and choose how you sign in.`],
-    ['done', 'doc', '', `That's the tour! Come back to this page any time from Files, and choose Start Tour to take it again.`],
+    ['settings', 'settings|account', 'settings-opened', `Settings is where you make spaces, invite people and connect AI apps. Choose Settings to open it.`],
+    ['settings-dialog', 'settings-dialog', '', settingsWords],
+    ['done', '', '', own
+      ? `That's the tour, and you're all set! Next, try the five things on the Getting started page: Finish takes you there. It stays in your Private space, with Start Tour to take this tour again.`
+      : `That's the tour, and you're all set! Next, try the five things on the Getting started page: Finish takes you there. Start Tour on it takes this tour again.`],
   ];
   const panelOf = (point: string) =>
-    point === 'panel-private' || point.startsWith('private-') ? 'private'
-      : point === 'panel-files' || point === 'new-note' || point === 'new-folder' ? 'files' : '';
+    point === 'panel-private' || point.startsWith('private-') || point.includes('|private-') ? 'private'
+      : point === 'panel-files' || /(^|\|)new-(note|folder)$/.test(point) ? 'files' : '';
   const tour = [
     '---',
     'tour: getting-started',
@@ -111,13 +113,14 @@ export function gettingStartedFiles(brand: Brand, place: GuidePlace): Record<str
     'reading: false',
     'characters: false',
     `start: ${q(GUIDE_PAGE)}`,
+    `finish: ${q(GUIDE_PAGE)}`,
     'steps:',
     ...steps.flatMap(([id, point, wait, say], i) => [
       `  - id: ${id}`,
       '    who: guide',
       ...(i === 0 ? [`    open: ${q(GUIDE_PAGE)}`] : []),
       ...(panelOf(point) ? [`    panel: ${panelOf(point)}`] : []),
-      `    point: ${point}`,
+      ...(point ? [`    point: ${q(point)}`] : []),
       ...(wait ? [`    wait: ${wait}`] : []),
       `    say: ${q(say)}`,
       ...(i === steps.length - 1 ? ['    done: true'] : []),
@@ -128,4 +131,40 @@ export function gettingStartedFiles(brand: Brand, place: GuidePlace): Record<str
     '',
   ].join('\n');
   return { [GUIDE_PAGE]: page, [GUIDE_TOUR]: tour };
+}
+
+/**
+ * The page the getting started wizard writes in the space they made (0.107.0, Dave: it was empty
+ * while the guide went in the Private space): what a shared space is for, and how to bring people
+ * in. No tour: the one in the Private space covers finding your way around.
+ */
+export function spaceWelcomeFiles(brand: Brand, spaceName: string): Record<string, string> {
+  const name = brand.name;
+  const page = [
+    `# Welcome to ${spaceName} 🎉`,
+    '',
+    `This is your first space. Unlike your Private space, a space is for sharing: invite people and you all work on the same notes, lists and forms, each change saved as you go.`,
+    '',
+    '## Bring people in',
+    '',
+    `Open [Settings](#settings/spaces), choose **Sharing and settings** beside ${spaceName}, then **Members**. For each person you invite, choose what they can do:`,
+    '',
+    '| They can | Which means |',
+    '| --- | --- |',
+    '| **Read** | See everything, change nothing. |',
+    '| **Change data** | Tick boxes, move cards, fill in tables and forms, but leave the pages themselves alone. |',
+    '| **Edit** | Everything: write and rearrange pages, set up tables and forms. |',
+    '',
+    '## Make it yours',
+    '',
+    '- **Start a page for each thing you track:** a project, a client, a weekly meeting. Type / in a note for to-do lists, tables and diagrams.',
+    '- **Keep it tidy with folders.** Drag notes onto a folder in Files.',
+    `- **Lost?** Your Private space has a Getting started page with a tour of ${name}.`,
+    '',
+    '---',
+    '',
+    `This page is yours: change it into the front page of ${spaceName}, or delete it.`,
+    '',
+  ].join('\n');
+  return { 'Welcome.md': page };
 }

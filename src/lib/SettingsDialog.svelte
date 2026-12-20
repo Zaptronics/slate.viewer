@@ -314,7 +314,7 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="backdrop" onclick={() => !busy && onClose()}>
-  <div class="panel" class:narrow bind:this={panel} role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1" onclick={event => event.stopPropagation()}>
+  <div class="panel" class:narrow data-tour="settings-dialog" bind:this={panel} role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1" onclick={event => event.stopPropagation()}>
     <button class="x" title="Close (Esc)" aria-label="Close settings" onclick={onClose}>
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
     </button>
