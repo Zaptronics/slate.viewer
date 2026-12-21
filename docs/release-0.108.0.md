@@ -5,10 +5,19 @@ Collumii 0.96.143. On top of 0.107.0; ships in Collumii 0.96.144 with Metatrash 
 
 ## What changes
 
-- **A Private page open beside a space autosaves** (`App.svelte` keepsWorking; Dave: the note made in the tour never
-  saved, so Change Space asked "Leave site?" and the tour's end asked to save it). Only pages of the open space kept
-  their changes on the server; a Private page beside it now does too. It doesn't join live editing: only its owner
-  has it.
+- **A Private page works like a page of any space** (`App.svelte` placeOf; Dave: "private spaces should work the
+  same as any other space unless there's a good reason"). A Private page only shows beside another space, and every
+  check of "is this file in the open space" left it out. One function now answers which space a file is in (the
+  open space or the Private space beside it; more when several spaces can be open), and these use it:
+  - autosave and live editing (the tour's note never saved, so Change Space asked "Leave site?" and the tour's end
+    asked to save it);
+  - the History panel (no saved versions showed for a Private page);
+  - the save checks (file size), the "in Metatrash" wording of the newer-version questions;
+  - printing: the folder's print picture, page footer and absolute links;
+  - sending a form on a Private page;
+  - opening a Private page from the Unsaved files list (beside the space, not by leaving it).
+  Left as it is, for a reason: publishing a workflow and reviewing sent-back copies (a Private space can't be shared,
+  so nobody else sends anything to it).
 - **Skip skips what follows from the step** (`lib/demo/runner.svelte.ts` skip, tour step `skip-to`): skipping New file
   (or its name box) goes on to New folder, past the name box and "your note is open"; skipping New folder goes on to
   Change Space.

@@ -473,7 +473,7 @@
       return false;
     }
     const text = toFileText(markdown, format);
-    const inSpace = spaceRelative(target);
+    const inSpace = placeOf(target)?.rel ?? null;
     if (inSpace !== null && !(await spaceAllowsSave(target, inSpace, text))) return false;
     // Spaces store UTF-8 without a byte order mark.
     const hasBom = inSpace !== null ? false : format.hasBom;
@@ -531,7 +531,7 @@
     }
     if (current.text === diskText) return true;
     if (draftMode()) return askNewer(current);
-    const where = openedSpace && spaceRelative(path) !== null ? 'in Metatrash' : 'on disk';
+    const where = placeOf(path) ? 'in Metatrash' : 'on disk';
     const choice = await message(`${name} changed ${where} while you were editing.\n\nCompare the two versions, or keep yours and replace theirs?`, {
       title: 'Slate Viewer',
       kind: 'warning',
@@ -2976,8 +2976,7 @@
   let liveStopping = 0;
 
   function liveEligible(): boolean {
-    // Not a Private page beside the space: only its owner ever has it open, and it autosaves.
-    return web && autosave && editing && !!liveApi && liveOn && !!editor && keepsWorking() && besideRelative === null && !workingKept && !publishedView;
+    return web && autosave && editing && !!liveApi && liveOn && !!editor && keepsWorking() && !workingKept && !publishedView;
   }
 
   // Live editing is for the people editing (0.82.0): in reading view this window leaves the live
@@ -3080,7 +3079,7 @@
     liveStatus = null;
     if (editor && path === link.path) baseline = editor.getMarkdown();
     if (reason.startsWith('moved:')) {
-      const rel = spaceRelative(link.path);
+      const rel = placeOf(link.path)?.rel ?? null;
       const moved = rel === null ? null : link.path.slice(0, link.path.length - rel.length) + reason.slice('moved:'.length);
       // A rename made here moves the open document itself a moment later.
       await new Promise(resolve => setTimeout(resolve, 1500));
@@ -3171,9 +3170,9 @@
 
   /** The open document's changes go to the server: an editable file in a space, on the website. */
   function keepsWorking(): boolean {
-    // A Private page open beside the space too (0.107.0, Dave): its notes never autosaved, so leaving
+    // A Private page open beside the space too (0.108.0, Dave): its notes never autosaved, so leaving
     // asked about unsaved changes.
-    return workingOn && !!workingApi && !!path && !!openedSpace && (spaceRelative(path) !== null || besideRelative !== null) && !lockReason && !missingOnDisk;
+    return workingOn && !!workingApi && !!path && !!placeOf(path) && !lockReason && !missingOnDisk;
   }
 
   /** A change was made: send it a second after typing stops, or every few seconds while it goes on. */
@@ -3338,6 +3337,12 @@
     if (target === path) return;
     if (openedSpace && spaceRelative(target) !== null) {
       await openDocument(target);
+      return;
+    }
+    // A Private page opens beside the space, as it always does (0.108.0).
+    const own = placeOf(target);
+    if (own && privateRoot && own.place.folder === privateRoot) {
+      await openFromFolder(own.rel, {}, privateRoot);
       return;
     }
     if (dirty && keepsWorking() && !(await flushWorking())) {
@@ -3505,7 +3510,7 @@
 
     if (dirty) {
       diskPromptOpen = true;
-      const where = openedSpace && spaceRelative(watched) !== null ? 'in Metatrash' : 'by another program';
+      const where = placeOf(watched) ? 'in Metatrash' : 'by another program';
       const choice = await message(`${name} changed ${where} while you were editing.\n\nCompare the two versions, use theirs and lose your changes here, or keep yours (saving replaces theirs)?`, {
         title: 'Slate Viewer',
         kind: 'warning',
@@ -3539,7 +3544,7 @@
     // The user is looking at this version now, so saving the merge mustn't warn about it again.
     diskText = doc.text;
     workingFresh = true;
-    const label = openedSpace && spaceRelative(path) !== null ? 'Metatrash version' : 'Disk version';
+    const label = placeOf(path) ? 'Metatrash version' : 'Disk version';
     try {
       await editor.compare(doc.text, { label });
     } catch (error) {
@@ -3624,7 +3629,7 @@
   /** The revision Slate is comparing with, while it is. */
   let historyRevision = $state<string | null>(null);
   // A visitor of a space that keeps its History to its members has none to show (Metatrash 0.121.0).
-  const historyFile = $derived(path && openedSpace && !$historyHidden && spaceRelative(path) !== null ? path : null);
+  const historyFile = $derived(path && !$historyHidden && placeOf(path) ? path : null);
 
   async function compareWithRevision(entry: HistoryEntry) {
     if (!editor || !path) return;
@@ -4512,7 +4517,7 @@
   /** Why the open form can't be sent from this window, or null. */
   const formUnavailable = $derived.by(() => {
     if (!currentForm || !path) return null;
-    if (!openedSpace || spaceRelative(path) === null) return 'Open it from its Metatrash space (File > Open Metatrash Space) to fill it in and send it.';
+    if (!placeOf(path)) return 'Open it from its Metatrash space (File > Open Metatrash Space) to fill it in and send it.';
     return null;
   });
 
@@ -5754,6 +5759,23 @@
     return doc.toLowerCase().startsWith(base.toLowerCase() + '/') ? doc.slice(base.length + 1) : null;
   }
 
+  /**
+   * The space a file is in as this window has it, and its path there: the open space, or the
+   * Private space beside it (0.108.0, Dave: "private spaces should work the same as any other
+   * space"). A Private page only ever shows beside another space, and checks of "is it in the open
+   * space" left it out: no autosave, no history, no page footer when printed.
+   */
+  function placeOf(target: string | null | undefined): { place: OpenedSpace; rel: string } | null {
+    if (!target) return null;
+    const rel = spaceRelative(target);
+    if (rel !== null && openedSpace) return { place: openedSpace, rel };
+    if (web && privatePlace && !inPrivateSpace) {
+      const own = relativeIn(privatePlace.folder, target);
+      if (own !== null) return { place: privatePlace, rel: own };
+    }
+    return null;
+  }
+
   /** The space rules mtsync enforces, checked before saving rather than silently not syncing. */
   async function spaceAllowsSave(target: string, rel: string, text: string): Promise<boolean> {
     const refuse = async (why: string) => {
@@ -6440,10 +6462,11 @@
   async function addPrintImage() {
     printImageBox?.remove();
     printImageBox = null;
-    const relative = path ? spaceRelative(path) : null;
+    const found = placeOf(path);
     const pane = host.querySelector<HTMLElement>('#previewPane');
-    if (!openedSpace || relative === null || !pane) return;
-    const dir = openedSpace.folder;
+    if (!found || !pane) return;
+    const relative = found.rel;
+    const dir = found.place.folder;
     const folder = relative.includes('/') ? relative.slice(0, relative.lastIndexOf('/') + 1) : '';
     const readText = (rel: string) => backend.files.read(joinPath(dir, rel)).then(d => d.text, () => null);
     const chain = folderChain(folder);
@@ -6475,7 +6498,7 @@
    */
   let pageFooterText = $state<string | null>(null);
   let footerRequest = 0;
-  const footerSpaceFolder = $derived(web ? openedSpace?.folder ?? null : null);
+  const footerSpaceFolder = $derived(web ? placeOf(path)?.place.folder ?? null : null);
 
   $effect(() => {
     const dir = footerSpaceFolder;
@@ -6485,7 +6508,7 @@
 
   async function loadPageFooter(dir: string | null, file: string | null) {
     const request = ++footerRequest;
-    const relative = dir !== null && file ? spaceRelative(file) : null;
+    const relative = dir !== null && file ? relativeIn(dir, file) : null;
     if (dir === null || relative === null) {
       pageFooterText = null;
       return;
@@ -6539,9 +6562,10 @@
    * who may read the space. Links put back after printing.
    */
   function absoluteLinksForPrint() {
-    const relative = path ? spaceRelative(path) : null;
-    if (!openedSpace || relative === null) return;
-    const page = `${openedSpace.server}/spaces/${openedSpace.space}/${relative.split('/').map(encodeURIComponent).join('/')}`;
+    const found = placeOf(path);
+    if (!found) return;
+    const relative = found.rel;
+    const page = `${found.place.server}/spaces/${found.place.space}/${relative.split('/').map(encodeURIComponent).join('/')}`;
     // Diagrams' links are SVG <a> elements, whose link may be in xlink:href.
     for (const link of host.querySelectorAll('#previewPane a')) {
       const attribute = link.hasAttribute('href') ? 'href' : link.hasAttribute('xlink:href') ? 'xlink:href' : null;
