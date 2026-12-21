@@ -978,6 +978,9 @@
     const virtual = web && base === root ? virtualFiles[relative] : undefined;
     if (external) { await openExternally(target, virtual).catch(showError); return; }
     const markdown = MARKDOWN_EXTENSIONS.includes(extname(target).toLowerCase());
+    // Ctrl+click on a PDF on the website (0.109.1): a new tab of the site showing the PDF, at the
+    // page the link named. Before, the tab opened it as a note: a converted PDF's text, as Markdown.
+    if (web && newWindow && !markdown && isPdf(target, virtual?.type)) { openPdfTab(target); return; }
     if (virtual && !markdown) {
       if (!newWindow && SHOWN_PICTURES.has(virtual.type)) showPicture(relative, virtual);
       else if (!newWindow && isPdf(target, virtual.type)) showPdf(target, virtual.size);
@@ -1024,6 +1027,31 @@
 
   /** `raw`: the file's ?raw address answers it (a virtual file; anything on the desktop). A PDF kept in
    *  Git on the website is read from ?download (0.84.0): ?raw sends only pictures and clips. */
+  /** A new tab of the site at the PDF's address, with `#page=N` when a link named a page (0.109.1). */
+  function openPdfTab(target: string) {
+    const page = nextPdfPage;
+    nextPdfPage = 0;
+    const address = addressOf(target);
+    if (!address) { void openWindow(target); return; }
+    window.open(address + (page ? `#page=${page}` : ''), '_blank', 'noopener');
+  }
+
+  /**
+   * A page of the site opened at a PDF's address (a Ctrl+click, a copied address, 0.109.1): the PDF
+   * view at the address's #page=N, over its converted note when the space has one. Returns false
+   * when `initial` isn't a PDF of the open space.
+   */
+  async function openPdfAtStart(initial: string): Promise<boolean> {
+    if (!web || !root || !isPdf(initial) || !initial.startsWith(root + '/')) return false;
+    const relative = initial.slice(root.length + 1);
+    const listed = new Set(sidebarFiles);
+    const page = pageForOriginal(relative, p => listed.has(p));
+    if (page) await loadHere(joinPath(root, page), { pushHistory: false });
+    nextPdfPage = pdfPageOf(location.hash.slice(1));
+    await openFromFolder(relative);
+    return true;
+  }
+
   function showPdf(target: string, size: number | null, raw = true) {
     picture = null;
     const url = backend.files.url(target);
@@ -2119,7 +2147,7 @@
   }
 
   /** App links (#settings/…, #properties/…, #panel/…, #command/…), which aren't places in the document. */
-  const isAppAnchor = (anchor: string) => /^(settings|properties|panel|command|tour)(\/|$)/.test(anchor);
+  const isAppAnchor = (anchor: string) => /^(settings|properties|panel|command|tour)(\/|$)/.test(anchor) || /^page=\d{1,5}$/.test(anchor);
 
   /**
    * On the site: puts the #anchor shown in the address bar (without a new history entry or a
@@ -8081,7 +8109,7 @@
       if (initial) {
         // A file from Explorer opens on its own (no folder, whatever the last session had) and
         // replaces the session, but its scroll position and cursor come back.
-        await loadHere(initial);
+        if (!(await openPdfAtStart(initial))) await loadHere(initial);
         if (launched && !initialFolder) {
           await openForReading();
           const view = path ? placeView(path) : null;
