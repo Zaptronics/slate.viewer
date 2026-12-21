@@ -157,7 +157,7 @@ export interface Security {
   /** WebAuthn creation options (JSON), while fresh. */
   createOptions?: string;
   /** Absent when the server has no authenticator app sign-in. */
-  totp?: { enabled?: boolean; added?: string; lastUsed?: string; pending?: boolean; qr?: string; secret?: string };
+  totp?: { enabled?: boolean; added?: string; lastUsed?: string; pending?: boolean; replacing?: boolean; qr?: string; secret?: string };
   emailLogin?: boolean;
   canTurnOffEmail?: boolean;
   strong?: boolean;

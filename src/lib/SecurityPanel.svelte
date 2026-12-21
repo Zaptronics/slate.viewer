@@ -249,11 +249,32 @@
             <button class="danger" disabled={busy} onclick={() => void run(secure('totp/remove'))}>Remove the authenticator app</button>
             <button disabled={busy} onclick={() => (removing = '')}>Keep</button>
             <p class="hint full">Its codes will no longer sign you in. Also delete Metatrash from the app.</p>
-          {:else}
+          {:else if !t.replacing}
+            <button disabled={busy} onclick={() => void run(secure('totp/replace'))}>Replace…</button>
             <button disabled={busy} onclick={() => (removing = 'totp')}>Remove…</button>
           {/if}
         </li>
       </ul>
+      {#if t.replacing}
+        <div class="totp">
+          {#if t.qr}<img class="qr" src={t.qr} alt="QR code for your new authenticator app" width="180" height="180" />{/if}
+          <div>
+            <p><strong>Replace your authenticator app.</strong> Your current app keeps working until you finish.</p>
+            <ol>
+              <li>In the app you want to use from now on (a new phone, or the same app if you think the old key was seen), scan this QR code.</li>
+              <li>Can’t scan it? Add an account by hand with this setup key: <code class="secret">{t.secret}</code></li>
+              <li>Enter the six-digit code the new entry shows.</li>
+            </ol>
+            <form class="row" onsubmit={event => { event.preventDefault(); void run(secure('totp/replace/enable', { code: totpCode }), () => (totpCode = '')); }}>
+              <label class="vh" for="security-totp-replace-code">Code from the new app</label>
+              <input id="security-totp-replace-code" bind:value={totpCode} inputmode="numeric" pattern={'[0-9]{6}'} minlength="6" maxlength="6" autocomplete="one-time-code" placeholder="6-digit code" required />
+              <button type="submit" class="primary" disabled={busy}>Replace</button>
+              <button type="button" disabled={busy} onclick={() => void run(secure('totp/replace/cancel'))}>Cancel</button>
+            </form>
+            <p class="hint">Once replaced, codes from the old entry stop working and your other devices are signed out. Then delete the old Metatrash entry from your app.</p>
+          </div>
+        </div>
+      {/if}
     {:else if t.pending}
       <div class="totp">
         {#if t.qr}<img class="qr" src={t.qr} alt="QR code for your authenticator app" width="180" height="180" />{/if}
