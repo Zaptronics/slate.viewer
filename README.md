@@ -570,7 +570,7 @@ The app only runs `mtsync` commands; it never reads mtsync's settings, sign-in o
   `.url`, `.sh`, `.desktop`, ...) is ever saved, renamed to or copied into being. Such files can still be moved
   to the bin. A space can't be synced into the home folder itself or a whole drive.
 
-### Notes, views and tools (0.72.0 to 0.101.2)
+### Notes, views and tools (0.72.0 to 0.109.0)
 
 Most of these work on the website and in the desktop app; the [change notes](docs/change-notes/) have the detail of each release.
 
@@ -590,6 +590,10 @@ Most of these work on the website and in the desktop app; the [change notes](doc
 - **Bases and Kanban** (0.100.0): whole Obsidian bases with a toolbar, cell editing and Kanban boards.
 - **Drawings, calendar, tasks, timeline, Gantt, charts** (0.101.0): Excalidraw drawings (File > Insert Drawing, `/drawing`); base views `calendar`, `tasks`, `timeline`, `gantt` and `chart` (`src/lib/views/`); File > New from Business Template (the templates come from the host's edition); New Lens on a folder's right-click.
 - **Reading mode and bases** (0.101.2): while reading, a base changes no notes; cell editing, Kanban order, wide views, colour keys and chart pickers.
+- **Change data** (website, 0.102.0, with Metatrash 0.148.0 and Slate 0.43.0): a member who may change data stays in the reading view (no Editing button) and ticks, moves cards and edits properties through the server's data route; the Members page offers the three levels.
+- **Getting started** (website, 0.103.0 to 0.108.0): a new account's wizard (Welcome page, choose a username, create a first space), a Getting started guide in the Private space with a Start Tour button, tours that ring only what they point at (Pause and explore, Skip, Finish), and signing in again opens where that account left off.
+- **A Private page beside a space** (0.108.0) works like any page: autosave, live editing, History, save checks, printing, forms and the Unsaved files list.
+- **Replace your authenticator app** (website, 0.109.0, with Metatrash 0.151.0): Settings > Security > Authenticator app > Replace...; the old app works until the new one's code swaps it in.
 
 ## When something goes wrong
 
