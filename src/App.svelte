@@ -2279,6 +2279,12 @@
     flash(document.querySelector('[data-section="files"]'));
   }
 
+  /** The desktop app: the space's failed runs on the website, to try again or dismiss (0.111.0). */
+  function failedRunsOnWebsite() {
+    if (!openedSpace) return;
+    void backend.opener.url(`${openedSpace.server}/spaces/${openedSpace.space}/#failed-runs`).catch(showError);
+  }
+
   /** Try Again or Dismiss on failed agent runs, from the list in Files (Metatrash 0.153.0). */
   async function failedRuns(jobs: string[], what: 'retry' | 'dismiss') {
     const space = openedSpace;
@@ -8262,6 +8268,7 @@
         activity={shownActivity}
         onDismissUpload={relative => void dismissUpload(relative)}
         onFailedRuns={web && openedSpace ? failedRuns : undefined}
+        onFailedOnWebsite={!web && openedSpace ? failedRunsOnWebsite : undefined}
         {emptyFolders}
         truncated={folderTruncated}
         current={currentRelative}

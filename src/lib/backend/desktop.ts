@@ -8,6 +8,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { EXPORT_FORMATS, exportName } from '../pandoc';
+import type { ActivityResult } from '../activity';
 import { open, save, message, type MessageDialogOptions } from '@tauri-apps/plugin-dialog';
 import { openUrl, openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { isSeparator, type MenuEntry } from '../menu';
@@ -115,7 +116,8 @@ export const backend: Backend = {
     start: () => invoke('mtsync_start'),
     log: lines => invoke('mtsync_log', { lines }),
     syncNow: folder => invoke('mtsync_sync', { folder }),
-    activity: async () => null,
+    // The activity line on the desktop (0.111.0, mtsync 0.154.0); null from an older mtsync.
+    activity: async folder => JSON.parse(await invoke<string>('mtsync_activity', { folder })) as ActivityResult | null,
     virtual: async folder => JSON.parse(await invoke<string>('mtsync_virtual', { folder })) as VirtualFile[],
     text: file => invoke('mtsync_text', { file }),
     login: server => invoke('mtsync_login', { server }),

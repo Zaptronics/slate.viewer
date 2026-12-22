@@ -4,7 +4,8 @@
 
 /** One item of GET .../activity. */
 export interface ActivityItem {
-  kind: 'conversion' | 'agent' | 'presence' | 'upload';
+  /** 'file' (Metatrash 0.154.0): a file whose stored copy is missing; upload it again or delete it. */
+  kind: 'conversion' | 'agent' | 'presence' | 'upload' | 'file';
   /** The file (relative to the space); empty for a scheduled job or someone in no file. */
   path?: string;
   folder?: string;
@@ -102,6 +103,7 @@ export function chipLabel(item: ActivityItem, now: number): string {
       case 'converted': return '✓ converted';
     }
   }
+  if (item.kind === 'file' && item.state === 'failed') return 'copy missing';
   if (item.kind === 'agent') {
     switch (item.state) {
       case 'queued': return 'agent waiting';
@@ -170,6 +172,7 @@ export function failedLabel(items: ActivityItem[]): string {
   if (of('conversion')) return n === 1 ? "1 file couldn't be converted" : `${n} files couldn't be converted`;
   if (of('agent')) return n === 1 ? '1 agent run failed' : `${n} agent runs failed`;
   if (of('upload')) return n === 1 ? "1 upload didn't finish" : `${n} uploads didn't finish`;
+  if (of('file')) return n === 1 ? '1 file is missing its stored copy' : `${n} files are missing their stored copies`;
   return n === 1 ? '1 problem' : `${n} problems`;
 }
 

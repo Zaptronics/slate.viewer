@@ -216,6 +216,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>, viewer_update_manif
             mtsync::mtsync_readers,
             mtsync::mtsync_query,
             mtsync::mtsync_properties,
+            mtsync::mtsync_activity,
             mtsync::mtsync_notices,
             mtsync::mtsync_notice,
             mtsync::mtsync_submit,

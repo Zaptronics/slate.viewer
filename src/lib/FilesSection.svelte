@@ -109,6 +109,8 @@
     /** Try Again or Dismiss on failed agent runs (Metatrash 0.153.0, the website): the app asks the
      *  server, says what it couldn't do, and lists the activity again. */
     onFailedRuns?: (jobs: string[], what: 'retry' | 'dismiss') => Promise<void>;
+    /** The desktop app (0.111.0): failed agent runs are tried again or dismissed on the website. */
+    onFailedOnWebsite?: () => void;
     /** A folder was opened in the tree: the app shows its home page, if it has one (0.44.3). */
     onFolderOpen?: (folder: string) => void;
     /**
@@ -138,7 +140,7 @@
     root, tourPrefix = '', files, truncated, current, recentFolders, rootKind = 'folder', onOpen, onCreate, onCloseFolder, onChooseFolder, onOpenFolder,
     descriptions = [], reveal = null, onOpenSpace, emptyFolders = [], editable = true, locked = [],
     onCreateFolder, onCreateLens, onNewLens, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
-    virtualFiles = {}, spaceName, onConvert, onConvertAgain, onUpload, onDropWhileReading, activity = [], onDismissUpload, onFailedRuns, onFolderOpen, templatesFor, suggestName, onDropAcross,
+    virtualFiles = {}, spaceName, onConvert, onConvertAgain, onUpload, onDropWhileReading, activity = [], onDismissUpload, onFailedRuns, onFailedOnWebsite, onFolderOpen, templatesFor, suggestName, onDropAcross,
     deleted = [], showDeleted = false, onToggleDeleted, onRestore, onPin, isPinned, onMerge, onMoveMany, onDeleteMany,
   }: Props = $props();
 
@@ -1127,6 +1129,11 @@
         </div>
         {#if showFailed && failedItems.length}
           <ul class="failed-list" aria-label="What failed">
+            {#if !onFailedRuns && onFailedOnWebsite && failedJobs.length}
+              <li class="failed-all">
+                <button class="small" title="Open the list on the website, where each run can be tried again or dismissed" onclick={() => onFailedOnWebsite?.()}>Try Again or Dismiss on the Website</button>
+              </li>
+            {/if}
             {#if onFailedRuns && failedJobs.length > 1}
               <li class="failed-all">
                 <button class="small" disabled={failedBusy} title="Run each failed file again with its action" onclick={() => void actOnFailed(failedJobs, 'retry')}>Try All Again</button>
