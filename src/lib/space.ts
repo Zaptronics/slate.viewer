@@ -223,7 +223,34 @@ export interface SpaceRow {
 }
 /** mtsync -json whoami: account is '' when the server is older than Metatrash 0.49.1. */
 export interface Whoami { server: string; signedIn: boolean; account: string }
-export interface Registration { folder: string; space: string; state: string; server: string | null }
+/** A file mtsync left out because the space can't give its content (mtsync 0.152.2). */
+export interface SkippedFile { path: string; reason: string; since: string }
+export interface Registration { folder: string; space: string; state: string; server: string | null; skipped?: SkippedFile[] }
+
+/** Skipped-file notices the person dismissed, by folder, path and version (since), on this computer. */
+const DISMISSED_KEY = 'slate-viewer:mtsync-dismissed';
+const dismissKey = (folder: string, file: SkippedFile) => `${folder.replace(/\\/g, '/').toLowerCase()}\n${file.path}\n${file.since}`;
+
+function readDismissed(): string[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? '[]');
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+  } catch { return []; }
+}
+
+/** The skipped files still to show: not dismissed for this version. */
+export function shownSkipped(folder: string, skipped: SkippedFile[] | undefined): SkippedFile[] {
+  if (!skipped?.length) return [];
+  const dismissed = new Set(readDismissed());
+  return skipped.filter(f => !dismissed.has(dismissKey(folder, f)));
+}
+
+/** Hides a skipped file's notice until mtsync skips a new version of it. Keeps only the newest 500. */
+export function dismissSkipped(folder: string, file: SkippedFile) {
+  const list = readDismissed().filter(k => k !== dismissKey(folder, file));
+  list.push(dismissKey(folder, file));
+  try { localStorage.setItem(DISMISSED_KEY, JSON.stringify(list.slice(-500))); } catch { /* not kept */ }
+}
 export interface MtsyncOutput { ok: boolean; stdout: string; stderr: string }
 
 const serverArg = (server: string) => (currentServer(server) === DEFAULT_SERVER ? null : currentServer(server));

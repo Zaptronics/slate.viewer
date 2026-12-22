@@ -57,6 +57,29 @@ pub struct Registration {
     state: String,
     /// Only set for servers other than mtsync's default.
     server: Option<String>,
+    /// Files mtsync left out because the space can't give their content (mtsync 0.152.2).
+    skipped: Vec<SkippedFile>,
+}
+
+/// One `  skipped <path>: <reason> (since <RFC 3339>)` line of `mtsync list`.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct SkippedFile {
+    path: String,
+    reason: String,
+    /// When mtsync first skipped this version: a new version starts again, so a dismissed
+    /// notice comes back for it.
+    since: String,
+}
+
+/// A skipped line's parts. Paths in a space have no ": " (mtsync refuses ':' in names).
+fn parse_skipped(line: &str) -> Option<SkippedFile> {
+    let rest = line.strip_prefix("skipped ")?;
+    let (path, rest) = rest.split_once(": ")?;
+    let (reason, since) = match rest.rfind(" (since ") {
+        Some(at) if rest.ends_with(')') => (&rest[..at], &rest[at + " (since ".len()..rest.len() - 1]),
+        _ => (rest, ""),
+    };
+    Some(SkippedFile { path: path.to_string(), reason: reason.to_string(), since: since.to_string() })
 }
 
 #[derive(Serialize)]
@@ -201,13 +224,17 @@ fn parse_list(text: &str) -> Vec<Registration> {
         }
         let indented = line.starts_with(' ') || line.starts_with('\t');
         if !indented {
-            out.push(Registration { folder: line.trim().to_string(), space: String::new(), state: String::new(), server: None });
+            out.push(Registration { folder: line.trim().to_string(), space: String::new(), state: String::new(), server: None, skipped: Vec::new() });
             continue;
         }
         let Some(last) = out.last_mut() else { continue };
         let trimmed = line.trim();
         if let Some(server) = trimmed.strip_prefix("on ") {
             last.server = Some(server.trim().to_string());
+        } else if !last.space.is_empty() && trimmed.starts_with("skipped ") {
+            if let Some(file) = parse_skipped(trimmed) {
+                last.skipped.push(file);
+            }
         } else if last.space.is_empty() {
             let cols = columns(trimmed);
             last.space = cols.first().cloned().unwrap_or_default();
@@ -819,6 +846,27 @@ mod tests {
         assert_eq!(rows[0].state, "in sync, checked Oct 16 14:02:11");
         assert_eq!(rows[1].server.as_deref(), Some("https://example.org"));
         assert_eq!(rows[1].state, "error: signed out");
+        assert!(rows[0].skipped.is_empty());
+    }
+
+    #[test]
+    fn parses_skipped_files() {
+        let text = "C:\\Users\\Dave\\Metatrash\\dave-zap\\metatrash\n  dave-zap/metatrash  in sync, checked Dec 23 07:41:02\n\
+                    \x20 skipped branding/a b.png: The file's content could not be fetched; try again later. (since 2026-12-23T06:29:00Z)\n\
+                    \x20 skipped notes/odd.pdf: no since\n\
+                    \x20 on https://example.org\n";
+        let rows = parse_list(text);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].state, "in sync, checked Dec 23 07:41:02");
+        assert_eq!(rows[0].server.as_deref(), Some("https://example.org"));
+        assert_eq!(rows[0].skipped.len(), 2);
+        assert_eq!(rows[0].skipped[0], SkippedFile {
+            path: "branding/a b.png".into(),
+            reason: "The file's content could not be fetched; try again later.".into(),
+            since: "2026-12-23T06:29:00Z".into(),
+        });
+        assert_eq!(rows[0].skipped[1].reason, "no since");
+        assert_eq!(rows[0].skipped[1].since, "");
     }
 
     #[test]

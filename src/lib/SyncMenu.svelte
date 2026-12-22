@@ -1,7 +1,7 @@
 <script lang="ts">
   import { keepInView } from './keepInView';
   import { onMount, tick } from 'svelte';
-  import { mtsync, parseSyncLog, versionAtLeast, SYNC_NOW_VERSION, type SyncLogLine } from './space';
+  import { mtsync, parseSyncLog, versionAtLeast, SYNC_NOW_VERSION, type SkippedFile, type SyncLogLine } from './space';
 
   interface Props {
     /** The sync chip's box, in window coordinates: the menu opens under it, right-aligned. */
@@ -13,13 +13,19 @@
     tone: 'ok' | 'busy' | 'warn' | 'error';
     /** Sync now was asked for and the service hasn't finished a pass since. */
     syncing: boolean;
+    /** Files mtsync couldn't download because the space can't give their content (mtsync 0.152.2). */
+    skipped?: SkippedFile[];
+    onDismissSkipped?: (file: SkippedFile) => void;
+    onOpenSkipped?: (file: SkippedFile) => void;
     onSyncNow: () => void;
     onStart: () => void;
     onSignIn: () => void;
     onClose: () => void;
   }
 
-  let { anchor, space, readOnly, syncState, tone, syncing, onSyncNow, onStart, onSignIn, onClose }: Props = $props();
+  let { anchor, space, readOnly, syncState, tone, syncing, skipped = [], onDismissSkipped, onOpenSkipped, onSyncNow, onStart, onSignIn, onClose }: Props = $props();
+
+  const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
   let menu = $state<HTMLElement>();
   let list = $state<HTMLElement>();
@@ -119,6 +125,28 @@
     {/if}
   </div>
 
+  {#if skipped.length}
+    <div class="label">Not downloaded</div>
+    <div class="skipped-note">
+      The space can't give {skipped.length === 1 ? 'this file' : 'these files'}, so {skipped.length === 1 ? 'it was' : 'they were'} left out and everything else
+      synced. Sync tries again every hour. To fix it, upload the file again or delete it on the website.
+    </div>
+    <ul class="skipped">
+      {#each skipped as file (file.path + file.since)}
+        <li>
+          <div class="skipped-what">
+            <div class="skipped-name" title={file.path}>{fileName(file.path)}</div>
+            <div class="skipped-path">{file.path}</div>
+          </div>
+          <div class="skipped-actions">
+            {#if onOpenSkipped}<button class="small" title="Open its page on the website to upload it again or delete it" onclick={() => onOpenSkipped(file)}>Open on Website</button>{/if}
+            {#if onDismissSkipped}<button class="small" title="Hide this notice. It comes back if a new version can't be downloaded either." onclick={() => onDismissSkipped(file)}>Dismiss</button>{/if}
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
   <div class="label">Recent activity</div>
   <div class="log" bind:this={list}>
     {#if logError}
@@ -183,4 +211,17 @@
   .text { overflow-wrap: anywhere; }
   .empty { color: var(--side-muted); font-family: "Segoe UI", system-ui, sans-serif; padding: 2px 0; }
   .foot { padding: 8px 10px 4px; color: var(--side-muted); font-size: 12px; }
+  .skipped-note { padding: 0 10px 6px; color: var(--side-muted); font-size: 12px; }
+  .skipped { list-style: none; margin: 0 4px 6px; padding: 0; max-height: 180px; overflow: auto; border-bottom: 1px solid var(--side-border); }
+  .skipped li { display: flex; align-items: center; gap: 8px; padding: 6px 6px; border-radius: 5px; }
+  .skipped li:hover { background: var(--side-accent-soft); }
+  .skipped-what { flex: 1; min-width: 0; }
+  .skipped-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .skipped-path { color: var(--side-muted); font-size: 11px; overflow-wrap: anywhere; }
+  .skipped-actions { display: flex; gap: 4px; flex: none; }
+  .small {
+    padding: 3px 8px; border: 1px solid var(--side-border); border-radius: 4px;
+    font: inherit; font-size: 12px; color: inherit; background: var(--side-bg); cursor: default;
+  }
+  .small:hover { background: var(--side-accent-soft); }
 </style>
