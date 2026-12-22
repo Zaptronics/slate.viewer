@@ -90,9 +90,10 @@
   import RecordBar from './lib/RecordBar.svelte';
   import { copyCheck, copyRefused, fetchRecord, fetchTasks, publishWorkflow, startWorkflow, stepRecord, type RecordView } from './lib/workflows';
   import type { AccountError } from './lib/siteAccount';
+  import { actOnFailedRuns } from './lib/siteAccount';
   import {
     answerKeyName, answerKeyText, clearDraft, fetchAccountTodo, fetchReceipt, fetchReceipts, loadDraft, parseFiledCopy, reusableAnswers, reviewCopy,
-    saveDraft, submitForm, todoWords, type AccountReceipt, type AccountTodo, type FiledCopy, type FormDraft, type Receipt, type Review, needsInfo } from './lib/forms';
+    saveDraft, submitForm, todoWords, failedRunsWords, type AccountReceipt, type AccountTodo, type FiledCopy, type FormDraft, type Receipt, type Review, needsInfo } from './lib/forms';
   import ReviewBanner from './lib/ReviewBanner.svelte';
   import { fillTemplate, formatTemplateDate, isFormTemplate, localClock, newFileText, stripTemplateKeys, suggestedName, templateLabel, templatesOf, useTemplateIn } from './lib/templates';
   import { SETTINGS_FILE, effectiveSettings, folderChain, frozenKeys, pageFooter, parseObject, printImage, publishText, toSavedVersion } from './lib/folderSettings';
@@ -1647,6 +1648,7 @@
           if (out === null) { activity = []; stopped = true; return; }
           activity = out.items;
           doclingState = out.docling ?? '';
+          if (wantFailures) void revealFailures();
           // A handed-over upload gives way to its conversion's own item, or goes after a while.
           if (uploads.some(u => u.state === 'handing')) {
             const at = Date.now();
@@ -2148,7 +2150,7 @@
   }
 
   /** App links (#settings/…, #properties/…, #panel/…, #command/…), which aren't places in the document. */
-  const isAppAnchor = (anchor: string) => /^(settings|properties|panel|command|tour)(\/|$)/.test(anchor) || /^page=\d{1,5}$/.test(anchor);
+  const isAppAnchor = (anchor: string) => /^(settings|properties|panel|command|tour|failed-runs)(\/|$)/.test(anchor) || /^page=\d{1,5}$/.test(anchor);
 
   /**
    * On the site: puts the #anchor shown in the address bar (without a new history entry or a
@@ -2254,6 +2256,46 @@
       await openFromFolder(task.path, {}, at);
     } catch (error) {
       await showError(error);
+    }
+  }
+
+  // ---- #failed-runs (Metatrash 0.153.0): the account menu's failed agent runs line ------------
+  // Opens Files with its list of what failed, once the space's activity has answered.
+  let wantFailures = false;
+  function readFailedRunsHash() {
+    if (!web || location.hash !== '#failed-runs') return;
+    wantFailures = true;
+    window.history.replaceState(window.history.state, '', location.pathname + location.search);
+    kickActivity();
+  }
+  async function revealFailures() {
+    wantFailures = false;
+    if (narrow) drawer = 'files';
+    else setSection('files', true);
+    await tick();
+    if (!filesSection?.showFailures()) {
+      await message('Nothing is failing in this space now: the runs worked since, or someone dismissed them.', { title: 'Slate Viewer', kind: 'info' });
+    }
+    flash(document.querySelector('[data-section="files"]'));
+  }
+
+  /** Try Again or Dismiss on failed agent runs, from the list in Files (Metatrash 0.153.0). */
+  async function failedRuns(jobs: string[], what: 'retry' | 'dismiss') {
+    const space = openedSpace;
+    if (!space) return;
+    try {
+      const out = await actOnFailedRuns(space.space, jobs, what);
+      const done = what === 'retry'
+        ? (out.retried ? `${out.retried} ${out.retried === 1 ? 'run' : 'runs'} queued to try again. Their results show here and in the folder's runner.md.` : '')
+        : '';
+      const left = [...new Set(out.left ?? [])];
+      if (left.length) await message([done, ...left].filter(Boolean).join('\n\n'), { title: 'Slate Viewer', kind: 'info' });
+    } catch (error) {
+      await showError(error);
+    } finally {
+      accountTodoAt = 0;
+      void loadAccountTodo();
+      kickActivity();
     }
   }
 
@@ -2375,6 +2417,7 @@
     const wasOpen = settings !== null;
     readSettingsHash();
     readTaskHash();
+    readFailedRunsHash();
     noteSettingsEntry(wasOpen);
     void revealPageAnchor();
   }
@@ -3947,19 +3990,23 @@
     return accountTodo.total - (listed ? listed.toRead + listed.toReview + listed.sentBack : 0) + here;
   });
 
-  /** The account menu's lines: each space with something waiting, linked to it. */
+  /** The account menu's lines: each space with something waiting, linked to it. Failed agent runs get a
+   *  line of their own that opens the list of what failed in Files (#failed-runs, Metatrash 0.153.0). */
   const todoSpaces = $derived.by(() => {
     // Failed agent runs come only from the account-wide answer (Metatrash 0.152.0), the open space's too.
     const hereFailed = accountTodo?.spaces.find(sp => sameSpace(sp.space, openedSpace?.space))?.failedRuns ?? 0;
-    const hereCounts = { toRead: policies?.outstanding ?? 0, toReview: policies?.toReview.length ?? 0, sentBack: policies?.toFix.length ?? 0, failedRuns: hereFailed };
+    const hereCounts = { toRead: policies?.outstanding ?? 0, toReview: policies?.toReview.length ?? 0, sentBack: policies?.toFix.length ?? 0 };
     if (!accountTodo) return todoText ? [{ text: `${todoText} in this space`, href: null as string | null }] : [];
     const lines: { text: string; href: string | null }[] = [];
     let hereListed = false;
     for (const sp of accountTodo.spaces) {
       const here = sameSpace(sp.space, openedSpace?.space);
       hereListed ||= here;
-      const words = todoWords(here ? hereCounts : sp);
-      if (words) lines.push({ text: `${here ? 'This space' : sp.name || sp.space}: ${words}`, href: here ? null : `/spaces/${sp.space}/` });
+      const name = here ? 'This space' : sp.name || sp.space;
+      const words = todoWords(here ? hereCounts : { ...sp, failedRuns: 0 });
+      if (words) lines.push({ text: `${name}: ${words}`, href: here ? null : `/spaces/${sp.space}/` });
+      const failed = here ? hereFailed : sp.failedRuns ?? 0;
+      if (failed) lines.push({ text: `${name}: ${failedRunsWords(failed)}`, href: here ? '#failed-runs' : `/spaces/${sp.space}/#failed-runs` });
     }
     if (!hereListed && todoText && openedSpace) lines.unshift({ text: `This space: ${todoText}`, href: null });
     return lines;
@@ -7977,6 +8024,7 @@
     if (web) {
       readSettingsHash();
       readTaskHash();
+      readFailedRunsHash();
       readGettingStartedHash();
       // A "view in Collumii only" record isn't copied to the clipboard (slice 6).
       const noCopy = (event: ClipboardEvent) => { if (currentRecord && recordView?.viewOnly) event.preventDefault(); };
@@ -8213,6 +8261,7 @@
         onDropWhileReading={web && openedSpace ? dropWhileReading : undefined}
         activity={shownActivity}
         onDismissUpload={relative => void dismissUpload(relative)}
+        onFailedRuns={web && openedSpace ? failedRuns : undefined}
         {emptyFolders}
         truncated={folderTruncated}
         current={currentRelative}

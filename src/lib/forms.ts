@@ -70,13 +70,18 @@ export interface AccountTodo {
   partial?: boolean;
 }
 
+/** "3 agent runs failed: see why", the account menu's line that opens them in Files (Metatrash 0.153.0). */
+export function failedRunsWords(n: number): string {
+  return `${n} agent run${n === 1 ? '' : 's'} failed: see why and fix`;
+}
+
 /** "2 to read and 1 to review", for a space or the whole account. */
 export function todoWords(t: { toRead: number; toReview: number; sentBack: number; failedRuns?: number }): string {
   const said = [
     t.toRead ? `${t.toRead} to read` : '',
     t.toReview ? `${t.toReview} to review` : '',
     t.sentBack ? `${t.sentBack} sent back to you` : '',
-    t.failedRuns ? `${t.failedRuns} failed agent run${t.failedRuns === 1 ? '' : 's'} (see the activity line in Files)` : '',
+    t.failedRuns ? failedRunsWords(t.failedRuns) : '',
   ].filter(Boolean);
   return said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said[0] ?? '';
 }

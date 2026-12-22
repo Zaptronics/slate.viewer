@@ -8,7 +8,7 @@ test('failedLabel names what failed', () => {
   assert.equal(failedLabel([]), '');
   assert.equal(failedLabel([conv('a.pdf')]), "1 file couldn't be converted");
   assert.equal(failedLabel([conv('a.pdf'), conv('b.docx')]), "2 files couldn't be converted");
-  assert.equal(failedLabel([{ kind: 'agent', folder: 'news/', action: 'news', state: 'failed', message: 'x' }]), '1 folder action failed');
+  assert.equal(failedLabel([{ kind: 'agent', folder: 'news/', action: 'news', state: 'failed', message: 'x' }]), '1 agent run failed');
   assert.equal(failedLabel([conv('a.pdf'), { kind: 'agent', path: 'b.md', state: 'failed', message: 'x' }]), '2 problems');
   assert.equal(failedLabel([conv('a.pdf'), { kind: 'conversion', path: 'b.pdf', state: 'converting', message: '' }]), "1 file couldn't be converted");
 });

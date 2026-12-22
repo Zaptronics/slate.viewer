@@ -106,6 +106,9 @@
     activity?: ActivityItem[];
     /** A failed upload's row was clicked. */
     onDismissUpload?: (path: string) => void;
+    /** Try Again or Dismiss on failed agent runs (Metatrash 0.153.0, the website): the app asks the
+     *  server, says what it couldn't do, and lists the activity again. */
+    onFailedRuns?: (jobs: string[], what: 'retry' | 'dismiss') => Promise<void>;
     /** A folder was opened in the tree: the app shows its home page, if it has one (0.44.3). */
     onFolderOpen?: (folder: string) => void;
     /**
@@ -135,7 +138,7 @@
     root, tourPrefix = '', files, truncated, current, recentFolders, rootKind = 'folder', onOpen, onCreate, onCloseFolder, onChooseFolder, onOpenFolder,
     descriptions = [], reveal = null, onOpenSpace, emptyFolders = [], editable = true, locked = [],
     onCreateFolder, onCreateLens, onNewLens, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
-    virtualFiles = {}, spaceName, onConvert, onConvertAgain, onUpload, onDropWhileReading, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName, onDropAcross,
+    virtualFiles = {}, spaceName, onConvert, onConvertAgain, onUpload, onDropWhileReading, activity = [], onDismissUpload, onFailedRuns, onFolderOpen, templatesFor, suggestName, onDropAcross,
     deleted = [], showDeleted = false, onToggleDeleted, onRestore, onPin, isPinned, onMerge, onMoveMany, onDeleteMany,
   }: Props = $props();
 
@@ -185,6 +188,20 @@
   const failedText = $derived(failedLabel(activity));
   let showFailed = $state(false);
   $effect(() => { if (!failedItems.length) showFailed = false; });
+  /** Failed agent runs the server can try again or dismiss (Metatrash 0.153.0). */
+  const failedJobs = $derived(failedItems.filter(i => i.kind === 'agent' && i.job).map(i => i.job!));
+  let failedBusy = $state(false);
+  async function actOnFailed(jobs: string[], what: 'retry' | 'dismiss') {
+    if (!onFailedRuns || failedBusy || !jobs.length) return;
+    failedBusy = true;
+    try { await onFailedRuns(jobs, what); } finally { failedBusy = false; }
+  }
+  /** Opens the list of what failed (the account menu's failed runs line, #failed-runs). */
+  export function showFailures(): boolean {
+    if (!failedItems.length) return false;
+    showFailed = true;
+    return true;
+  }
   /** Failed items inside `folder` (relative): a closed folder shows a mark so they can be found. */
   const failedIn = (folder: string) => failedItems.filter(i => failedWhere(i).startsWith(folder + '/'));
 
@@ -1110,12 +1127,25 @@
         </div>
         {#if showFailed && failedItems.length}
           <ul class="failed-list" aria-label="What failed">
-            {#each failedItems as item (item.kind + ':' + failedWhere(item) + ':' + (item.action ?? ''))}
+            {#if onFailedRuns && failedJobs.length > 1}
+              <li class="failed-all">
+                <button class="small" disabled={failedBusy} title="Run each failed file again with its action" onclick={() => void actOnFailed(failedJobs, 'retry')}>Try All Again</button>
+                <button class="small" disabled={failedBusy} title="Stop counting these failures; nothing runs" onclick={() => void actOnFailed(failedJobs, 'dismiss')}>Dismiss All</button>
+              </li>
+            {/if}
+            {#each failedItems as item (item.kind + ':' + failedWhere(item) + ':' + (item.action ?? '') + ':' + (item.job ?? ''))}
               <li>
                 <button onclick={() => openFailed(item)} title={item.kind === 'upload' ? 'Dismiss' : 'Open it'}>
                   <span class="failed-name">{failedWhere(item) || item.action || 'Scheduled action'}</span>
                   <span class="failed-why">{chipTitle(item)}</span>
+                  {#if item.hint}<span class="failed-hint">{item.hint}</span>{/if}
                 </button>
+                {#if onFailedRuns && item.job}
+                  <span class="failed-acts">
+                    {#if item.path}<button class="small" disabled={failedBusy} title="Run this file again with the action" onclick={() => void actOnFailed([item.job!], 'retry')}>Try Again</button>{/if}
+                    <button class="small" disabled={failedBusy} title="Stop counting this failure; nothing runs" onclick={() => void actOnFailed([item.job!], 'dismiss')}>Dismiss</button>
+                  </span>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -1440,6 +1470,10 @@
   .failed-list button:hover { background: var(--side-accent-soft); }
   .failed-name { display: block; font-weight: 600; overflow-wrap: anywhere; }
   .failed-why { display: block; color: var(--side-muted); overflow-wrap: anywhere; }
+  .failed-hint { display: block; margin-top: 2px; color: var(--side-fg); overflow-wrap: anywhere; }
+  .failed-acts, .failed-all { display: flex; gap: 6px; padding: 0 6px 4px; }
+  .failed-list .failed-acts button, .failed-list .failed-all button { display: inline-block; width: auto; padding: 2px 8px; border: 1px solid var(--side-border, rgba(127, 127, 127, .35)); border-radius: 4px; text-align: center; }
+  .failed-list button:disabled { opacity: .5; cursor: default; }
   .failed-mark { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; margin-left: 6px; border-radius: 50%; background: rgba(217, 48, 37, .14); color: #c5221f; font-size: 9px; font-weight: 700; }
   :global([data-theme="dark"]) .failed-mark { color: #f28b82; }
   .deleted-line { display: flex; align-items: center; min-width: 0; }

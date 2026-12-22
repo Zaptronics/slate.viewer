@@ -221,6 +221,13 @@ export async function rerunAction(space: string, folder: string, action: string,
   return data as Rerun;
 }
 
+/** Failed folder action runs tried again or dismissed (Metatrash 0.153.0); left says why any weren't. */
+export interface FailedRunsResult { retried: number; dismissed: number; left?: string[] }
+
+export async function actOnFailedRuns(space: string, jobs: string[], what: 'retry' | 'dismiss'): Promise<FailedRunsResult> {
+  return spacePost<FailedRunsResult>(space, 'failed-runs', { jobs, do: what });
+}
+
 /** A space's databases (Metatrash 0.112.0): main is always there; its owner adds more. A table a person made is
  * locked against agents changing its columns or dropping it until a person releases it. */
 export interface DatabaseTable { name: string; database: string; createdBy?: string; locked: boolean }

@@ -19,6 +19,10 @@ export interface ActivityItem {
   /** Why a conversion failed, in a word (Metatrash 0.109.0): unreachable, busy, timeout, no_text,
    *  too_big, missing_content or error. */
   reason?: string;
+  /** A failed agent run that still fails (Metatrash 0.153.0): its ID, for Try Again and Dismiss,
+   *  and what to do about it in plain words. */
+  job?: string;
+  hint?: string;
 }
 
 /** GET/POST .../convert (Metatrash 0.109.0): how a fresh conversion of one file goes. */
@@ -164,7 +168,7 @@ export function failedLabel(items: ActivityItem[]): string {
   const n = failed.length;
   const of = (kind: string) => failed.every(i => i.kind === kind);
   if (of('conversion')) return n === 1 ? "1 file couldn't be converted" : `${n} files couldn't be converted`;
-  if (of('agent')) return n === 1 ? '1 folder action failed' : `${n} folder actions failed`;
+  if (of('agent')) return n === 1 ? '1 agent run failed' : `${n} agent runs failed`;
   if (of('upload')) return n === 1 ? "1 upload didn't finish" : `${n} uploads didn't finish`;
   return n === 1 ? '1 problem' : `${n} problems`;
 }

@@ -532,7 +532,7 @@
                 <div class="waiting-list">
                   {#each todoSpaces as line (line.text)}
                     {#if line.href}
-                      <a role="menuitem" class="dropdown-row waiting" href={line.href} title="Open this space" onclick={() => (accountOpen = false)}>
+                      <a role="menuitem" class="dropdown-row waiting" href={line.href} title={line.href.endsWith("#failed-runs") ? "Show what failed and why" : "Open this space"} onclick={() => (accountOpen = false)}>
                         <span class="dropdown-tick" aria-hidden="true"><span class="red-dot"></span></span><span class="dropdown-what">{line.text}</span>
                       </a>
                     {:else}
