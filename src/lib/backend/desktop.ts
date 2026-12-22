@@ -116,7 +116,7 @@ export const backend: Backend = {
     start: () => invoke('mtsync_start'),
     log: lines => invoke('mtsync_log', { lines }),
     syncNow: folder => invoke('mtsync_sync', { folder }),
-    // The activity line on the desktop (0.111.0, mtsync 0.154.0); null from an older mtsync.
+    // The activity line on the desktop (0.112.0, mtsync 0.154.0); null from an older mtsync.
     activity: async folder => JSON.parse(await invoke<string>('mtsync_activity', { folder })) as ActivityResult | null,
     virtual: async folder => JSON.parse(await invoke<string>('mtsync_virtual', { folder })) as VirtualFile[],
     text: file => invoke('mtsync_text', { file }),

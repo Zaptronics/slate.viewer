@@ -2279,7 +2279,7 @@
     flash(document.querySelector('[data-section="files"]'));
   }
 
-  /** The desktop app: the space's failed runs on the website, to try again or dismiss (0.111.0). */
+  /** The desktop app: the space's failed runs on the website, to try again or dismiss (0.112.0). */
   function failedRunsOnWebsite() {
     if (!openedSpace) return;
     void backend.opener.url(`${openedSpace.server}/spaces/${openedSpace.space}/#failed-runs`).catch(showError);

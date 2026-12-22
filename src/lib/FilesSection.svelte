@@ -109,7 +109,7 @@
     /** Try Again or Dismiss on failed agent runs (Metatrash 0.153.0, the website): the app asks the
      *  server, says what it couldn't do, and lists the activity again. */
     onFailedRuns?: (jobs: string[], what: 'retry' | 'dismiss') => Promise<void>;
-    /** The desktop app (0.111.0): failed agent runs are tried again or dismissed on the website. */
+    /** The desktop app (0.112.0): failed agent runs are tried again or dismissed on the website. */
     onFailedOnWebsite?: () => void;
     /** A folder was opened in the tree: the app shows its home page, if it has one (0.44.3). */
     onFolderOpen?: (folder: string) => void;
