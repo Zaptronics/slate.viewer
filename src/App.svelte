@@ -2669,9 +2669,9 @@
     },
     // A change to a view of ![[Books.base]] (0.100.0, Slate 0.41.0) is written into that .base file.
     writeBase: async (name, text) => {
-      if (!canWriteBoards()) throw new Error('Turn editing on to change this base.');
+      if (!canWriteBoards()) throw new Error('Turn editing on to change this lens.');
       const found = await companionFile(name);
-      if (!found || !/\.base$/i.test(found)) throw new Error(`There is no base ${name} in this space, or you can't read it.`);
+      if (!found || !/\.base$/i.test(found)) throw new Error(`There is no lens ${name} in this space, or you can't read it.`);
       await backend.files.write(found, text, false);
     },
     read: async name => {
@@ -4483,7 +4483,7 @@
 
   /** A change to one of the open .base file's views (Slate 0.41.0): the file's new text, saved like an edit. */
   async function saveBaseFile(text: string) {
-    if (!editor || readOnly || lockReason || (web && !editing)) throw new Error('Turn editing on to change this base.');
+    if (!editor || readOnly || lockReason || (web && !editing)) throw new Error('Turn editing on to change this lens.');
     await replaceText(text);
     dirty = missingOnDisk || editor.getMarkdown() !== baseline;
   }
@@ -8518,7 +8518,7 @@
       {/if}
       {#if baseShown && path}
         <div class="base-file slate-editor-host" data-theme={canvasTheme}>
-          <p class="base-file-bar">An Obsidian base. Click a property to change that note; sort, filter, group and add views with the buttons, or change the base's text in View › Source.</p>
+          <p class="base-file-bar">A lens, kept in Obsidian's .base format so it opens there too. Click a property to change that note; sort, filter, group and add views with the buttons, or change the lens's text in View › Source.</p>
           <div class="preview-pane view-only markdown-body" use:drawBase={{ text: baseText, root: baseRootFolder }}></div>
         </div>
       {/if}

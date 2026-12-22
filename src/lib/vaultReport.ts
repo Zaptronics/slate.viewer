@@ -20,9 +20,9 @@ export const REPORT_NAME = 'Obsidian import report';
 
 const FEATURES: Record<string, string> = {
   canvas: 'Canvas boards (`.canvas`) open as boards: their cards, notes, pictures, links, groups and lines all show and can be moved and edited. Anything a plugin added to a board stays in the file but isn\'t drawn.',
-  base: 'Bases (`.base`) open with their views as tabs (tables, cards, lists and Kanban boards), and show inside notes as `![[name.base]]` or a ```` ```base ```` block. Filters, formulas, sorting, grouping and summaries work as in Obsidian; a click on a property changes that note, and the buttons above a view change the base itself.',
+  base: 'Obsidian bases (`.base`) open as lenses, with their views as tabs (tables, cards, lists and Kanban boards), and show inside notes as `![[name.base]]` or a ```` ```base ```` block. Filters, formulas, sorting, grouping and summaries work as in Obsidian; a click on a property changes that note, and the buttons above a view change the lens itself.',
   excalidraw: 'Excalidraw drawings (`.excalidraw` and `.excalidraw.md`) open as drawings you can look at and draw on, and show inside notes as `![[name.excalidraw]]`. Pictures, words and links in them all come along.',
-  kanban: "Kanban plugin boards show as ordinary headings and to-do lists, which still work. Collumii's own boards are a base's Kanban view: each card is a note, each column a value of a property such as status, and dragging a card changes it.",
+  kanban: "Kanban plugin boards show as ordinary headings and to-do lists, which still work. Collumii's own boards are a lens's Kanban view: each card is a note, each column a value of a property such as status, and dragging a card changes it.",
   dataview: "Dataview queries show as code: Collumii doesn't run them. A dashboard card (a `card` block) can list and count notes instead.",
   tasks: 'Tasks plugin queries show as code. The to-dos themselves are ordinary to-dos and work as usual.',
   query: 'Embedded searches (`query` blocks) show as code. Search (Ctrl+Shift+F) finds the same notes.',

@@ -121,7 +121,7 @@ export function cardHost(ctx: CardHostContext): SlateCardHost {
     async createNote(folder: string, name: string, properties: Record<string, SlatePropertyValue>) {
       if (ctx.canWrite && !ctx.canWrite()) throw new Error('You can read this space but not change it.');
       const root = ctx.root();
-      if (!root) throw new Error('Open the base from its space to add notes.');
+      if (!root) throw new Error('Open the lens from its space to add notes.');
       const full = newNotePath(root, folder, name);
       // The server makes it (Metatrash 0.148.0): also for someone who changes data only.
       if (sync.changeData) {
