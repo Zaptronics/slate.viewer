@@ -978,7 +978,7 @@
     const virtual = web && base === root ? virtualFiles[relative] : undefined;
     if (external) { await openExternally(target, virtual).catch(showError); return; }
     const markdown = MARKDOWN_EXTENSIONS.includes(extname(target).toLowerCase());
-    // Ctrl+click on a PDF on the website (0.109.1): a new tab of the site showing the PDF, at the
+    // Ctrl+click on a PDF on the website (0.110.0): a new tab of the site showing the PDF, at the
     // page the link named. Before, the tab opened it as a note: a converted PDF's text, as Markdown.
     if (web && newWindow && !markdown && isPdf(target, virtual?.type)) { openPdfTab(target); return; }
     if (virtual && !markdown) {
@@ -1027,7 +1027,7 @@
 
   /** `raw`: the file's ?raw address answers it (a virtual file; anything on the desktop). A PDF kept in
    *  Git on the website is read from ?download (0.84.0): ?raw sends only pictures and clips. */
-  /** A new tab of the site at the PDF's address, with `#page=N` when a link named a page (0.109.1). */
+  /** A new tab of the site at the PDF's address, with `#page=N` when a link named a page (0.110.0). */
   function openPdfTab(target: string) {
     const page = nextPdfPage;
     nextPdfPage = 0;
@@ -3948,7 +3948,9 @@
 
   /** The account menu's lines: each space with something waiting, linked to it. */
   const todoSpaces = $derived.by(() => {
-    const hereCounts = { toRead: policies?.outstanding ?? 0, toReview: policies?.toReview.length ?? 0, sentBack: policies?.toFix.length ?? 0 };
+    // Failed agent runs come only from the account-wide answer (Metatrash 0.152.0), the open space's too.
+    const hereFailed = accountTodo?.spaces.find(sp => sameSpace(sp.space, openedSpace?.space))?.failedRuns ?? 0;
+    const hereCounts = { toRead: policies?.outstanding ?? 0, toReview: policies?.toReview.length ?? 0, sentBack: policies?.toFix.length ?? 0, failedRuns: hereFailed };
     if (!accountTodo) return todoText ? [{ text: `${todoText} in this space`, href: null as string | null }] : [];
     const lines: { text: string; href: string | null }[] = [];
     let hereListed = false;
@@ -6040,6 +6042,20 @@
    * again from that (Metatrash 0.134.0 reconvert), keeping the note's own front matter. A note
    * changed since it was converted asks first; History keeps the text it replaces.
    */
+  /** Convert Again from a converted note's right-click in Files (0.110.0): opens the note, then as its bar's button. */
+  async function convertPageAgain(relative: string) {
+    if (!root) return;
+    const target = joinPath(root, relative);
+    if (path !== target) await openFromFolder(relative);
+    await tick();
+    if (path !== target) return;
+    if (!convertedPage) {
+      await message(`${basename(relative)} doesn't say which file it was converted from, so it can't be converted again.`, { title: 'Slate Viewer', kind: 'info' });
+      return;
+    }
+    await convertNoteAgain();
+  }
+
   async function convertNoteAgain() {
     if (!root || !path || !convertedPage || !backend.sync.reconvert || reconverting) return;
     const page = path, original = convertedPage.original, name = basename(original);
@@ -8169,6 +8185,7 @@
         files={sidebarFiles}
         {virtualFiles}
         onConvert={openedSpace ? (relative => void convertToMarkdown(relative)) : undefined}
+        onConvertAgain={openedSpace && backend.sync.reconvert ? (relative => void convertPageAgain(relative)) : undefined}
         onUpload={uploadFiles}
         onDropWhileReading={web && openedSpace ? dropWhileReading : undefined}
         activity={shownActivity}

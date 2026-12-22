@@ -60,6 +60,8 @@ export interface TodoSpace {
   toRead: number;
   toReview: number;
   sentBack: number;
+  /** Folder action runs that failed and haven't worked since (Metatrash 0.152.0; people who can change the space). */
+  failedRuns?: number;
 }
 
 export interface AccountTodo {
@@ -69,11 +71,12 @@ export interface AccountTodo {
 }
 
 /** "2 to read and 1 to review", for a space or the whole account. */
-export function todoWords(t: { toRead: number; toReview: number; sentBack: number }): string {
+export function todoWords(t: { toRead: number; toReview: number; sentBack: number; failedRuns?: number }): string {
   const said = [
     t.toRead ? `${t.toRead} to read` : '',
     t.toReview ? `${t.toReview} to review` : '',
     t.sentBack ? `${t.sentBack} sent back to you` : '',
+    t.failedRuns ? `${t.failedRuns} failed agent run${t.failedRuns === 1 ? '' : 's'} (see the activity line in Files)` : '',
   ].filter(Boolean);
   return said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said[0] ?? '';
 }

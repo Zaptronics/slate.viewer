@@ -22,6 +22,7 @@
   import type { DeletedFile } from './backend/types';
   import { filesSortPref, setFilesSortPref, type FilesSort } from './prefs';
   import { displayName, fileClickOptions, isHiddenFile, type OpenOptions } from './types';
+  import { pageForOriginal } from './converted';
   import { chipLabel, chipTitle, failedLabel, failedWhere, initials, isRunning, summary, tone, type ActivityItem } from './activity';
 
   interface Props {
@@ -94,6 +95,8 @@
     virtualFiles?: Record<string, VirtualFile>;
     /** Saves a virtual PDF, Word or HTML file's Markdown beside it. Spaces only. */
     onConvert?: (path: string) => void;
+    /** Converts a converted note's original again and replaces the note's text (0.110.0, as the note's bar does). */
+    onConvertAgain?: (path: string) => void;
     /** Stores files dropped from outside or picked with Upload Files in `folder` (relative, "" for the root). */
     onUpload?: (folder: string, files: UploadItem[]) => Promise<void>;
     /** Files dropped while the list can't take them (reading on the website, a read-only space): the app
@@ -132,7 +135,7 @@
     root, tourPrefix = '', files, truncated, current, recentFolders, rootKind = 'folder', onOpen, onCreate, onCloseFolder, onChooseFolder, onOpenFolder,
     descriptions = [], reveal = null, onOpenSpace, emptyFolders = [], editable = true, locked = [],
     onCreateFolder, onCreateLens, onNewLens, onRename, onMove, onDuplicate, onDelete, onProperties, showHidden = false, onToggleHidden, unread = [], toReview = [], toFix = [], approved = [], onPublish,
-    virtualFiles = {}, spaceName, onConvert, onUpload, onDropWhileReading, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName, onDropAcross,
+    virtualFiles = {}, spaceName, onConvert, onConvertAgain, onUpload, onDropWhileReading, activity = [], onDismissUpload, onFolderOpen, templatesFor, suggestName, onDropAcross,
     deleted = [], showDeleted = false, onToggleDeleted, onRestore, onPin, isPinned, onMerge, onMoveMany, onDeleteMany,
   }: Props = $props();
 
@@ -156,10 +159,17 @@
   /** Activity by path; a scheduled agent job (no file) goes on its folder's row. */
   const activityByPath = $derived.by(() => {
     const map = new Map<string, ActivityItem[]>();
+    const listed = new Set(files);
     for (const item of activity) {
       const key = item.path || (item.kind === 'agent' ? (item.folder ?? '').replace(/\/$/, '') : null);
       if (key === null || key === '') continue;
       map.set(key, [...(map.get(key) ?? []), item]);
+      // A converted note's original converting again (0.110.0): its hidden .mt.assets/ copy is
+      // what converts, but the note is what people see, so the note shows it too.
+      if (item.kind === 'conversion') {
+        const page = pageForOriginal(key, p => listed.has(p));
+        if (page && page !== key) map.set(page, [...(map.get(page) ?? []), item]);
+      }
     }
     return map;
   });
@@ -947,6 +957,11 @@
       const v = virtualFiles[node.path];
       // Every virtual file has it (0.57.0): one Docling can't read says so when clicked.
       if (v && onConvert && editable) items.push({ text: 'Convert to &Markdown', action: () => onConvert(node.path) });
+      // A note converted from an upload kept in .mt.assets/ (0.110.0): Convert Again here too, not only on its bar.
+      if (!v && onConvertAgain && editable && /\.md$/i.test(node.path)
+        && Object.keys(virtualFiles).some(original => pageForOriginal(original, p => p === node.path) === node.path)) {
+        items.push({ text: 'Convert A&gain', action: () => onConvertAgain(node.path) });
+      }
     }
     if (node && onPin) {
       if (node.folder) separate();
