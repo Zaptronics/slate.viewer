@@ -59,9 +59,13 @@ pub struct Registration {
     server: Option<String>,
     /// Files mtsync left out because the space can't give their content (mtsync 0.152.2).
     skipped: Vec<SkippedFile>,
+    /// Local files the space refused, such as a space at its storage limit (mtsync 0.155.0).
+    #[serde(rename = "notUploaded")]
+    not_uploaded: Vec<SkippedFile>,
 }
 
-/// One `  skipped <path>: <reason> (since <RFC 3339>)` line of `mtsync list`.
+/// One `  skipped <path>: <reason> (since <RFC 3339>)` line of `mtsync list`, or a
+/// `  not uploaded …` line of the same shape.
 #[derive(Serialize, Debug, PartialEq)]
 pub struct SkippedFile {
     path: String,
@@ -71,9 +75,10 @@ pub struct SkippedFile {
     since: String,
 }
 
-/// A skipped line's parts. Paths in a space have no ": " (mtsync refuses ':' in names).
-fn parse_skipped(line: &str) -> Option<SkippedFile> {
-    let rest = line.strip_prefix("skipped ")?;
+/// A skipped (or not uploaded) line's parts, after its `prefix`. Paths in a space have no ": "
+/// (mtsync refuses ':' in names).
+fn parse_skipped(line: &str, prefix: &str) -> Option<SkippedFile> {
+    let rest = line.strip_prefix(prefix)?;
     let (path, rest) = rest.split_once(": ")?;
     let (reason, since) = match rest.rfind(" (since ") {
         Some(at) if rest.ends_with(')') => (&rest[..at], &rest[at + " (since ".len()..rest.len() - 1]),
@@ -224,7 +229,7 @@ fn parse_list(text: &str) -> Vec<Registration> {
         }
         let indented = line.starts_with(' ') || line.starts_with('\t');
         if !indented {
-            out.push(Registration { folder: line.trim().to_string(), space: String::new(), state: String::new(), server: None, skipped: Vec::new() });
+            out.push(Registration { folder: line.trim().to_string(), space: String::new(), state: String::new(), server: None, skipped: Vec::new(), not_uploaded: Vec::new() });
             continue;
         }
         let Some(last) = out.last_mut() else { continue };
@@ -232,8 +237,12 @@ fn parse_list(text: &str) -> Vec<Registration> {
         if let Some(server) = trimmed.strip_prefix("on ") {
             last.server = Some(server.trim().to_string());
         } else if !last.space.is_empty() && trimmed.starts_with("skipped ") {
-            if let Some(file) = parse_skipped(trimmed) {
+            if let Some(file) = parse_skipped(trimmed, "skipped ") {
                 last.skipped.push(file);
+            }
+        } else if !last.space.is_empty() && trimmed.starts_with("not uploaded ") {
+            if let Some(file) = parse_skipped(trimmed, "not uploaded ") {
+                last.not_uploaded.push(file);
             }
         } else if last.space.is_empty() {
             let cols = columns(trimmed);
@@ -887,6 +896,22 @@ mod tests {
         });
         assert_eq!(rows[0].skipped[1].reason, "no since");
         assert_eq!(rows[0].skipped[1].since, "");
+        assert!(rows[0].not_uploaded.is_empty());
+    }
+
+    #[test]
+    fn parses_not_uploaded_files() {
+        let text = "C:\\Users\\Dave\\Metatrash\\dave-zap\\metatrash\n  dave-zap/metatrash  in sync, checked Dec 23 07:41:02\n\
+                    \x20 skipped a.png: gone (since 2026-12-23T06:29:00Z)\n\
+                    \x20 not uploaded pics/big.png: This space is limited to 1.0 GB by its owner and holds 1023.0 MB, so the change doesn't fit. (since 2026-12-23T07:00:00Z)\n";
+        let rows = parse_list(text);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].skipped.len(), 1);
+        assert_eq!(rows[0].not_uploaded, vec![SkippedFile {
+            path: "pics/big.png".into(),
+            reason: "This space is limited to 1.0 GB by its owner and holds 1023.0 MB, so the change doesn't fit.".into(),
+            since: "2026-12-23T07:00:00Z".into(),
+        }]);
     }
 
     #[test]

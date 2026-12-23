@@ -109,7 +109,7 @@
 
   /** The open folder is a Metatrash space that mtsync keeps in sync. */
   /** data: may change notes' properties without Editing though access is read only (0.102.0, Metatrash 0.148.0). */
-  interface OpenedSpace { space: string; server: string; access: string; folder: string; state: string; data?: boolean; skipped?: SkippedFile[] }
+  interface OpenedSpace { space: string; server: string; access: string; folder: string; state: string; data?: boolean; skipped?: SkippedFile[]; notUploaded?: SkippedFile[] }
   const MARKDOWN_EXTENSIONS = ['md', 'markdown', 'mdown', 'mkd'];
   const MARKDOWN_FILTERS = [{ name: 'Markdown', extensions: MARKDOWN_EXTENSIONS }, { name: 'All files', extensions: ['*'] }];
   /** Where pictures and files added to a document go, beside it: the hidden .mt.assets/ from 0.90.0
@@ -5902,7 +5902,7 @@
       const row = await mtsync.spaces(server).then(rows => rows.find(r => r.space === registration.space), () => undefined);
       const access = row?.access ?? 'read and write';
       if (dir !== root) return;
-      openedSpace = { space: registration.space, server, access, folder: registration.folder, state: registration.state, data: row?.data === true, skipped: registration.skipped ?? [] };
+      openedSpace = { space: registration.space, server, access, folder: registration.folder, state: registration.state, data: row?.data === true, skipped: registration.skipped ?? [], notUploaded: registration.notUploaded ?? [] };
       // On the website the space picker lists the spaces this browser opened.
       if (web && registration.space !== siteSession?.docsSpace) rememberSpace(registration.space, row && row.name !== row.space ? row.name : undefined, row?.web ?? false);
       void loadDescriptions();
@@ -6207,9 +6207,11 @@
     if (openedSpace !== space) return;
     const state = registration?.state ?? 'service not running';
     const skipped = registration?.skipped ?? space.skipped ?? [];
+    const notUploaded = registration?.notUploaded ?? space.notUploaded ?? [];
     // A new object only when the state changed: everything that reads openedSpace runs again on
     // each assignment, and the activity poll restarted every 3 s because of it (0.57.0).
-    if (state !== space.state || JSON.stringify(skipped) !== JSON.stringify(space.skipped ?? [])) openedSpace = { ...space, state, skipped };
+    if (state !== space.state || JSON.stringify(skipped) !== JSON.stringify(space.skipped ?? []) || JSON.stringify(notUploaded) !== JSON.stringify(space.notUploaded ?? []))
+      openedSpace = { ...space, state, skipped, notUploaded };
     if (syncPendingSince !== null && !syncStillPending(state, syncPendingSince)) {
       syncPendingSince = null;
       historyStamp += 1; // the save has reached the space, so it is in the history now
@@ -6270,6 +6272,24 @@
     return openedSpace && !web ? shownSkipped(openedSpace.folder, openedSpace.skipped) : [];
   });
 
+  /** Local files the space refused (0.113.0, mtsync 0.155.0), less the ones dismissed. */
+  const notUploadedFiles = $derived.by(() => {
+    void dismissStamp;
+    return openedSpace && !web ? shownSkipped(openedSpace.folder, openedSpace.notUploaded) : [];
+  });
+
+  /** Opens the space's settings on the website, where its owner raises or removes its storage limit. */
+  function openSpaceSettingsOnWebsite() {
+    if (!openedSpace) return;
+    void backend.opener.url(`${openedSpace.server}/spaces/#settings/spaces/${openedSpace.space}`).catch(showError);
+  }
+
+  /** Shows a file the space refused in the folder, so it can be made smaller, moved out or deleted. */
+  function revealNotUploaded(file: SkippedFile) {
+    if (!openedSpace) return;
+    void backend.opener.reveal(joinPath(openedSpace.folder, file.path)).catch(showError);
+  }
+
   function dismissSkippedFile(file: SkippedFile) {
     if (!openedSpace) return;
     dismissSkipped(openedSpace.folder, file);
@@ -6288,6 +6308,7 @@
     const { label, tone } = syncing ? { label: 'Syncing…', tone: 'busy' as const } : describeState(openedSpace.state);
     const parts = [label];
     if (skippedFiles.length) parts.push(`${skippedFiles.length} not downloaded`);
+    if (notUploadedFiles.length) parts.push(`${notUploadedFiles.length} not uploaded`);
     if (conflictCount) parts.push(`${conflictCount} conflict${conflictCount === 1 ? '' : 's'}`);
     if (policies?.outstanding) parts.push(`${policies.outstanding} to read`);
     if (policies?.toReview.length) parts.push(`${policies.toReview.length} to review`);
@@ -6298,9 +6319,10 @@
     if (!parts.length) return null;
     return {
       label: parts.join(' · '),
-      tone: tone !== 'error' && (conflictCount || skippedFiles.length || docBytes > SPACE_FILE_LIMIT) ? ('warn' as const) : tone,
+      tone: tone !== 'error' && (conflictCount || skippedFiles.length || notUploadedFiles.length || docBytes > SPACE_FILE_LIMIT) ? ('warn' as const) : tone,
       title: `${openedSpace.space}${openedSpace.access === 'read only' ? (openedSpace.data ? ' (change data)' : ' (read only)') : ''}: ${openedSpace.state}`,
-      hint: conflictCount ? 'Click to see the conflicts and resolve them' : skippedFiles.length ? 'Click to see the files that could not be downloaded' : undefined,
+      hint: conflictCount ? 'Click to see the conflicts and resolve them' : skippedFiles.length ? 'Click to see the files that could not be downloaded'
+        : notUploadedFiles.length ? 'Click to see the files the space refused' : undefined,
     };
   });
 
@@ -8825,6 +8847,10 @@
     skipped={skippedFiles}
     onDismissSkipped={dismissSkippedFile}
     onOpenSkipped={openSkippedOnWebsite}
+    notUploaded={notUploadedFiles}
+    onDismissNotUploaded={dismissSkippedFile}
+    onRevealNotUploaded={revealNotUploaded}
+    onOpenSpaceSettings={openSpaceSettingsOnWebsite}
     {syncing}
     onSyncNow={() => void syncNow()}
     onStart={() => void startSyncService()}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { keepInView } from './keepInView';
   import { onMount, tick } from 'svelte';
-  import { mtsync, parseSyncLog, versionAtLeast, SYNC_NOW_VERSION, type SkippedFile, type SyncLogLine } from './space';
+  import { mtsync, parseSyncLog, versionAtLeast, isSpaceFull, SYNC_NOW_VERSION, type SkippedFile, type SyncLogLine } from './space';
 
   interface Props {
     /** The sync chip's box, in window coordinates: the menu opens under it, right-aligned. */
@@ -17,13 +17,19 @@
     skipped?: SkippedFile[];
     onDismissSkipped?: (file: SkippedFile) => void;
     onOpenSkipped?: (file: SkippedFile) => void;
+    /** Local files the space refused (mtsync 0.155.0), with what can be done about them. */
+    notUploaded?: SkippedFile[];
+    onDismissNotUploaded?: (file: SkippedFile) => void;
+    onRevealNotUploaded?: (file: SkippedFile) => void;
+    onOpenSpaceSettings?: () => void;
     onSyncNow: () => void;
     onStart: () => void;
     onSignIn: () => void;
     onClose: () => void;
   }
 
-  let { anchor, space, readOnly, syncState, tone, syncing, skipped = [], onDismissSkipped, onOpenSkipped, onSyncNow, onStart, onSignIn, onClose }: Props = $props();
+  let { anchor, space, readOnly, syncState, tone, syncing, skipped = [], onDismissSkipped, onOpenSkipped,
+    notUploaded = [], onDismissNotUploaded, onRevealNotUploaded, onOpenSpaceSettings, onSyncNow, onStart, onSignIn, onClose }: Props = $props();
 
   const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
@@ -141,6 +147,36 @@
           <div class="skipped-actions">
             {#if onOpenSkipped}<button class="small" title="Open its page on the website to upload it again or delete it" onclick={() => onOpenSkipped(file)}>Open on Website</button>{/if}
             {#if onDismissSkipped}<button class="small" title="Hide this notice. It comes back if a new version can't be downloaded either." onclick={() => onDismissSkipped(file)}>Dismiss</button>{/if}
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  {#if notUploaded.length}
+    <div class="label">Not uploaded</div>
+    <div class="skipped-note">
+      The space refused {notUploaded.length === 1 ? 'this file' : 'these files'}, so {notUploaded.length === 1 ? 'it is' : 'they are'} only on this computer.
+      Sync tries again every 15 minutes, when the file changes, or when you click Sync now.
+    </div>
+    {#if notUploaded.some(isSpaceFull)}
+      <div class="skipped-note">
+        The space is at the storage limit its owner set. Its owner can raise or remove the limit in the space's settings
+        (General); deleting files frees nothing, as every version is kept.
+        {#if onOpenSpaceSettings}<button class="small" onclick={onOpenSpaceSettings}>Open Space Settings on the Website</button>{/if}
+      </div>
+    {/if}
+    <ul class="skipped">
+      {#each notUploaded as file (file.path + file.since)}
+        <li>
+          <div class="skipped-what">
+            <div class="skipped-name" title={file.path}>{fileName(file.path)}</div>
+            <div class="skipped-path">{file.path}</div>
+            {#if !isSpaceFull(file)}<div class="skipped-path">{file.reason}</div>{/if}
+          </div>
+          <div class="skipped-actions">
+            {#if onRevealNotUploaded}<button class="small" title="Show the file in its folder" onclick={() => onRevealNotUploaded(file)}>Show in Folder</button>{/if}
+            {#if onDismissNotUploaded}<button class="small" title="Hide this notice. It comes back if a new version is refused too." onclick={() => onDismissNotUploaded(file)}>Dismiss</button>{/if}
           </div>
         </li>
       {/each}

@@ -225,9 +225,10 @@ export interface SpaceRow {
 export interface Whoami { server: string; signedIn: boolean; account: string }
 /** A file mtsync left out because the space can't give its content (mtsync 0.152.2). */
 export interface SkippedFile { path: string; reason: string; since: string }
-export interface Registration { folder: string; space: string; state: string; server: string | null; skipped?: SkippedFile[] }
+/** Registration.notUploaded (mtsync 0.155.0): local files the space refused, the same shape. */
+export interface Registration { folder: string; space: string; state: string; server: string | null; skipped?: SkippedFile[]; notUploaded?: SkippedFile[] }
 
-/** Skipped-file notices the person dismissed, by folder, path and version (since), on this computer. */
+/** Skipped-file (and not-uploaded) notices the person dismissed, by folder, path and version (since), on this computer. */
 const DISMISSED_KEY = 'slate-viewer:mtsync-dismissed';
 const dismissKey = (folder: string, file: SkippedFile) => `${folder.replace(/\\/g, '/').toLowerCase()}\n${file.path}\n${file.since}`;
 
@@ -298,6 +299,11 @@ export function findRegistration(list: Registration[], space: string, server: st
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** When mtsync last finished a pass ("in sync, checked Jan 2 15:04:05", local time), or null. */
+/** True for a refusal by the space's own storage limit, which its owner raises in the space's settings. */
+export function isSpaceFull(file: SkippedFile): boolean {
+  return /^This space is limited to /.test(file.reason);
+}
+
 export function lastSyncTime(state: string, now = new Date()): number | null {
   const m = /^in sync, checked (\w{3}) (\d{1,2}) (\d{1,2}):(\d{2}):(\d{2})/.exec(state);
   const month = m ? MONTHS.indexOf(m[1]) : -1;
