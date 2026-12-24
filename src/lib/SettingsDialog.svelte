@@ -663,7 +663,7 @@
                   <a class="main" href={openAddress(s.space)}><strong>{s.name}</strong><span class="sub mono">{s.space}</span></a>
                   {#if s.privateSpace}<span class="pill" title="Only ever yours; it doesn't count toward your allowance">private</span>{/if}
                   {#if s.web}<span class="pill web" title="Anyone can read it on the website">public</span>{/if}
-                  {#if s.usage}<span class="size" title={`Text with its history ${formatBytes(s.usage.git)}, files ${formatBytes(s.usage.files)}${s.limit ? `; limited to ${formatBytes(s.limit)}` : ''}`}>{formatBytes(s.usage.bytes)}{#if s.limit} of {formatBytes(s.limit)}{/if}</span>{/if}
+                  {#if s.usage}<span class="size" title={`Text with its history ${formatBytes(s.usage.git)}, files ${formatBytes(s.usage.files)}${s.limit ? `; limited to ${formatBytes(s.limit)}` : ''}`}>{formatBytes(s.usage.bytes)}{#if s.limit}{' of '}{formatBytes(s.limit)}{/if}</span>{/if}
                   <button onclick={() => go(`settings/spaces/${s.id}`)}>{s.privateSpace ? 'Settings' : 'Sharing and settings'}</button>
                 {:else}
                   <span class="main"><strong>{s.name}</strong><span class="sub">Not finished being set up</span></span>
@@ -707,7 +707,7 @@
                   {#if s.space}
                     <a class="main" href={openAddress(s.space)}><strong>{s.name}</strong><span class="sub mono">{s.space}</span></a>
                     {#if s.web}<span class="pill web" title="Anyone can read it on the website">public</span>{/if}
-                    {#if s.usage}<span class="size" title={`Text with its history ${formatBytes(s.usage.git)}, files ${formatBytes(s.usage.files)}${s.limit ? `; limited to ${formatBytes(s.limit)}` : ''}`}>{formatBytes(s.usage.bytes)}{#if s.limit} of {formatBytes(s.limit)}{/if}</span>{/if}
+                    {#if s.usage}<span class="size" title={`Text with its history ${formatBytes(s.usage.git)}, files ${formatBytes(s.usage.files)}${s.limit ? `; limited to ${formatBytes(s.limit)}` : ''}`}>{formatBytes(s.usage.bytes)}{#if s.limit}{' of '}{formatBytes(s.limit)}{/if}</span>{/if}
                     <button onclick={() => go(`settings/spaces/${s.id}`)}>Sharing and settings</button>
                   {:else}
                     <span class="main"><strong>{s.name}</strong><span class="sub">Not ready</span></span>
@@ -724,7 +724,7 @@
             {@const st = acct.storage}
             {@const ago = measuredAgo(st.measured)}
             <h3>Storage</h3>
-            <p class="storage">Your spaces take up <strong>{formatBytes(st.bytes)}</strong>{#if st.allowance} of {formatBytes(st.allowance)}{/if}{#if st.bytes}: {formatBytes(st.git)} of text with its history{#if st.databases}, {formatBytes(st.databases)} of databases{/if} and {formatBytes(st.files)} of files{/if}.</p>
+            <p class="storage">Your spaces take up <strong>{formatBytes(st.bytes)}</strong>{#if st.allowance}{' of '}{formatBytes(st.allowance)}{/if}{#if st.bytes}: {formatBytes(st.git)} of text with its history{#if st.databases}, {formatBytes(st.databases)} of databases{/if} and {formatBytes(st.files)} of files{/if}.</p>
             {#if st.deleted}<p class="muted">Spaces you deleted take up another {formatBytes(st.deleted)} until they are removed for good, 30 days after you deleted them.</p>{/if}
             <p class="hint">Every version of every file is kept, so a space’s history counts, and deleting a file may not free any space. Spaces shared with you count for their owners, not for you.{#if ago}{' '}Measured {ago}.{/if}</p>
           {:else if acct.unavailable?.includes('storage')}
